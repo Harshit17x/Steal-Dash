@@ -170,7 +170,9 @@ export class LocatorCompass {
       { x: target.position.x, y: target.position.y + 1.4, z: target.position.z },
       camera,
       width,
-      height
+      height,
+      // Pip is ~84px wide and centred on the point: keep the whole chip on screen.
+      50
     );
     if (!proj.offScreen) {
       this.pip.classList.add('hidden');

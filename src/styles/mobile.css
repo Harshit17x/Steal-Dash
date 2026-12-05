@@ -1,0 +1,165 @@
+/*
+ * Mobile / small-screen layout (loaded last, overrides hud.css + modals.css).
+ *
+ * Phones put everything that used to live bottom-left (cash, speed) at the top
+ * so the floating thumbstick owns the lower-left. The V4 goal stack then needs
+ * an explicit slot below the cash chip instead of sitting on top of it.
+ *
+ *   ┌ cash ┐ [More][Pets]            [Day][🔔][⚙]   ← landscape
+ *   ├ goal (short) ┤
+ *   └ goal (mid)   ┘
+ */
+
+/* ---------- shared phone rules (portrait + landscape) ---------- */
+@media (max-width: 520px), (max-height: 500px) {
+  .hud-bottom-left {
+    top: max(8px, env(safe-area-inset-top));
+    left: max(8px, env(safe-area-inset-left));
+    bottom: auto;
+  }
+  .hud-cash-chip {
+    width: 150px;
+    max-width: 150px;
+    overflow: hidden;
+  }
+  .hud-cash-val {
+    font-size: 18px;
+    white-space: nowrap;
+  }
+  /* Speed lives in the Shoe Shop (More menu + world kiosk); no room on a phone HUD. */
+  .hud-speed-chip {
+    display: none;
+  }
+
+  .hud-top-left {
+    top: calc(max(8px, env(safe-area-inset-top)) + 62px);
+    left: max(8px, env(safe-area-inset-left));
+    gap: 4px;
+  }
+  .hud-goal-stack {
+    gap: 4px;
+  }
+  .hud-goal-line {
+    min-height: 0;
+    padding: 3px 8px;
+    gap: 2px;
+    border-width: 2px;
+  }
+  .hud-goal-head {
+    font-size: 11px;
+    gap: 5px;
+  }
+  .hud-goal-tier {
+    font-size: 9px;
+    padding: 0 5px;
+  }
+  .hud-goal-cost {
+    font-size: 10px;
+  }
+  .hud-goal-bar {
+    height: 4px;
+  }
+  /* Phones show the next two goals; the rebirth goal + Vault Level live in the House / Rebirth screens. */
+  .hud-goal-line.is-long,
+  .hud-vault-bar {
+    display: none;
+  }
+
+  .mobile-action-cluster {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- landscape phones ---------- */
+@media (max-height: 500px) and (min-width: 521px) {
+  .hud-top-left {
+    width: 230px;
+  }
+  /* More / Pets sit in a row beside the cash chip. */
+  .hud-left-rail {
+    top: max(8px, env(safe-area-inset-top));
+    left: calc(max(8px, env(safe-area-inset-left)) + 166px);
+    flex-direction: row;
+    gap: 6px;
+  }
+  .hud-rail-btn {
+    width: 48px;
+    height: 48px;
+  }
+  .hud-warden-alert {
+    left: 50%;
+    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    max-width: calc(100vw - 520px);
+    min-width: 220px;
+  }
+}
+
+/* Very short landscape (iPhone SE / 667x375 and below). */
+@media (max-height: 400px) and (min-width: 521px) {
+  .hud-top-left {
+    width: 210px;
+  }
+  .mobile-btn-jump {
+    width: 72px;
+    height: 72px;
+  }
+}
+
+/* ---------- portrait phones ---------- */
+@media (max-width: 520px) {
+  .hud-top-left {
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+  }
+  .hud-left-rail {
+    top: calc(max(8px, env(safe-area-inset-top)) + 140px);
+    left: max(8px, env(safe-area-inset-left));
+    flex-direction: column;
+  }
+  /* Compact top-right so Day + Bell + Settings fit beside a 150px cash chip on 360px screens. */
+  .hud-night-chip {
+    padding: 2px 8px 2px 4px;
+    font-size: 13px;
+    min-height: 40px;
+  }
+  .hud-night-icon .sd-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .hud-top-btn,
+  .hud-settings-btn,
+  .hud-emote-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .hud-right-top {
+    gap: 5px;
+  }
+  .hud-warden-alert {
+    top: calc(max(8px, env(safe-area-inset-top)) + 186px);
+    left: 50%;
+    max-width: calc(100vw - 24px);
+    font-size: 12px;
+  }
+}
+
+/* ---------- title logo on short (landscape) screens ---------- */
+/* Logo text scales with vh here, so size the gem/shoe accents by vh too and keep them off the letters. */
+@media (max-height: 500px) {
+  .title-logo-gem,
+  .title-logo-shoe {
+    width: clamp(26px, 8vh, 40px);
+    height: clamp(26px, 8vh, 40px);
+  }
+  .title-logo-gem {
+    top: -10px;
+    left: -30px;
+  }
+  .title-logo-shoe {
+    bottom: -12px;
+    right: -36px;
+  }
+}

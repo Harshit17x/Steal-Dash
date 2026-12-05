@@ -9,6 +9,7 @@ import './styles/components.css';
 import './styles/loading.css';
 import './styles/hud.css';
 import './styles/modals.css';
+import './styles/mobile.css';
 import * as THREE from 'three';
 import { injectIconSprite } from './ui/icons';
 import { Toasts, toastSink } from './ui/Toasts';

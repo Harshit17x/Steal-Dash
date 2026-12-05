@@ -43,7 +43,8 @@ describe('Phase 1 Stability, Texel-Snapped Shadows & Anti-Flash', () => {
 
   it('configures Phase 1 camera depth precision, tight shadow frustum, and shader precompile', () => {
     const src = new TextDecoder('utf-8').decode(readFileSync(resolve(process.cwd(), 'src/core/GameEngine.ts')));
-    expect(src).toContain('0.5,\n      180');
+    // near 0.25 (wall-hug camera) / far 180: ratio 720 keeps depth precision without z-fighting.
+    expect(src).toMatch(/0\.25,[^\n]*\n      180/);
     expect(src).toContain('this.dirLight.shadow.camera.near = 10');
     expect(src).toContain('this.dirLight.shadow.camera.far = 70');
     expect(src).toContain('this.dirLight.shadow.camera.left = -18');

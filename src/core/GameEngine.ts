@@ -327,8 +327,8 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(
       56,
       Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
-      0.15,
-      220
+      0.25, // camera may hug walls (min follow 0.25 m, 0.35 m clearance); 0.25 keeps depth precision
+      180
     );
 
     this.renderer = new THREE.WebGLRenderer({
