@@ -1,0 +1,154 @@
+import { formatCash } from './HudController';
+import { createIcon } from './icons';
+
+export interface TitleScreenOptions {
+  offlineAmount: number;
+  savedCash: number;
+  hasSave: boolean;
+  muted: boolean;
+  onPlay: (claim2xOffline: boolean) => void | Promise<void>;
+  onOpenSettings: () => void;
+  onToggleSound: () => boolean;
+}
+
+export class TitleScreen {
+  private container: HTMLDivElement;
+  private soundBtn: HTMLButtonElement;
+  private playBtn: HTMLButtonElement;
+  private keyListener: ((e: KeyboardEvent) => void) | null = null;
+  private visible = true;
+  private launching = false;
+
+  constructor(private root: HTMLElement, private opts: TitleScreenOptions) {
+    this.container = document.createElement('div');
+    this.container.className = 'title-screen sd-pop-in';
+    this.container.setAttribute('role', 'dialog');
+    this.container.setAttribute('aria-label', 'Steal & Dash Title Screen');
+
+    // Hero logo + goal tagline
+    const hero = document.createElement('div');
+    hero.className = 'title-hero';
+    hero.innerHTML = `
+      <div class="sd-logo" aria-label="Steal and Dash">
+        <span class="sd-logo-top">STEAL</span>
+        <span class="sd-logo-bottom">&amp; DASH</span>
+      </div>
+      <p class="title-tagline">Dash into the vault, grab glowing relics, and outrun the Giant Warden!</p>
+    `;
+
+    // Play card
+    const card = document.createElement('div');
+    card.className = 'title-play-card';
+
+    if (opts.offlineAmount > 0) {
+      const banner = document.createElement('div');
+      banner.className = 'title-welcome-banner';
+
+      const textWrap = document.createElement('div');
+      textWrap.className = 'title-welcome-text';
+      const coinIcon = createIcon('coin');
+      coinIcon.style.color = 'var(--c-gold)';
+      const msg = document.createElement('span');
+      msg.textContent = `Welcome back! +${formatCash(opts.offlineAmount)} earned while away`;
+      textWrap.append(coinIcon, msg);
+
+      const doubleBtn = document.createElement('button');
+      doubleBtn.type = 'button';
+      doubleBtn.className = 'sd-btn sd-btn--gold sd-btn--sm';
+      doubleBtn.textContent = '2× Ad';
+      doubleBtn.addEventListener('click', () => {
+        void this.triggerPlay(true);
+      });
+
+      banner.append(textWrap, doubleBtn);
+      card.appendChild(banner);
+    } else if (opts.hasSave) {
+      const banner = document.createElement('div');
+      banner.className = 'title-welcome-banner';
+      const textWrap = document.createElement('div');
+      textWrap.className = 'title-welcome-text';
+      const starIcon = createIcon('star');
+      starIcon.style.color = 'var(--c-gold)';
+      const msg = document.createElement('span');
+      msg.textContent = `Welcome back! Vault cash: ${formatCash(opts.savedCash)}`;
+      textWrap.append(starIcon, msg);
+      banner.appendChild(textWrap);
+      card.appendChild(banner);
+    }
+
+    this.playBtn = document.createElement('button');
+    this.playBtn.type = 'button';
+    this.playBtn.className = 'sd-btn sd-btn--cash title-play-btn';
+    this.playBtn.append(createIcon('play'), document.createTextNode('PLAY'));
+    this.playBtn.addEventListener('click', () => {
+      void this.triggerPlay(false);
+    });
+
+    const subRow = document.createElement('div');
+    subRow.className = 'title-sub-actions';
+
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'sd-btn sd-btn--primary sd-btn--sm';
+    settingsBtn.append(createIcon('settings'), document.createTextNode('Settings'));
+    settingsBtn.addEventListener('click', () => opts.onOpenSettings());
+
+    this.soundBtn = document.createElement('button');
+    this.soundBtn.type = 'button';
+    this.soundBtn.className = 'sd-btn sd-btn--muted sd-btn--sm';
+    this.renderSoundBtn(opts.muted);
+    this.soundBtn.addEventListener('click', () => {
+      const nextMuted = opts.onToggleSound();
+      this.renderSoundBtn(nextMuted);
+    });
+
+    subRow.append(settingsBtn, this.soundBtn);
+    card.append(this.playBtn, subRow);
+    this.container.append(hero, card);
+    this.root.appendChild(this.container);
+
+    this.keyListener = (e: KeyboardEvent) => {
+      if (!this.visible || this.launching) return;
+      if (e.code === 'Enter') {
+        e.preventDefault();
+        void this.triggerPlay(false);
+      }
+    };
+    window.addEventListener('keydown', this.keyListener);
+  }
+
+  private renderSoundBtn(muted: boolean): void {
+    this.soundBtn.innerHTML = '';
+    this.soundBtn.append(
+      createIcon(muted ? 'sound-off' : 'sound'),
+      document.createTextNode(muted ? 'Sound: OFF' : 'Sound: ON')
+    );
+  }
+
+  private async triggerPlay(doubleOffline: boolean): Promise<void> {
+    if (!this.visible || this.launching) return;
+    this.launching = true;
+    this.playBtn.disabled = true;
+    try {
+      await this.opts.onPlay(doubleOffline);
+    } finally {
+      this.launching = false;
+      this.playBtn.disabled = false;
+    }
+  }
+
+  hide(): void {
+    if (!this.visible) return;
+    this.visible = false;
+    this.container.classList.add('hidden');
+    if (this.keyListener) {
+      window.removeEventListener('keydown', this.keyListener);
+      this.keyListener = null;
+    }
+  }
+
+  dispose(): void {
+    this.hide();
+    this.container.remove();
+  }
+}

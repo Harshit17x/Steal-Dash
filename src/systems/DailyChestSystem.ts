@@ -1,0 +1,68 @@
+import type { EventBus } from '../core/EventBus';
+import { getRebirthMultiplier } from '../data/tycoonConfig';
+import type { GameStore } from '../state/GameStore';
+
+export const DAILY_REWARD_SCHEDULE = [100, 250, 500, 1000, 2000, 4000, 8000] as const;
+
+export function getUtcDayKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+export function getPreviousUtcDayKey(now = Date.now()): string {
+  return new Date(now - 86_400_000).toISOString().slice(0, 10);
+}
+
+export interface DailyChestStatus {
+  canClaim: boolean;
+  todayKey: string;
+  currentStreak: number;
+  nextStreak: number;
+  rewardCash: number;
+}
+
+export function getDailyChestStatus(store: GameStore, now = Date.now()): DailyChestStatus {
+  const todayKey = getUtcDayKey(now);
+  const yesterdayKey = getPreviousUtcDayKey(now);
+  const { lastClaimDay, streak } = store.state.dailyChest;
+
+  const canClaim = lastClaimDay !== todayKey;
+  let nextStreak = 1;
+  if (!canClaim) {
+    nextStreak = Math.max(1, streak);
+  } else if (lastClaimDay === yesterdayKey) {
+    nextStreak = Math.max(1, streak) + 1;
+  }
+
+  const tierIdx = Math.min(DAILY_REWARD_SCHEDULE.length - 1, Math.max(0, nextStreak - 1));
+  const baseReward = DAILY_REWARD_SCHEDULE[tierIdx]!;
+  const rewardCash = Math.round(baseReward * getRebirthMultiplier(store.state.rebirths));
+
+  return {
+    canClaim,
+    todayKey,
+    currentStreak: streak,
+    nextStreak,
+    rewardCash,
+  };
+}
+
+export function claimDailyChest(
+  store: GameStore,
+  bus: EventBus,
+  now = Date.now()
+): { claimed: boolean; streak: number; rewardCash: number } {
+  const status = getDailyChestStatus(store, now);
+  if (!status.canClaim) {
+    return { claimed: false, streak: status.currentStreak, rewardCash: 0 };
+  }
+
+  store.addCash(status.rewardCash);
+  store.setDailyChestClaimed(status.todayKey, status.nextStreak);
+  bus.emit('SAVE_REQUESTED', { immediate: true });
+
+  return {
+    claimed: true,
+    streak: status.nextStreak,
+    rewardCash: status.rewardCash,
+  };
+}

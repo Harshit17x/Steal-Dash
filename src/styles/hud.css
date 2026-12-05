@@ -1,0 +1,823 @@
+/* HUD Layout (Blocky Toy City, Mobile-First) */
+
+.hud-shell {
+  width: 100%;
+  height: 100%;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+}
+
+/* Top Bar: Cash Left | Objective Center | Settings Right */
+.hud-top-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+}
+
+.hud-left-top {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.hud-cash-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px 6px 10px;
+  background: var(--panel);
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-m);
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.25);
+  transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.hud-cash-chip.is-bouncing {
+  transform: scale(1.15);
+}
+
+.hud-cash-icon {
+  font-size: 26px;
+  color: var(--c-gold);
+  line-height: 1;
+}
+
+.hud-cash-stack {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.hud-cash-val {
+  font-family: var(--font-display);
+  font-size: 22px;
+  color: #ffffff;
+  -webkit-text-stroke: 1.6px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.hud-rate-val {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--c-cash-dark);
+}
+
+.hud-boost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-s);
+  border: 2.5px solid var(--panel-stroke);
+  background: var(--c-gold);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 13px;
+  -webkit-text-stroke: 1.2px var(--panel-stroke);
+  paint-order: stroke fill;
+  box-shadow: 0 3px 0 var(--c-gold-dark);
+}
+
+/* Top Center Objective Chip */
+.hud-objective-wrap {
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.hud-objective-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(340px, 100%);
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.95);
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-m);
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.22);
+  color: var(--panel-ink);
+}
+
+.hud-objective-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.hud-objective-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-objective-label .sd-icon {
+  color: var(--c-primary);
+}
+
+.hud-objective-pct {
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--c-primary-dark);
+  flex-shrink: 0;
+}
+
+.hud-objective-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  border: 1.5px solid var(--panel-stroke);
+  overflow: hidden;
+}
+
+.hud-objective-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--c-cash);
+  transition: width 0.22s ease;
+}
+
+/* Top Right Controls (Daily, Leaderboard, Emote, Settings) */
+.hud-right-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.hud-top-btn,
+.hud-settings-btn,
+.hud-emote-btn {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  padding: 0;
+  font-size: 21px;
+}
+
+/* Left Rail: 4 Square Buttons */
+.hud-left-rail {
+  position: fixed;
+  left: max(14px, env(safe-area-inset-left));
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.hud-rail-btn {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  min-width: 64px;
+  min-height: 64px;
+  padding: 6px 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-m);
+  background: var(--btn-bg, var(--c-primary));
+  color: #ffffff;
+  cursor: pointer;
+  box-shadow: 0 var(--press-depth) 0 var(--btn-shadow, var(--c-primary-dark));
+  transition: transform 80ms ease, box-shadow 80ms ease;
+}
+
+.hud-rail-btn:active {
+  transform: translateY(var(--press-depth));
+  box-shadow: 0 0 0 var(--btn-shadow, var(--c-primary-dark));
+}
+
+.hud-rail-btn:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.hud-rail-btn .sd-icon {
+  font-size: 24px;
+}
+
+.hud-rail-label {
+  font-family: var(--font-display);
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 1.2px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.hud-rail-btn--shop {
+  --btn-bg: var(--c-primary);
+  --btn-shadow: var(--c-primary-dark);
+}
+
+.hud-rail-btn--pets {
+  --btn-bg: var(--c-cash);
+  --btn-shadow: var(--c-cash-dark);
+}
+
+.hud-rail-btn--quests {
+  --btn-bg: var(--c-gold);
+  --btn-shadow: var(--c-gold-dark);
+}
+
+.hud-rail-btn--rebirth {
+  --btn-bg: var(--c-purple);
+  --btn-shadow: var(--c-purple-dark);
+}
+
+.hud-rail-dot {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--c-danger);
+  border: 2.5px solid var(--panel-stroke);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 0 var(--c-danger-dark);
+}
+
+/* Warden Alert Vignette & Banner */
+.hud-warden-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  box-shadow: inset 0 0 90px 26px rgba(255, 59, 78, 0.72);
+  animation: sd-warden-pulse 0.7s ease-in-out infinite alternate;
+}
+
+.hud-screen-flash {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+  background: #ffffff;
+  opacity: 0;
+}
+
+.hud-screen-flash.is-flashing {
+  animation: sd-mythic-flash 260ms ease-out forwards;
+}
+
+@keyframes sd-mythic-flash {
+  0% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+body.sd-reduce-flashing .hud-warden-vignette {
+  animation: none !important;
+  opacity: 0.72;
+}
+
+body.sd-reduce-flashing .hud-screen-flash.is-flashing {
+  animation: none !important;
+  opacity: 0;
+}
+
+@keyframes sd-warden-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.hud-warden-alert {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  padding: 8px 20px;
+  border-radius: 999px;
+  background: var(--c-danger);
+  border: var(--stroke) solid var(--panel-stroke);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+  box-shadow: 0 4px 0 var(--c-danger-dark);
+}
+
+/* Held Relic Card (Bottom Center) */
+.hud-loot-card {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 250px;
+  max-width: 88vw;
+  padding: 10px 16px;
+  border-radius: var(--radius-m);
+  background: rgba(255, 255, 255, 0.96);
+  border: 3.5px solid var(--c-gold);
+  box-shadow: 0 5px 0 rgba(29, 36, 51, 0.25);
+  color: var(--panel-ink);
+  text-align: center;
+}
+
+.hud-loot-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 18px;
+}
+
+.hud-loot-rarity {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #ffffff;
+  border: 1.5px solid var(--panel-stroke);
+  -webkit-text-stroke: 1px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.hud-loot-name {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.hud-loot-meta {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--panel-ink);
+  margin-top: 2px;
+}
+
+.hud-loot-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--c-cash-dark);
+  margin-top: 2px;
+}
+
+/* Desktop Gadget Card (Bottom Right) */
+.hud-gadget-card {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  right: max(16px, env(safe-area-inset-right));
+  min-width: 170px;
+  padding: 10px 14px;
+  border-radius: var(--radius-m);
+  background: rgba(255, 255, 255, 0.95);
+  border: var(--stroke) solid var(--panel-stroke);
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.22);
+  color: var(--panel-ink);
+}
+
+.hud-gadget-name {
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: var(--panel-ink);
+}
+
+.hud-gadget-cd {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--c-primary-dark);
+  margin-top: 2px;
+}
+
+/* Context Interact Prompt */
+.hud-interact-prompt {
+  pointer-events: auto;
+  position: fixed;
+  bottom: 106px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Floating World UI: Coin Popups, Pad Billboards, Name Tags */
+.floating-popup {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  -webkit-text-stroke: 1.8px var(--panel-stroke);
+  paint-order: stroke fill;
+  white-space: nowrap;
+  will-change: transform, opacity;
+}
+
+.floating-coin-icon {
+  font-size: 18px;
+  color: var(--c-gold);
+}
+
+.world-pad-billboard {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  border-radius: var(--radius-m);
+  background: var(--panel);
+  border: 2.5px solid var(--panel-stroke);
+  color: var(--panel-ink);
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.25);
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.world-pad-billboard.is-affordable {
+  background: #dcfce7;
+  border-color: var(--c-cash-dark);
+  animation: sd-pad-bob 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes sd-pad-bob {
+  from {
+    margin-top: 0;
+  }
+  to {
+    margin-top: -5px;
+  }
+}
+
+.world-pad-ring {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+}
+
+.world-pad-ring-bg {
+  fill: none;
+  stroke: #e2e8f0;
+  stroke-width: 3.2;
+}
+
+.world-pad-ring-fg {
+  fill: none;
+  stroke: var(--c-cash);
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+
+.world-pad-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.world-pad-name {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.world-pad-price {
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--c-cash-dark);
+}
+
+.world-nametag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  color: #ffffff;
+  -webkit-text-stroke: 1.6px var(--panel-stroke);
+  paint-order: stroke fill;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.world-nametag--vip {
+  color: var(--c-gold);
+  font-size: 15px;
+}
+
+/* Mobile Controls */
+.mobile-controls {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.mobile-stick-zone {
+  pointer-events: auto;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 44vw;
+  height: 54vh;
+}
+
+.mobile-look-zone {
+  pointer-events: auto;
+  position: absolute;
+  right: 0;
+  top: 72px;
+  width: 56vw;
+  height: calc(100vh - 210px);
+}
+
+.mobile-stick-base {
+  position: fixed;
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  border: 3px solid var(--panel-stroke);
+  background: rgba(255, 255, 255, 0.42);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mobile-stick-base.active {
+  opacity: 1;
+}
+
+.mobile-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--c-primary);
+  border: 3px solid var(--panel-stroke);
+  transform: translate(-50%, -50%);
+}
+
+.mobile-action-cluster {
+  pointer-events: auto;
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.mobile-btn {
+  position: relative;
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: 50%;
+  font-family: var(--font-display);
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 5px 0 rgba(29, 36, 51, 0.3);
+  transition: transform 70ms ease, box-shadow 70ms ease;
+}
+
+.mobile-btn:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 rgba(29, 36, 51, 0.3);
+}
+
+.mobile-btn-jump {
+  width: 84px;
+  height: 84px;
+  background: var(--c-cash);
+  box-shadow: 0 5px 0 var(--c-cash-dark);
+  font-size: 18px;
+}
+
+.mobile-btn-gadget {
+  width: 64px;
+  height: 64px;
+  background: var(--c-primary);
+  box-shadow: 0 4px 0 var(--c-primary-dark);
+  font-size: 12px;
+  padding: 0;
+}
+
+.mobile-btn-gadget:disabled {
+  opacity: 0.7;
+}
+
+.mobile-gadget-ring {
+  position: absolute;
+  inset: -4px;
+  width: calc(100% + 8px);
+  height: calc(100% + 8px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.mobile-gadget-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.28);
+  stroke-width: 4;
+}
+
+.mobile-gadget-ring-prog {
+  fill: none;
+  stroke: var(--c-gold);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.mobile-btn-interact {
+  width: 56px;
+  height: 56px;
+  background: var(--c-gold);
+  box-shadow: 0 4px 0 var(--c-gold-dark);
+  font-size: 13px;
+}
+
+/* Portrait & Landscape Phone Breakpoints */
+@media (max-width: 768px), (max-height: 500px) {
+  .hud-top-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .hud-cash-chip {
+    padding: 5px 10px 5px 8px;
+    gap: 7px;
+  }
+  .hud-cash-icon {
+    font-size: 20px;
+  }
+  .hud-cash-val {
+    font-size: 17px;
+  }
+  .hud-rate-val {
+    font-size: 11px;
+  }
+  .hud-objective-chip {
+    padding: 5px 10px;
+  }
+  .hud-objective-row {
+    font-size: 11px;
+  }
+  .hud-top-btn,
+  .hud-settings-btn,
+  .hud-emote-btn {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    min-height: 38px;
+    font-size: 18px;
+  }
+  .hud-left-rail {
+    left: max(10px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+  .hud-rail-btn {
+    width: 56px;
+    height: 56px;
+    min-width: 56px;
+    min-height: 56px;
+  }
+  .hud-rail-btn .sd-icon {
+    font-size: 20px;
+  }
+  .hud-rail-label {
+    font-size: 10px;
+  }
+  .hud-gadget-card {
+    display: none;
+  }
+  .hud-loot-card {
+    bottom: 116px;
+    min-width: 210px;
+    padding: 7px 12px;
+  }
+  .hud-interact-prompt {
+    bottom: 184px;
+  }
+  .hud-warden-alert {
+    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+    font-size: 13px;
+    padding: 6px 14px;
+  }
+}
+
+/* Portrait narrow phones: place objective chip on second full-width row so top bar never squishes */
+@media (max-width: 520px) {
+  .hud-top-bar {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: auto auto;
+  }
+  .hud-left-top {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .hud-right-top {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .hud-objective-wrap {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .hud-left-rail {
+    top: auto;
+    bottom: max(136px, calc(env(safe-area-inset-bottom) + 128px));
+    transform: none;
+  }
+  .hud-warden-alert {
+    top: calc(max(10px, env(safe-area-inset-top)) + 104px);
+  }
+  .hud-loot-card {
+    bottom: 118px;
+  }
+}
+
+/* Landscape phones (e.g. 844x390): compact 2x2 left rail so vertical space stays clean */
+@media (max-height: 500px) and (min-width: 521px) {
+  .hud-left-rail {
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    transform: none;
+    display: grid;
+    grid-template-columns: repeat(2, 50px);
+    gap: 7px;
+  }
+  .hud-rail-btn {
+    width: 50px;
+    height: 50px;
+    min-width: 50px;
+    min-height: 50px;
+    padding: 4px 2px;
+  }
+  .hud-rail-btn .sd-icon {
+    font-size: 18px;
+  }
+  .hud-rail-label {
+    font-size: 9px;
+  }
+  .hud-loot-card {
+    bottom: 14px;
+    padding: 6px 12px;
+  }
+  .hud-interact-prompt {
+    bottom: 84px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-warden-vignette,
+  .world-pad-billboard.is-affordable {
+    animation: none !important;
+  }
+  .hud-cash-chip,
+  .hud-rail-btn,
+  .mobile-btn {
+    transition: none !important;
+  }
+}

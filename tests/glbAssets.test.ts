@@ -1,0 +1,110 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { RELICS } from '../src/data/lootConfig';
+import { TYCOON_PADS } from '../src/data/tycoonConfig';
+
+interface GltfJson {
+  extensionsUsed?: string[];
+  nodes?: Array<{ name?: string; mesh?: number; extras?: Record<string, unknown> }>;
+  meshes?: Array<{ primitives: Array<{ indices?: number; attributes: Record<string, number> }> }>;
+  accessors?: Array<{ count: number }>;
+}
+
+function parseGlbJson(relPath: string): GltfJson {
+  const bytes = readFileSync(resolve(process.cwd(), relPath));
+  const decoder = new TextDecoder('utf-8');
+  expect(decoder.decode(bytes.subarray(0, 4))).toBe('glTF');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const jsonLen = view.getUint32(12, true);
+  expect(decoder.decode(bytes.subarray(16, 20))).toBe('JSON');
+  return JSON.parse(decoder.decode(bytes.subarray(20, 20 + jsonLen))) as GltfJson;
+}
+
+function countTriangles(gltf: GltfJson): number {
+  let tris = 0;
+  for (const mesh of gltf.meshes ?? []) {
+    for (const prim of mesh.primitives) {
+      if (typeof prim.indices === 'number') {
+        tris += (gltf.accessors?.[prim.indices]?.count ?? 0) / 3;
+      } else if (typeof prim.attributes.POSITION === 'number') {
+        tris += (gltf.accessors?.[prim.attributes.POSITION]?.count ?? 0) / 3;
+      }
+    }
+  }
+  return tris;
+}
+
+describe('Blender Draco GLB Exports & Node Contract', () => {
+  it('arena.glb uses Draco and exports every required LevelLoader node', () => {
+    const gltf = parseGlbJson('public/assets/models/arena.glb');
+    expect(gltf.extensionsUsed).toContain('KHR_draco_mesh_compression');
+
+    const names = new Set((gltf.nodes ?? []).map((n) => n.name).filter((n): n is string => Boolean(n)));
+    expect(names.has('spawn_player')).toBe(true);
+    expect(names.has('hub_safe_zone')).toBe(true);
+    expect(names.has('rebirth_portal')).toBe(true);
+    expect(names.has('launch_hub')).toBe(true);
+
+    for (const pad of TYCOON_PADS) {
+      expect(names.has(pad.id)).toBe(true);
+    }
+    for (let i = 1; i <= 8; i++) {
+      expect(names.has(`pedestal_${i}`)).toBe(true);
+    }
+    expect([...names].filter((n) => n.startsWith('col_wall_')).length).toBeGreaterThanOrEqual(15);
+    expect([...names].filter((n) => n.startsWith('spawn_z1_')).length).toBe(6);
+    expect([...names].filter((n) => n.startsWith('spawn_z2_')).length).toBe(6);
+    expect([...names].filter((n) => n.startsWith('spawn_z3_')).length).toBe(5);
+    expect([...names].filter((n) => n.startsWith('laser_move_')).length).toBe(9);
+    expect([...names].filter((n) => n.startsWith('saw_roll_')).length).toBe(4);
+    expect([...names].filter((n) => n.startsWith('spotlight_')).length).toBe(5);
+    expect([...names].filter((n) => n.startsWith('tile_crumble_')).length).toBe(8);
+    expect([...names].filter((n) => n.startsWith('grapple_')).length).toBe(5);
+    expect([...names].filter((n) => n.startsWith('warden_wp_')).length).toBe(6);
+    expect([...names].filter((n) => n.startsWith('bot_wp_')).length).toBe(12);
+    expect(names.has('egg_common') && names.has('egg_rare') && names.has('egg_mythic')).toBe(true);
+    expect(names.has('rival_base_vip')).toBe(true);
+  });
+
+  it('characters.glb and relics.glb use Draco and match all entity/loot mesh names', () => {
+    const chars = parseGlbJson('public/assets/models/characters.glb');
+    expect(chars.extensionsUsed).toContain('KHR_draco_mesh_compression');
+    const charNames = new Set((chars.nodes ?? []).map((n) => n.name));
+    for (const req of [
+      'player_torso',
+      'player_head',
+      'player_arm_l',
+      'player_arm_r',
+      'player_leg_l',
+      'player_leg_r',
+      'warden_torso',
+      'warden_head',
+      'bot_torso',
+      'bot_head',
+      'bot_leg',
+      'pet_cub',
+      'pet_drone',
+      'pet_dragon',
+      'pet_hydra',
+    ]) {
+      expect(charNames.has(req)).toBe(true);
+    }
+
+    const relics = parseGlbJson('public/assets/models/relics.glb');
+    expect(relics.extensionsUsed).toContain('KHR_draco_mesh_compression');
+    const relicNames = new Set((relics.nodes ?? []).map((n) => n.name));
+    for (const r of RELICS) {
+      expect(relicNames.has(r.meshName)).toBe(true);
+    }
+  });
+
+  it('stays well under the 50,000 visible triangle performance budget', () => {
+    const arenaTris = countTriangles(parseGlbJson('public/assets/models/arena.glb'));
+    const charTris = countTriangles(parseGlbJson('public/assets/models/characters.glb'));
+    const relicTris = countTriangles(parseGlbJson('public/assets/models/relics.glb'));
+    const totalTris = arenaTris + charTris + relicTris;
+    expect(totalTris).toBeGreaterThan(0);
+    expect(totalTris).toBeLessThan(50_000);
+  });
+});

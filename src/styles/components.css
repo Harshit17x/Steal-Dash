@@ -1,0 +1,300 @@
+/* Reusable chunky toy-city components */
+
+.sd-text-outline {
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.sd-text-outline-thick {
+  -webkit-text-stroke: 3px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.sd-icon {
+  width: 1.15em;
+  height: 1.15em;
+  display: inline-block;
+  vertical-align: -0.18em;
+  flex-shrink: 0;
+}
+
+@keyframes sd-pop-in {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  65% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.sd-pop-in {
+  animation: sd-pop-in 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+/* Chunky buttons */
+.sd-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-m);
+  background: var(--btn-bg, var(--c-primary));
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+  box-shadow: 0 var(--press-depth) 0 var(--btn-shadow, var(--c-primary-dark));
+  transition: transform 80ms ease, box-shadow 80ms ease, filter 120ms ease;
+}
+
+.sd-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.sd-btn:active:not(:disabled) {
+  transform: translateY(var(--press-depth));
+  box-shadow: 0 0 0 var(--btn-shadow, var(--c-primary-dark));
+}
+
+.sd-btn:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.sd-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+}
+
+.sd-btn--primary {
+  --btn-bg: var(--c-primary);
+  --btn-shadow: var(--c-primary-dark);
+}
+
+.sd-btn--cash {
+  --btn-bg: var(--c-cash);
+  --btn-shadow: var(--c-cash-dark);
+}
+
+.sd-btn--gold {
+  --btn-bg: var(--c-gold);
+  --btn-shadow: var(--c-gold-dark);
+}
+
+.sd-btn--danger {
+  --btn-bg: var(--c-danger);
+  --btn-shadow: var(--c-danger-dark);
+}
+
+.sd-btn--purple {
+  --btn-bg: var(--c-purple);
+  --btn-shadow: var(--c-purple-dark);
+}
+
+.sd-btn--muted {
+  --btn-bg: var(--c-muted);
+  --btn-shadow: var(--c-muted-dark);
+}
+
+.sd-btn--sm {
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 14px;
+  border-radius: var(--radius-s);
+  --press-depth: 3px;
+}
+
+.sd-btn--wide {
+  width: 100%;
+}
+
+/* Chunky panels */
+.sd-panel {
+  background: var(--panel);
+  color: var(--panel-ink);
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-l);
+  box-shadow: 0 12px 0 rgba(29, 36, 51, 0.25), 0 24px 48px rgba(10, 16, 32, 0.35);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sd-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--panel-header-bg, var(--c-primary));
+  color: #ffffff;
+  border-bottom: var(--stroke) solid var(--panel-stroke);
+}
+
+.sd-panel-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.sd-close-btn {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: 12px;
+  background: var(--c-danger);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--c-danger-dark);
+  transition: transform 80ms ease, box-shadow 80ms ease;
+}
+
+.sd-close-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--c-danger-dark);
+}
+
+.sd-close-btn:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.sd-panel-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+}
+
+.sd-panel-footer {
+  padding: 12px 18px 16px;
+  border-top: 2px solid #e2e8f0;
+  background: var(--surface-soft);
+}
+
+/* Chips */
+.sd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--panel);
+  color: var(--panel-ink);
+  border: var(--stroke) solid var(--panel-stroke);
+  border-radius: var(--radius-m);
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.28);
+  font-family: var(--font-body);
+  font-weight: 700;
+}
+
+.sd-chip--gold {
+  background: var(--c-gold);
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.sd-chip--cash {
+  background: var(--c-cash);
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.sd-chip--danger {
+  background: var(--c-danger);
+  color: #ffffff;
+  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+/* Top-right stacked toasts (below top-right gear button) */
+.sd-toast-stack {
+  position: fixed;
+  top: calc(max(12px, env(safe-area-inset-top)) + 56px);
+  right: max(14px, env(safe-area-inset-right));
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  max-width: min(320px, 86vw);
+}
+
+.sd-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 14px;
+  border-radius: var(--radius-m);
+  border: var(--stroke) solid var(--panel-stroke);
+  background: var(--panel);
+  color: var(--panel-ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 5px 0 rgba(29, 36, 51, 0.25), 0 10px 24px rgba(10, 16, 32, 0.22);
+  animation: sd-pop-in 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.sd-toast--success {
+  background: #dcfce7;
+}
+
+.sd-toast--gold {
+  background: #fef3c7;
+}
+
+.sd-toast--danger {
+  background: #ffe4e6;
+}
+
+.sd-toast--purple {
+  background: #f3e8ff;
+}
+
+.sd-toast--leaving {
+  opacity: 0;
+  transform: translateX(18px) scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-pop-in,
+  .sd-toast {
+    animation: none !important;
+  }
+  .sd-btn,
+  .sd-close-btn,
+  .sd-toast {
+    transition: none !important;
+  }
+}

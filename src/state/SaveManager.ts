@@ -1,0 +1,254 @@
+import type { EventBus } from '../core/EventBus';
+import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
+import { QUEST_BY_ID, QUEST_CATALOG } from '../data/questConfig';
+import {
+  createDefaultSaveData,
+  type CosmeticSaveState,
+  type DailyChestSaveState,
+  type GameStore,
+  type PlayerSaveData,
+  type QuestSaveState,
+} from './GameStore';
+
+export interface CloudStorageAdapter {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+}
+
+const SAVE_STORAGE_KEY = 'steal_dash_vault_tycoon_save_v1';
+const AUTO_SAVE_INTERVAL_MS = 30_000;
+
+export const CURRENT_SAVE_VERSION = 4;
+
+function migrateQuests(rawQuests: unknown): QuestSaveState {
+  const defaults = createDefaultSaveData().quests;
+  if (!rawQuests || typeof rawQuests !== 'object') return defaults;
+  const q = rawQuests as Partial<QuestSaveState>;
+  const activeIds = Array.isArray(q.activeIds)
+    ? q.activeIds.filter((id): id is string => typeof id === 'string' && Boolean(QUEST_BY_ID[id])).slice(0, 3)
+    : [];
+  while (activeIds.length < 3) {
+    const next = QUEST_CATALOG.find((cfg) => !activeIds.includes(cfg.id));
+    if (!next) break;
+    activeIds.push(next.id);
+  }
+  const progress: Record<string, number> = {};
+  if (q.progress && typeof q.progress === 'object') {
+    for (const [k, v] of Object.entries(q.progress)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        progress[k] = v;
+      }
+    }
+  }
+  return {
+    activeIds,
+    progress,
+    completedCount: typeof q.completedCount === 'number' && q.completedCount >= 0 ? Math.floor(q.completedCount) : 0,
+  };
+}
+
+function migrateDailyChest(rawDaily: unknown): DailyChestSaveState {
+  const defaults = createDefaultSaveData().dailyChest;
+  if (!rawDaily || typeof rawDaily !== 'object') return defaults;
+  const d = rawDaily as Partial<DailyChestSaveState>;
+  return {
+    lastClaimDay: typeof d.lastClaimDay === 'string' ? d.lastClaimDay : '',
+    streak: typeof d.streak === 'number' && d.streak >= 0 ? Math.floor(d.streak) : 0,
+  };
+}
+
+function migrateCosmetics(rawCosmetics: unknown): CosmeticSaveState {
+  const defaults = createDefaultSaveData().cosmetics;
+  if (!rawCosmetics || typeof rawCosmetics !== 'object') {
+    return defaults;
+  }
+  const c = rawCosmetics as Partial<CosmeticSaveState>;
+  const unlockedSet = new Set<string>(DEFAULT_UNLOCKED_COSMETICS);
+  if (Array.isArray(c.unlockedIds)) {
+    for (const id of c.unlockedIds) {
+      if (typeof id === 'string' && COSMETIC_BY_ID[id]) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+
+  const pickValid = (id: unknown, category: 'shirt' | 'pants' | 'hat' | 'trail', fallback: string): string =>
+    typeof id === 'string' && COSMETIC_BY_ID[id]?.category === category && unlockedSet.has(id)
+      ? id
+      : fallback;
+
+  return {
+    shirtId: pickValid(c.shirtId, 'shirt', defaults.shirtId),
+    pantsId: pickValid(c.pantsId, 'pants', defaults.pantsId),
+    hatId: pickValid(c.hatId, 'hat', defaults.hatId),
+    trailId: pickValid(c.trailId, 'trail', defaults.trailId),
+    unlockedIds: Array.from(unlockedSet),
+  };
+}
+
+export function sanitizeSaveData(raw: unknown): PlayerSaveData {
+  const defaults = createDefaultSaveData();
+  if (!raw || typeof raw !== 'object') return defaults;
+  const obj = raw as Partial<PlayerSaveData>;
+
+  const safeMutation = (m: unknown): 'normal' | 'golden' | 'diamond' | 'rainbow' =>
+    m === 'golden' || m === 'diamond' || m === 'rainbow' ? m : 'normal';
+
+  const rawVersion = typeof obj.version === 'number' ? obj.version : 1;
+  // Migrate v1/v2 -> v3 cleanly while preserving all prior progress
+  const migratedVersion = Math.max(CURRENT_SAVE_VERSION, rawVersion);
+
+  const cleanPedestals = Array.isArray(obj.pedestals)
+    ? obj.pedestals
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p.slotIndex === 'number' && typeof p.relicId === 'string'))
+        .map((p) => ({
+          slotIndex: p.slotIndex,
+          relicId: p.relicId,
+          mutation: safeMutation(p.mutation),
+        }))
+    : [];
+
+  const cleanPads = Array.isArray(obj.unlockedPads)
+    ? obj.unlockedPads.filter((p): p is string => typeof p === 'string')
+    : [];
+
+  const discoveredSet = new Set<string>(
+    Array.isArray(obj.discoveredRelics)
+      ? obj.discoveredRelics.filter((k): k is string => typeof k === 'string')
+      : []
+  );
+  for (const p of cleanPedestals) {
+    discoveredSet.add(`${p.relicId}:${p.mutation}`);
+  }
+
+  const inferredTutorialDone =
+    typeof obj.tutorialDone === 'boolean'
+      ? obj.tutorialDone
+      : cleanPedestals.length > 0 || cleanPads.length > 0;
+
+  return {
+    version: migratedVersion,
+    lastSavedTimestamp: typeof obj.lastSavedTimestamp === 'number' ? obj.lastSavedTimestamp : Date.now(),
+    cash: typeof obj.cash === 'number' && Number.isFinite(obj.cash) ? Math.max(0, obj.cash) : 0,
+    totalCashEarned:
+      typeof obj.totalCashEarned === 'number' && Number.isFinite(obj.totalCashEarned)
+        ? Math.max(0, obj.totalCashEarned)
+        : 0,
+    rebirths: typeof obj.rebirths === 'number' ? Math.max(0, Math.floor(obj.rebirths)) : 0,
+    unlockedPads: cleanPads,
+    pedestals: cleanPedestals,
+    pets: Array.isArray(obj.pets)
+      ? obj.pets
+          .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p.uid === 'string' && typeof p.petId === 'string'))
+          .map((p) => ({
+            uid: p.uid,
+            petId: p.petId,
+            isGolden: Boolean(p.isGolden),
+            equipped: Boolean(p.equipped),
+          }))
+      : [],
+    unlockedGadgets: Array.isArray(obj.unlockedGadgets)
+      ? obj.unlockedGadgets.filter((g): g is string => typeof g === 'string')
+      : [],
+    equippedGadget: typeof obj.equippedGadget === 'string' ? obj.equippedGadget : null,
+    cosmetics: rawVersion < 2 ? defaults.cosmetics : migrateCosmetics(obj.cosmetics),
+    tutorialDone: inferredTutorialDone,
+    quests: migrateQuests(obj.quests),
+    dailyChest: migrateDailyChest(obj.dailyChest),
+    discoveredRelics: Array.from(discoveredSet),
+    settings: {
+      muted: Boolean(obj.settings?.muted),
+      quality: obj.settings?.quality === 'low' || obj.settings?.quality === 'high' ? obj.settings.quality : defaults.settings.quality,
+      reduceFlashing: Boolean(obj.settings?.reduceFlashing),
+    },
+  };
+}
+
+export function pickNewerSave(local: PlayerSaveData | null, cloud: PlayerSaveData | null): PlayerSaveData {
+  if (!local && !cloud) return createDefaultSaveData();
+  if (!local) return cloud!;
+  if (!cloud) return local;
+  if (cloud.lastSavedTimestamp > local.lastSavedTimestamp) return cloud;
+  if (cloud.lastSavedTimestamp === local.lastSavedTimestamp && cloud.totalCashEarned > local.totalCashEarned) {
+    return cloud;
+  }
+  return local;
+}
+
+export class SaveManager {
+  private cloudAdapter: CloudStorageAdapter | null = null;
+  private autoSaveTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(private store: GameStore, private bus?: EventBus) {
+    this.bus?.on('PAD_PURCHASED', () => void this.save());
+    this.bus?.on('EGG_HATCHED', () => void this.save());
+    this.bus?.on('REBIRTH_TRIGGERED', () => void this.save());
+    this.bus?.on('SAVE_REQUESTED', () => void this.save());
+  }
+
+  setCloudAdapter(adapter: CloudStorageAdapter | null): void {
+    this.cloudAdapter = adapter;
+  }
+
+  startAutoSave(): void {
+    if (this.autoSaveTimer) return;
+    this.autoSaveTimer = setInterval(() => {
+      void this.save();
+    }, AUTO_SAVE_INTERVAL_MS);
+  }
+
+  stopAutoSave(): void {
+    if (this.autoSaveTimer) {
+      clearInterval(this.autoSaveTimer);
+      this.autoSaveTimer = null;
+    }
+  }
+
+  async load(): Promise<PlayerSaveData> {
+    let localParsed: PlayerSaveData | null = null;
+    let cloudParsed: PlayerSaveData | null = null;
+
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+        if (raw) localParsed = sanitizeSaveData(JSON.parse(raw));
+      } catch {
+        localParsed = null;
+      }
+    }
+
+    if (this.cloudAdapter) {
+      try {
+        const rawCloud = await this.cloudAdapter.getItem(SAVE_STORAGE_KEY);
+        if (rawCloud) cloudParsed = sanitizeSaveData(JSON.parse(rawCloud));
+      } catch {
+        cloudParsed = null;
+      }
+    }
+
+    const chosen = pickNewerSave(localParsed, cloudParsed);
+    this.store.replaceSaveData(chosen);
+    return chosen;
+  }
+
+  async save(now = Date.now()): Promise<void> {
+    const snapshot = this.store.exportSnapshot(now);
+    const json = JSON.stringify(snapshot);
+
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(SAVE_STORAGE_KEY, json);
+      } catch {
+        // Ignore storage quota issues gracefully
+      }
+    }
+
+    if (this.cloudAdapter) {
+      try {
+        await this.cloudAdapter.setItem(SAVE_STORAGE_KEY, json);
+      } catch {
+        // Cloud fallback handled silently; localStorage already persisted
+      }
+    }
+  }
+}

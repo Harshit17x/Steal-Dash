@@ -1,0 +1,114 @@
+:root {
+  /* Brand */
+  --c-primary: #2f80ff;
+  --c-primary-dark: #1b5fd1;
+  --c-cash: #3ddc5f;
+  --c-cash-dark: #1fa83f;
+  --c-gold: #ffc531;
+  --c-gold-dark: #d99a00;
+  --c-danger: #ff3b4e;
+  --c-danger-dark: #c81d30;
+  --c-purple: #a35bff;
+  --c-purple-dark: #7a32d9;
+  --c-muted: #64748b;
+  --c-muted-dark: #475569;
+
+  /* Rarity */
+  --r-common: #b8c2cc;
+  --r-uncommon: #4cd964;
+  --r-rare: #2fa4ff;
+  --r-epic: #b05bff;
+  --r-legendary: #ffb020;
+  --r-mythic: #ff3d9a;
+
+  /* Zone Surfaces & Accents (mirrored in scripts/blender/generate_palette.py) */
+  --zone-hub-floor: #f4efe6;
+  --zone-hub-wall: #e8d8b8;
+  --zone-hub-accent: #5bd16a;
+  --zone-z1-floor: #dff1ff;
+  --zone-z1-wall: #9fd2ff;
+  --zone-z1-accent: #2fd6ff;
+  --zone-z2-floor: #fbe6f0;
+  --zone-z2-wall: #b9a2ff;
+  --zone-z2-accent: #ff3d9a;
+  --zone-z3-floor: #f6e7c1;
+  --zone-z3-wall: #2b3a67;
+  --zone-z3-accent: #ffc531;
+
+  /* Surfaces */
+  --panel: #ffffff;
+  --panel-ink: #1d2433;
+  --panel-stroke: #1d2433;
+  --surface-soft: #f1f5f9;
+  --overlay: rgba(10, 16, 32, 0.55);
+
+  /* Shape */
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 24px;
+  --stroke: 3px;
+  --press-depth: 5px;
+
+  /* Type */
+  --font-display: 'Lilita One', 'Fredoka', system-ui, sans-serif;
+  --font-body: 'Fredoka', system-ui, sans-serif;
+
+  color-scheme: light;
+  font-family: var(--font-body);
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #7cc2ff;
+  touch-action: none;
+  font-family: var(--font-body);
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#floating-root,
+#hud-root,
+#mobile-controls-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+#floating-root {
+  z-index: 10;
+}
+
+/* HUD sits above the touch zones: the HUD shell itself is pointer-events: none,
+   so only its buttons capture touches. Below the mobile layer, any HUD button
+   overlapping the camera look-zone could not be tapped on phones. */
+#hud-root {
+  z-index: 30;
+}
+
+#mobile-controls-root {
+  z-index: 25;
+}
+
+#modal-root {
+  z-index: 40;
+}
+
+.hidden {
+  display: none !important;
+}

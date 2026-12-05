@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Steal &amp; Dash: Vault Tycoon</title>
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="./assets/fonts/lilita-one-latin.woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      href="./assets/fonts/fredoka-latin.woff2"
+      crossorigin
+    />
+    <style>
+      @font-face {
+        font-family: 'Lilita One';
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url('./assets/fonts/lilita-one-latin.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'Fredoka';
+        font-style: normal;
+        font-weight: 400 700;
+        font-display: swap;
+        src: url('./assets/fonts/fredoka-latin.woff2') format('woff2');
+      }
+    </style>
+    <script
+      id="crazygames-sdk-script"
+      src="https://sdk.crazygames.com/crazygames-sdk-v3.js"
+      async
+    ></script>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <div id="floating-root"></div>
+      <div id="hud-root"></div>
+      <div id="mobile-controls-root"></div>
+      <div id="title-root"></div>
+      <div id="modal-root"></div>
+      <div id="loading-overlay">
+        <div class="sky-clouds-bg" aria-hidden="true">
+          <div class="css-cloud css-cloud--1"></div>
+          <div class="css-cloud css-cloud--2"></div>
+          <div class="css-cloud css-cloud--3"></div>
+          <div class="css-cloud css-cloud--4"></div>
+        </div>
+        <div class="loading-stage">
+          <div class="sd-logo" aria-label="Steal and Dash">
+            <span class="sd-logo-top">STEAL</span>
+            <span class="sd-logo-bottom">&amp; DASH</span>
+            <span class="sd-logo-badge">SKY VAULT CITY</span>
+          </div>
+          <div class="loading-bar-wrap">
+            <div id="loading-runner" class="loading-runner" aria-hidden="true">
+              <svg viewBox="0 0 36 36" width="38" height="38">
+                <rect x="4" y="13" width="9" height="11" rx="3" fill="#ffc531" stroke="#1d2433" stroke-width="2.2"/>
+                <rect x="11" y="12" width="12" height="13" rx="3" fill="#2f80ff" stroke="#1d2433" stroke-width="2.2"/>
+                <rect x="12" y="3" width="11" height="10" rx="2.5" fill="#ffd9b3" stroke="#1d2433" stroke-width="2.2"/>
+                <path d="M11 6h13v2.5H11z" fill="#1d2433"/>
+                <path d="M11.5 5.5c0-2.8 2.5-4.2 5.5-4.2s5.5 1.4 5.5 4.2H11.5Z" fill="#ff3b4e" stroke="#1d2433" stroke-width="2"/>
+                <path d="M14 25l-3 7M20 25l4 6" stroke="#1d2433" stroke-width="4" stroke-linecap="round"/>
+                <path d="M23 15l5 3" stroke="#1d2433" stroke-width="3.5" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="loading-bar-track">
+              <div id="loading-bar-fill" class="loading-bar-fill"></div>
+              <span id="loading-pct" class="loading-pct">0%</span>
+            </div>
+          </div>
+          <p id="loading-tip" class="loading-tip">Heavier relics slow you down!</p>
+          <p id="loading-status">Loading Vault Arena...</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

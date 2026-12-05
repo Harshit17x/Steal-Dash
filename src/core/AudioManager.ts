@@ -1,0 +1,212 @@
+import type { EventBus } from './EventBus';
+
+export class AudioManager {
+  private ctx: AudioContext | null = null;
+  private userMuted = false;
+  private adMuted = false;
+  private unlocked = false;
+  private cashCombo = 0;
+  private lastCashTime = 0;
+  private wardenState: 'PATROL' | 'ALERT' | 'CHASE' | 'RETURN' = 'PATROL';
+  private alarmCooldown = 0;
+  private ambientCooldown = 1.2;
+  private ambientStep = 0;
+
+  private boundUnlock = () => this.unlock();
+
+  constructor(private bus?: EventBus) {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointerdown', this.boundUnlock, { passive: true });
+      window.addEventListener('touchstart', this.boundUnlock, { passive: true });
+      window.addEventListener('keydown', this.boundUnlock, { passive: true });
+    }
+    this.wireEvents();
+  }
+
+  dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.boundUnlock);
+      window.removeEventListener('touchstart', this.boundUnlock);
+      window.removeEventListener('keydown', this.boundUnlock);
+    }
+    void this.ctx?.close();
+    this.ctx = null;
+  }
+
+  unlock(): void {
+    if (typeof window === 'undefined') return;
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    if (!this.ctx) {
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+    if (!this.unlocked) {
+      // Silent 1-sample buffer unlock for iOS Safari
+      const buf = this.ctx.createBuffer(1, 1, 22050);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(this.ctx.destination);
+      src.start(0);
+      this.unlocked = true;
+    }
+  }
+
+  setUserMuted(muted: boolean): void {
+    this.userMuted = muted;
+  }
+
+  isUserMuted(): boolean {
+    return this.userMuted;
+  }
+
+  setAdMute(muted: boolean): void {
+    this.adMuted = muted;
+  }
+
+  isAdMuted(): boolean {
+    return this.adMuted;
+  }
+
+  isEffectiveMuted(): boolean {
+    return this.userMuted || this.adMuted;
+  }
+
+  playTone(freq: number, endFreq: number, duration: number, type: OscillatorType = 'triangle', gainPeak = 0.14): void {
+    if (this.isEffectiveMuted() || !this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + duration + 0.02);
+  }
+
+  playJump(): void {
+    this.playTone(240, 580, 0.13, 'sine', 0.11);
+  }
+
+  playFootstep(): void {
+    this.playTone(125, 65, 0.045, 'triangle', 0.045);
+  }
+
+  playLand(): void {
+    this.playTone(140, 55, 0.09, 'sine', 0.09);
+  }
+
+  update(dt: number, inTitleScreen: boolean, playerZ: number): void {
+    if (this.isEffectiveMuted() || !this.ctx || this.ctx.state !== 'running') {
+      return;
+    }
+
+    if (this.wardenState === 'CHASE') {
+      this.alarmCooldown -= dt;
+      if (this.alarmCooldown <= 0) {
+        this.alarmCooldown = 0.78;
+        this.playTone(480, 360, 0.14, 'sawtooth', 0.075);
+      }
+      return;
+    }
+
+    if (inTitleScreen) return;
+
+    this.ambientCooldown -= dt;
+    if (this.ambientCooldown <= 0) {
+      if (playerZ >= 10) {
+        // Home Plaza: soft warm major triad shimmer
+        const notes = [261.63, 329.63, 392.0, 523.25];
+        const f = notes[this.ambientStep % notes.length]!;
+        this.ambientStep += 1;
+        this.ambientCooldown = 2.6;
+        this.playTone(f, f * 1.01, 0.35, 'sine', 0.025);
+      } else {
+        // Vault / Laser zones: deeper stealth pulse
+        const root = playerZ < -12 ? 110 : 146.83;
+        const f = this.ambientStep % 2 === 0 ? root : root * 1.189;
+        this.ambientStep += 1;
+        this.ambientCooldown = 2.1;
+        this.playTone(f, f * 0.96, 0.28, 'triangle', 0.03);
+      }
+    }
+  }
+
+  playPickup(isHighRarity = false): void {
+    if (isHighRarity) {
+      this.playTone(523.25, 1046.5, 0.18, 'triangle', 0.16);
+      setTimeout(() => this.playTone(784, 1568, 0.22, 'sine', 0.14), 70);
+    } else {
+      this.playTone(440, 660, 0.11, 'triangle', 0.12);
+    }
+  }
+
+  playCashChime(): void {
+    const now = performance.now();
+    if (now - this.lastCashTime < 1500) {
+      this.cashCombo = Math.min(8, this.cashCombo + 1);
+    } else {
+      this.cashCombo = 0;
+    }
+    this.lastCashTime = now;
+    const base = 587.33 * Math.pow(1.06, this.cashCombo);
+    this.playTone(base, base * 1.25, 0.14, 'sine', 0.12);
+  }
+
+  playPadBuy(): void {
+    this.playTone(392, 587.33, 0.12, 'triangle', 0.14);
+    setTimeout(() => this.playTone(587.33, 783.99, 0.16, 'triangle', 0.14), 65);
+  }
+
+  playAlertHorn(): void {
+    this.playTone(220, 175, 0.26, 'sawtooth', 0.14);
+  }
+
+  playCaught(): void {
+    this.playTone(300, 95, 0.28, 'sawtooth', 0.15);
+  }
+
+  playGadget(): void {
+    this.playTone(340, 880, 0.15, 'sine', 0.12);
+  }
+
+  playFanfare(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.playTone(n, n * 1.02, 0.22, 'triangle', 0.15), idx * 80);
+    });
+  }
+
+  private wireEvents(): void {
+    if (!this.bus) return;
+    this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
+      this.playPickup(loot.rarity === 'legendary' || loot.rarity === 'mythic');
+    });
+    this.bus.on('LOOT_PLACED', ({ isFirstMythic }) => {
+      if (isFirstMythic) this.playFanfare();
+      else this.playCashChime();
+    });
+    this.bus.on('PAD_PURCHASED', () => this.playPadBuy());
+    this.bus.on('PLAYER_CAUGHT', () => this.playCaught());
+    this.bus.on('GADGET_USED', () => this.playGadget());
+    this.bus.on('WARDEN_STATE_CHANGED', ({ state }) => {
+      this.wardenState = state;
+      if (state === 'ALERT') this.playAlertHorn();
+    });
+    this.bus.on('EGG_HATCHED', ({ isFirstHighRarity }) => {
+      if (isFirstHighRarity) this.playFanfare();
+      else this.playPadBuy();
+    });
+    this.bus.on('REBIRTH_TRIGGERED', () => this.playFanfare());
+  }
+}

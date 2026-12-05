@@ -1,0 +1,834 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { EventBus } from './EventBus';
+import type { InputManager, InputSnapshot } from './InputManager';
+
+const IDLE_INPUT_SNAPSHOT: InputSnapshot = {
+  moveX: 0,
+  moveZ: 0,
+  jumpPressed: false,
+  jumpHeld: false,
+  gadgetPressed: false,
+  interactPressed: false,
+  emotePressed: false,
+  cameraYawDelta: 0,
+  cameraPitchDelta: 0,
+  cameraZoomDelta: 0,
+};
+
+export type ZoneLightId = 'hub' | 'z1' | 'z2' | 'z3';
+
+export interface ZoneLightProfile {
+  hemiSky: number;
+  fogColor: number;
+  sunIntensity: number;
+}
+
+export const ZONE_LIGHT_PROFILES: Record<ZoneLightId, ZoneLightProfile> = {
+  hub: { hemiSky: 0xcfe8ff, fogColor: 0xbfe3ff, sunIntensity: 2.4 },
+  z1: { hemiSky: 0xd8eeff, fogColor: 0xc4e7ff, sunIntensity: 2.4 },
+  z2: { hemiSky: 0xf3d4f0, fogColor: 0xdac4ee, sunIntensity: 2.3 },
+  z3: { hemiSky: 0xf0e0ba, fogColor: 0xd4cab2, sunIntensity: 2.0 },
+};
+
+export interface SimCallbacks {
+  onFixedTick: (dt: number, input: InputSnapshot, elapsedSimTime: number) => void;
+  onVisualUpdate: (visualDt: number, elapsedTime: number) => void;
+  onInterpolate?: (alpha: number) => void;
+}
+
+const SHADOW_FORWARD_TMP = new THREE.Vector3();
+const SHADOW_RIGHT_TMP = new THREE.Vector3();
+const SHADOW_UP_TMP = new THREE.Vector3();
+const WORLD_UP_TMP = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Snap directional-light follow target to multiples of a single shadow-map texel
+ * along the light's X/Y axes so shadow edges never crawl while moving.
+ */
+export function computeTexelSnappedShadowTarget(
+  target: THREE.Vector3,
+  sunOffset: THREE.Vector3,
+  frustumWidth: number,
+  mapSize: number,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  const texel = frustumWidth / Math.max(1, mapSize);
+  SHADOW_FORWARD_TMP.copy(sunOffset).normalize();
+  SHADOW_RIGHT_TMP.crossVectors(WORLD_UP_TMP, SHADOW_FORWARD_TMP);
+  if (SHADOW_RIGHT_TMP.lengthSq() < 1e-6) {
+    SHADOW_RIGHT_TMP.set(1, 0, 0);
+  } else {
+    SHADOW_RIGHT_TMP.normalize();
+  }
+  SHADOW_UP_TMP.crossVectors(SHADOW_FORWARD_TMP, SHADOW_RIGHT_TMP).normalize();
+
+  const u = Math.round(target.dot(SHADOW_RIGHT_TMP) / texel) * texel;
+  const v = Math.round(target.dot(SHADOW_UP_TMP) / texel) * texel;
+  const w = Math.round(target.dot(SHADOW_FORWARD_TMP) / texel) * texel;
+
+  out
+    .set(0, 0, 0)
+    .addScaledVector(SHADOW_RIGHT_TMP, u)
+    .addScaledVector(SHADOW_UP_TMP, v)
+    .addScaledVector(SHADOW_FORWARD_TMP, w);
+  return out;
+}
+
+export interface EngineMetrics {
+  fps: number;
+  drawCalls: number;
+  triangles: number;
+}
+
+const FIXED_DT = 1 / 60;
+const MAX_FRAME_DELTA = 0.1;
+const MAX_SUBSTEPS = 6;
+
+export class GameEngine {
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly renderer: THREE.WebGLRenderer;
+
+  private dirLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private skyDome: THREE.Mesh;
+  private skyUniforms: {
+    topColor: { value: THREE.Color };
+    horizonColor: { value: THREE.Color };
+    bottomColor: { value: THREE.Color };
+    sunColor: { value: THREE.Color };
+    sunDirection: { value: THREE.Vector3 };
+  };
+  private cloudLayers: Array<{
+    mesh: THREE.InstancedMesh;
+    items: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }>;
+  }> = [];
+  private cloudDummy = new THREE.Object3D();
+
+  private adPaused = false;
+  private modalPaused = false;
+  private tabHidden = false;
+  private titleMode = false;
+  private quality: 'low' | 'high' = 'high';
+
+  private rafId: number | null = null;
+  private lastTimeMs = 0;
+  private accumulator = 0;
+  private simTime = 0;
+  private visualTime = 0;
+
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private currentFps = 60;
+
+  // Third-person camera orbit
+  private camYaw = 0;
+  private camPitch = 0.36;
+  private camDistance = 8.6;
+  private camTarget = new THREE.Vector3(0, 1.5, 22.8);
+  private camLookSmooth = new THREE.Vector3(0, 1.5, 22.8);
+
+  private introSwoopActive = false;
+  private introSwoopElapsed = 0;
+  private introSwoopDuration = 2.0;
+  private introSwoopFrom = new THREE.Vector3(0, 9.5, -44);
+
+  private shakeIntensity = 0;
+  private shakeTimer = 0;
+  private shakeDuration = 0.28;
+  private baseFov = 56;
+  private fovOffset = 0;
+  private dashFovTimer = 0;
+  private slowMoScale = 1.0;
+  private slowMoTimer = 0;
+  private reduceFlashing = false;
+  private goldenHourActive = false;
+
+  private readonly sunOffset = new THREE.Vector3(22, 28, 14);
+  private readonly lookPosTmp = new THREE.Vector3();
+  private readonly snappedShadowTmp = new THREE.Vector3();
+  private readonly prevSnappedShadow = new THREE.Vector3(Number.NaN, Number.NaN, Number.NaN);
+  private readonly zoneHemiTargetTmp = new THREE.Color();
+  private readonly zoneFogTargetTmp = new THREE.Color();
+
+  private callbacks: SimCallbacks | null = null;
+  private boundResize = () => this.handleResize();
+  private boundVisibility = () => {
+    this.tabHidden = document.hidden;
+    if (!document.hidden) {
+      this.lastTimeMs = performance.now();
+    }
+  };
+
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private input: InputManager,
+    private bus: EventBus
+  ) {
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.Fog(0xbfe3ff, 126, 180);
+
+    this.camera = new THREE.PerspectiveCamera(
+      56,
+      Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
+      0.5,
+      180
+    );
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    // Sky dome: bright daytime gradient with warm sun glow.
+    const skyGeo = new THREE.SphereGeometry(140, 24, 12);
+    this.skyUniforms = {
+      topColor: { value: new THREE.Color(0x5aa9ff) },
+      horizonColor: { value: new THREE.Color(0xbfe3ff) },
+      bottomColor: { value: new THREE.Color(0x9dd1ff) },
+      sunColor: { value: new THREE.Color(0xfff4cf) },
+      sunDirection: { value: new THREE.Vector3(0.55, 0.7, 0.35).normalize() },
+    };
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: false,
+      uniforms: this.skyUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 bottomColor;
+        uniform vec3 sunColor;
+        uniform vec3 sunDirection;
+        varying vec3 vDir;
+        void main() {
+          vec3 dir = normalize(vDir);
+          float h = dir.y;
+          vec3 col = mix(horizonColor, topColor, pow(clamp(h, 0.0, 1.0), 0.55));
+          col = mix(col, bottomColor, smoothstep(0.0, -0.28, h));
+          float sun = pow(max(dot(dir, normalize(sunDirection)), 0.0), 380.0);
+          float glow = pow(max(dot(dir, normalize(sunDirection)), 0.0), 7.0);
+          col += sunColor * (sun * 1.6 + glow * 0.14);
+          gl_FragColor = vec4(col, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.skyDome.name = 'sky_dome';
+    this.skyDome.frustumCulled = false;
+    this.skyDome.renderOrder = -1000;
+    this.scene.add(this.skyDome);
+
+    this.buildDaytimeBackdrop();
+
+    // Soft studio environment gives the flat palette materials believable
+    // ambient specular without shipping an HDR asset.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.scene.environment = pmrem.fromScene(room, 0.04).texture;
+    this.scene.environmentIntensity = 0.12;
+    room.dispose();
+    pmrem.dispose();
+
+    // 1 HemisphereLight + 1 DirectionalLight per performance budget
+    this.hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x8a7a62, 0.75);
+    this.scene.add(this.hemiLight);
+
+    this.dirLight = new THREE.DirectionalLight(0xfff3dc, 2.4);
+    this.dirLight.position.copy(this.sunOffset);
+    this.dirLight.shadow.mapSize.set(2048, 2048);
+    this.dirLight.shadow.camera.near = 10;
+    this.dirLight.shadow.camera.far = 70;
+    this.dirLight.shadow.camera.left = -18;
+    this.dirLight.shadow.camera.right = 18;
+    this.dirLight.shadow.camera.top = 18;
+    this.dirLight.shadow.camera.bottom = -18;
+    this.dirLight.shadow.bias = -0.0005;
+    this.dirLight.shadow.normalBias = 0.02;
+    this.dirLight.shadow.radius = 3;
+    this.scene.add(this.dirLight);
+    this.scene.add(this.dirLight.target);
+
+    this.applyQualitySettings(this.detectDefaultQuality());
+    this.handleResize();
+
+    window.addEventListener('resize', this.boundResize);
+    document.addEventListener('visibilitychange', this.boundVisibility);
+
+    this.bus.on('QUALITY_CHANGED', ({ quality }) => this.applyQualitySettings(quality));
+    this.bus.on('REDUCE_FLASHING_CHANGED', ({ enabled }) => this.setReduceFlashing(enabled));
+    this.bus.on('MODAL_OPENED', () => {
+      this.modalPaused = true;
+    });
+    this.bus.on('MODAL_CLOSED', () => {
+      this.modalPaused = false;
+      this.lastTimeMs = performance.now();
+    });
+    this.bus.on('PLAYER_CAUGHT', () => this.triggerCameraShake(0.42, 0.28));
+    this.bus.on('GADGET_USED', ({ gadgetId }) => {
+      if (gadgetId === 'dash') this.triggerDashFovKick(4, 1.5);
+    });
+    this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
+      if (loot.rarity === 'mythic') this.triggerSlowMo(0.4, 0.15);
+    });
+  }
+
+  private detectDefaultQuality(): 'low' | 'high' {
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const lowMem = ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
+    return isMobile || lowMem ? 'low' : 'high';
+  }
+
+  applyQualitySettings(quality: 'low' | 'high'): void {
+    this.quality = quality;
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const rawDpr = window.devicePixelRatio || 1;
+    const dpr = quality === 'low' || isMobile ? 1 : Math.min(rawDpr, 1.75);
+    this.renderer.setPixelRatio(dpr);
+
+    const shadowsEnabled = quality === 'high' && !isMobile;
+    this.renderer.shadowMap.enabled = shadowsEnabled;
+    this.dirLight.castShadow = shadowsEnabled;
+    this.scene.environmentIntensity = 0.12;
+  }
+
+  setTitleMode(enabled: boolean): void {
+    this.titleMode = enabled;
+    if (enabled) {
+      this.camDistance = 15.2;
+      this.camPitch = 0.42;
+      this.camYaw = 0.45;
+      this.setCameraTarget(0, 1.2, 20.0, true);
+    } else {
+      this.camDistance = 8.6;
+      this.camPitch = 0.36;
+      this.camYaw = 0;
+    }
+  }
+
+  isTitleMode(): boolean {
+    return this.titleMode;
+  }
+
+  startIntroSwoop(from: THREE.Vector3, durationSec = 2.0): void {
+    this.introSwoopFrom.copy(from);
+    this.introSwoopDuration = Math.max(0.1, durationSec);
+    this.introSwoopElapsed = 0;
+    this.introSwoopActive = true;
+  }
+
+  skipIntroSwoop(): void {
+    this.introSwoopActive = false;
+  }
+
+  isIntroSwooping(): boolean {
+    return this.introSwoopActive;
+  }
+
+  precompile(): void {
+    this.renderer.compile(this.scene, this.camera);
+  }
+
+  setReduceFlashing(enabled: boolean): void {
+    this.reduceFlashing = enabled;
+    if (enabled) {
+      this.shakeTimer = 0;
+      this.shakeIntensity = 0;
+    }
+  }
+
+  triggerCameraShake(intensity = 0.42, duration = 0.28): void {
+    if (this.reduceFlashing) return;
+    this.shakeIntensity = Math.max(this.shakeIntensity, intensity);
+    this.shakeDuration = Math.max(0.05, duration);
+    this.shakeTimer = this.shakeDuration;
+  }
+
+  triggerDashFovKick(extraDeg = 4, duration = 1.5): void {
+    this.dashFovTimer = Math.max(this.dashFovTimer, duration);
+    void extraDeg;
+  }
+
+  triggerSlowMo(scale = 0.4, duration = 0.15): void {
+    this.slowMoScale = Math.max(0.1, Math.min(1.0, scale));
+    this.slowMoTimer = Math.max(0, duration);
+  }
+
+  getEffectiveTimeScale(): number {
+    return this.slowMoTimer > 0 ? this.slowMoScale : 1.0;
+  }
+
+  getShadowExtent(): number {
+    return this.dirLight.shadow.camera.right;
+  }
+
+  isShadowsEnabled(): boolean {
+    return this.renderer.shadowMap.enabled;
+  }
+
+  getLightingDebug(): {
+    sunIntensity: number;
+    hemiIntensity: number;
+    environmentIntensity: number;
+    fogNear: number;
+    fogFar: number;
+    shadowsEnabled: boolean;
+  } {
+    const fog = this.scene.fog instanceof THREE.Fog ? this.scene.fog : null;
+    return {
+      sunIntensity: this.dirLight.intensity,
+      hemiIntensity: this.hemiLight.intensity,
+      environmentIntensity: this.scene.environmentIntensity,
+      fogNear: fog?.near ?? 0,
+      fogFar: fog?.far ?? 0,
+      shadowsEnabled: this.renderer.shadowMap.enabled,
+    };
+  }
+
+  updateZoneLighting(zone: ZoneLightId, dt: number): void {
+    const profile = ZONE_LIGHT_PROFILES[zone];
+    const alpha = Math.min(1, Math.max(0, dt) * 3.0);
+
+    this.zoneHemiTargetTmp.setHex(profile.hemiSky);
+    this.hemiLight.color.lerp(this.zoneHemiTargetTmp, alpha);
+
+    if (this.scene.fog instanceof THREE.Fog && !(this.goldenHourActive && !this.reduceFlashing)) {
+      this.zoneFogTargetTmp.setHex(profile.fogColor);
+      this.scene.fog.color.lerp(this.zoneFogTargetTmp, alpha);
+    }
+
+    this.dirLight.intensity = THREE.MathUtils.lerp(
+      this.dirLight.intensity,
+      profile.sunIntensity,
+      alpha
+    );
+  }
+
+  setSkyGoldenHour(active: boolean): void {
+    this.goldenHourActive = active;
+    if (active && !this.reduceFlashing) {
+      this.skyUniforms.topColor.value.setHex(0xff9f43);
+      this.skyUniforms.horizonColor.value.setHex(0xffe19c);
+      this.skyUniforms.bottomColor.value.setHex(0xffc978);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.setHex(0xffe19c);
+      }
+      this.dirLight.color.setHex(0xffcf70);
+    } else {
+      this.skyUniforms.topColor.value.setHex(0x5aa9ff);
+      this.skyUniforms.horizonColor.value.setHex(0xbfe3ff);
+      this.skyUniforms.bottomColor.value.setHex(0x9dd1ff);
+      if (this.scene.fog instanceof THREE.Fog) {
+        this.scene.fog.color.setHex(0xbfe3ff);
+      }
+      this.dirLight.color.setHex(0xfff3dc);
+    }
+  }
+
+  setAdPaused(paused: boolean): void {
+    this.adPaused = paused;
+    if (!paused) {
+      this.lastTimeMs = performance.now();
+    }
+  }
+
+  isSimulationPaused(): boolean {
+    return this.adPaused || this.modalPaused || this.tabHidden;
+  }
+
+  getCameraYaw(): number {
+    return this.camYaw;
+  }
+
+  setCameraTarget(x: number, y: number, z: number, snap = false): void {
+    this.camTarget.set(x, y + 1.45, z);
+    if (snap) {
+      this.camLookSmooth.copy(this.camTarget);
+    }
+  }
+
+  start(callbacks: SimCallbacks): void {
+    this.callbacks = callbacks;
+    this.lastTimeMs = performance.now();
+    const tick = (nowMs: number) => {
+      this.rafId = requestAnimationFrame(tick);
+      this.stepFrame(nowMs);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    window.removeEventListener('resize', this.boundResize);
+    document.removeEventListener('visibilitychange', this.boundVisibility);
+    this.renderer.dispose();
+  }
+
+  getMetrics(): EngineMetrics {
+    return {
+      fps: Math.round(this.currentFps),
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
+  }
+
+  getRenderInfo(): { quality: 'low' | 'high'; shadows: boolean; pixelRatio: number } {
+    return {
+      quality: this.quality,
+      shadows: this.renderer.shadowMap.enabled,
+      pixelRatio: this.renderer.getPixelRatio(),
+    };
+  }
+
+  debugSetShadows(enabled: boolean): void {
+    this.renderer.shadowMap.enabled = enabled;
+    this.dirLight.castShadow = enabled;
+    this.scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      const mat = mesh.material;
+      if (!mat) return;
+      for (const m of Array.isArray(mat) ? mat : [mat]) {
+        m.needsUpdate = true;
+      }
+    });
+  }
+
+  debugScene(): Array<Record<string, unknown>> {
+    const rows: Array<Record<string, unknown>> = [];
+    this.scene.traverse((obj) => {
+      rows.push({
+        name: obj.name,
+        type: obj.type,
+        parent: obj.parent?.name ?? '',
+        castShadow: (obj as THREE.Mesh).castShadow ?? null,
+        receiveShadow: (obj as THREE.Mesh).receiveShadow ?? null,
+        visible: obj.visible,
+      });
+    });
+    return rows;
+  }
+
+  debugSetCastShadow(prefix: string, enabled: boolean): number {
+    let count = 0;
+    this.scene.traverse((obj) => {
+      if (!obj.name.startsWith(prefix)) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = enabled;
+        count += 1;
+      }
+    });
+    return count;
+  }
+
+  debugSetVisible(prefix: string, visible: boolean): number {
+    let count = 0;
+    this.scene.traverse((obj) => {
+      if (!obj.name.startsWith(prefix)) return;
+      obj.visible = visible;
+      count += 1;
+    });
+    return count;
+  }
+
+  debugPick(ndcX: number, ndcY: number): Record<string, unknown> | null {
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hit = raycaster.intersectObjects(this.scene.children, true)[0];
+    if (!hit) return null;
+    const mesh = hit.object as THREE.Mesh;
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    let uv: [number, number] | null = null;
+    if (hit.face && mesh.geometry?.attributes.uv) {
+      const uvAttr = mesh.geometry.attributes.uv;
+      const index = hit.face.a;
+      uv = [uvAttr.getX(index), uvAttr.getY(index)];
+    }
+    return {
+      object: hit.object.name || hit.object.type,
+      parent: hit.object.parent?.name ?? '',
+      point: [hit.point.x, hit.point.y, hit.point.z],
+      normal: hit.face ? [hit.face.normal.x, hit.face.normal.y, hit.face.normal.z] : null,
+      faceIndex: hit.faceIndex ?? null,
+      uv,
+      material: material?.type ?? '',
+      visible: hit.object.visible,
+    };
+  }
+
+  private handleResize(): void {
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  private stepFrame(nowMs: number): void {
+    const rawDelta = (nowMs - this.lastTimeMs) / 1000;
+    this.lastTimeMs = nowMs;
+    const clampedDt = Math.min(Math.max(rawDelta, 0), MAX_FRAME_DELTA);
+
+    this.fpsAccum += rawDelta > 0 ? rawDelta : FIXED_DT;
+    this.fpsFrames += 1;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = this.fpsFrames / this.fpsAccum;
+      this.fpsAccum = 0;
+      this.fpsFrames = 0;
+    }
+
+    if (this.adPaused) {
+      return;
+    }
+
+    if (this.slowMoTimer > 0) {
+      this.slowMoTimer = Math.max(0, this.slowMoTimer - clampedDt);
+      if (this.slowMoTimer <= 0) {
+        this.slowMoScale = 1.0;
+      }
+    }
+    const simDt = clampedDt * this.getEffectiveTimeScale();
+
+    if (!this.isSimulationPaused() && this.callbacks) {
+      this.accumulator += simDt;
+      let steps = 0;
+      while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
+        const rawSnapshot = this.input.poll();
+        const snapshot = this.titleMode ? IDLE_INPUT_SNAPSHOT : rawSnapshot;
+        if (!this.titleMode) {
+          this.updateCameraAngles(snapshot);
+        }
+        this.simTime += FIXED_DT;
+        this.callbacks.onFixedTick(FIXED_DT, snapshot, this.simTime);
+        this.accumulator -= FIXED_DT;
+        steps += 1;
+      }
+      if (steps >= MAX_SUBSTEPS) {
+        this.accumulator = 0;
+      }
+    }
+
+    this.visualTime += clampedDt;
+    this.updateBackdrop(clampedDt);
+    const alpha = this.isSimulationPaused() ? 1 : Math.min(1, this.accumulator / FIXED_DT);
+    this.callbacks?.onInterpolate?.(alpha);
+    this.updateCameraTransform(clampedDt);
+    this.callbacks?.onVisualUpdate(clampedDt, this.visualTime);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private buildDaytimeBackdrop(): void {
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+    const cloudParts: Array<[number, number, number, number, number, number]> = [
+      [0, 0, 0, 5.6, 1.7, 3.2],
+      [-2.1, -0.3, 0, 3.2, 1.2, 2.5],
+      [2.0, -0.2, 0.2, 3.0, 1.3, 2.4],
+      [-0.6, 0.75, -0.1, 3.0, 1.1, 2.4],
+    ];
+    const partGeos = cloudParts.map(([x, y, z, w, h, d]) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      return g;
+    });
+    const mergedCloud = mergeGeometries(partGeos, false);
+    partGeos.forEach((g) => g.dispose());
+    if (mergedCloud) {
+      const cloudCount = 20;
+      const mesh = new THREE.InstancedMesh(mergedCloud, cloudMat, cloudCount);
+      mesh.name = 'sky_clouds';
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.frustumCulled = false;
+
+      const items: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; speed: number }> = [];
+      for (let i = 0; i < cloudCount; i++) {
+        const angle = (i / cloudCount) * Math.PI * 2;
+        const radius = 56 + ((i * 19) % 48);
+        items.push({
+          x: Math.cos(angle) * radius,
+          y: 26 + ((i * 7) % 16),
+          z: Math.sin(angle) * radius - 12,
+          sx: 0.9 + (i % 3) * 0.4,
+          sy: 0.85 + (i % 2) * 0.3,
+          sz: 0.9 + ((i * 2) % 3) * 0.3,
+          speed: 0.55 + (i % 4) * 0.22,
+        });
+      }
+      this.scene.add(mesh);
+      this.cloudLayers.push({ mesh, items });
+    }
+
+    // Distant floating sky-city island silhouettes merged into 1 InstancedMesh draw call
+    const baseGeo = new THREE.BoxGeometry(10, 4, 9);
+    const towerGeo = new THREE.BoxGeometry(3.8, 9.5, 3.8);
+    towerGeo.translate(0, 6.75, 0);
+
+    const tintPart = (geo: THREE.BufferGeometry, r: number, g: number, b: number) => {
+      const count = geo.attributes.position!.count;
+      const colors = new Float32Array(count * 3);
+      for (let k = 0; k < count; k++) {
+        colors[k * 3] = r;
+        colors[k * 3 + 1] = g;
+        colors[k * 3 + 2] = b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    };
+    tintPart(baseGeo, 1, 1, 1);
+    tintPart(towerGeo, 0.78, 0.85, 0.95);
+
+    const mergedIsland = mergeGeometries([baseGeo, towerGeo], false);
+    baseGeo.dispose();
+    towerGeo.dispose();
+    if (mergedIsland) {
+      const islandMat = new THREE.MeshLambertMaterial({ color: 0x8fc3ef, vertexColors: true });
+      const islandCount = 14;
+      const islands = new THREE.InstancedMesh(mergedIsland, islandMat, islandCount);
+      islands.name = 'sky_islands';
+      islands.castShadow = false;
+      islands.receiveShadow = false;
+
+      const d = this.cloudDummy;
+      for (let i = 0; i < islandCount; i++) {
+        const angle = (i / islandCount) * Math.PI * 2 + 0.18;
+        const dist = 82 + (i % 3) * 14;
+        const ix = Math.cos(angle) * dist;
+        const iz = Math.sin(angle) * dist - 14;
+        const iy = -7 + (i % 4) * 3.5;
+        const scaleXZ = 0.95 + (i % 4) * 0.28;
+        const scaleY = 0.85 + (i % 3) * 0.35;
+
+        d.position.set(ix, iy, iz);
+        d.rotation.set(0, angle, 0);
+        d.scale.set(scaleXZ, scaleY, scaleXZ);
+        d.updateMatrix();
+        islands.setMatrixAt(i, d.matrix);
+      }
+      islands.instanceMatrix.needsUpdate = true;
+      this.scene.add(islands);
+    }
+  }
+
+  private updateBackdrop(dt: number): void {
+    const d = this.cloudDummy;
+    for (const layer of this.cloudLayers) {
+      for (let i = 0; i < layer.items.length; i++) {
+        const c = layer.items[i]!;
+        c.x += c.speed * dt;
+        if (c.x > 115) c.x = -115;
+        d.position.set(c.x, c.y, c.z);
+        d.rotation.set(0, 0, 0);
+        d.scale.set(c.sx, c.sy, c.sz);
+        d.updateMatrix();
+        layer.mesh.setMatrixAt(i, d.matrix);
+      }
+      layer.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateCameraAngles(input: InputSnapshot): void {
+    this.camYaw += input.cameraYawDelta;
+    this.camPitch = Math.max(0.16, Math.min(1.12, this.camPitch + input.cameraPitchDelta));
+    this.camDistance = Math.max(6.5, Math.min(15.5, this.camDistance + input.cameraZoomDelta));
+  }
+
+  private updateCameraTransform(dt: number): void {
+    if (this.titleMode) {
+      this.camYaw += dt * 0.14;
+      this.camTarget.set(0, 1.8, 19.5);
+    }
+    const lerpAlpha = 1 - Math.exp(-12 * dt);
+    this.camLookSmooth.lerp(this.camTarget, lerpAlpha);
+
+    const horiz = Math.cos(this.camPitch) * this.camDistance;
+    const vert = Math.sin(this.camPitch) * this.camDistance;
+
+    let camX = this.camLookSmooth.x + Math.sin(this.camYaw) * horiz;
+    let camY = Math.max(1.0, this.camLookSmooth.y + vert);
+    let camZ = this.camLookSmooth.z + Math.cos(this.camYaw) * horiz;
+    const lookPos = this.lookPosTmp.copy(this.camLookSmooth);
+
+    if (this.introSwoopActive && !this.titleMode) {
+      this.introSwoopElapsed += dt;
+      const rawT = Math.min(1, this.introSwoopElapsed / this.introSwoopDuration);
+      // Cubic smoothstep from vault landmark to player follow camera
+      const smooth = rawT * rawT * (3 - 2 * rawT);
+      camX = THREE.MathUtils.lerp(this.introSwoopFrom.x, camX, smooth);
+      camY = THREE.MathUtils.lerp(this.introSwoopFrom.y, camY, smooth);
+      camZ = THREE.MathUtils.lerp(this.introSwoopFrom.z + 10, camZ, smooth);
+      lookPos.set(
+        THREE.MathUtils.lerp(this.introSwoopFrom.x, this.camLookSmooth.x, smooth),
+        THREE.MathUtils.lerp(Math.max(1.8, this.introSwoopFrom.y - 5.5), this.camLookSmooth.y, smooth),
+        THREE.MathUtils.lerp(this.introSwoopFrom.z, this.camLookSmooth.z, smooth)
+      );
+      if (rawT >= 1) {
+        this.introSwoopActive = false;
+      }
+    }
+
+    if (this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const frac = this.shakeTimer / this.shakeDuration;
+      const mag = this.shakeIntensity * frac;
+      const ox = (Math.random() - 0.5) * 2 * mag;
+      const oy = (Math.random() - 0.5) * 2 * mag;
+      camX += ox;
+      camY += oy;
+      lookPos.x += ox * 0.45;
+      lookPos.y += oy * 0.45;
+      if (this.shakeTimer <= 0) this.shakeIntensity = 0;
+    }
+
+    if (this.dashFovTimer > 0) {
+      this.dashFovTimer = Math.max(0, this.dashFovTimer - dt);
+    }
+    const targetFovOffset = this.dashFovTimer > 0 && !this.titleMode ? 4.0 : 0.0;
+    this.fovOffset = THREE.MathUtils.lerp(this.fovOffset, targetFovOffset, Math.min(1, 10 * dt));
+    const targetFov = this.baseFov + this.fovOffset;
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.camera.position.set(camX, camY, camZ);
+    this.camera.lookAt(lookPos);
+
+    // Sky is rendered from the camera centre so the gradient never clips.
+    this.skyDome.position.copy(this.camera.position);
+
+    // Snap directional shadow target to texels in light space so shadows never crawl
+    if (this.quality === 'high') {
+      const frustumW = this.dirLight.shadow.camera.right - this.dirLight.shadow.camera.left;
+      const snapped = computeTexelSnappedShadowTarget(
+        this.camLookSmooth,
+        this.sunOffset,
+        frustumW,
+        this.dirLight.shadow.mapSize.x,
+        this.snappedShadowTmp
+      );
+      if (snapped.distanceToSquared(this.prevSnappedShadow) > 1e-8) {
+        this.prevSnappedShadow.copy(snapped);
+        this.dirLight.target.position.copy(snapped);
+        this.dirLight.position.copy(snapped).add(this.sunOffset);
+      }
+    }
+  }
+}
