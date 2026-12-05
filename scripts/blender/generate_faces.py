@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Generate the 64x64 2x2 expression face atlas for Steal & Dash characters."""
+"""Generate the 512x256 4x2 (8-cell) expression face atlas for Steal & Dash."""
 from pathlib import Path
 import struct
 import zlib
 
-SIZE = 64
-CELL = 32  # 2x2 grid: (0,0)=happy, (1,0)=determined, (0,1)=panic, (1,1)=wink
+WIDTH = 512
+HEIGHT = 256
+CELL = 128
+
+# Row 0: (0,0)=happy, (1,0)=determined, (2,0)=panic, (3,0)=wink
+# Row 1: (0,1)=smug,  (1,1)=shocked,    (2,1)=sleepy,(3,1)=cheer
 
 INK = (29, 36, 51, 255)
 WHITE = (255, 255, 255, 255)
-CHEEK = (255, 138, 154, 190)
+CHEEK = (255, 138, 154, 210)
 SWEAT = (54, 227, 255, 235)
 TONGUE = (255, 92, 138, 255)
-CLEAR = (0, 0, 0, 0)
+GOLD = (255, 197, 49, 255)
 
 
 def make_png(width: int, height: int, pixels: bytearray) -> bytes:
@@ -33,8 +37,8 @@ def make_png(width: int, height: int, pixels: bytearray) -> bytes:
 
 
 def set_px(buf: bytearray, x: int, y: int, rgba: tuple[int, int, int, int]) -> None:
-    if 0 <= x < SIZE and 0 <= y < SIZE:
-        idx = (y * SIZE + x) * 4
+    if 0 <= x < WIDTH and 0 <= y < HEIGHT:
+        idx = (y * WIDTH + x) * 4
         buf[idx : idx + 4] = bytes(rgba)
 
 
@@ -53,77 +57,117 @@ def fill_circle(buf: bytearray, cx: float, cy: float, r: float, rgba: tuple[int,
 
 
 def draw_happy(buf: bytearray, ox: int, oy: int) -> None:
-    # Rosy cheeks
-    fill_rect(buf, ox + 4, oy + 17, 5, 3, CHEEK)
-    fill_rect(buf, ox + 23, oy + 17, 5, 3, CHEEK)
-    # Big shiny eyes
-    for ex in (ox + 9, ox + 22):
-        fill_circle(buf, ex, oy + 12, 3.1, INK)
-        fill_rect(buf, ex - 1, oy + 10, 2, 2, WHITE)
-    # Happy open smile
-    fill_rect(buf, ox + 10, oy + 20, 12, 2, INK)
-    fill_rect(buf, ox + 11, oy + 22, 10, 3, INK)
-    fill_rect(buf, ox + 12, oy + 21, 8, 2, WHITE)
-    fill_rect(buf, ox + 13, oy + 23, 6, 2, TONGUE)
+    fill_rect(buf, ox + 16, oy + 68, 20, 10, CHEEK)
+    fill_rect(buf, ox + 92, oy + 68, 20, 10, CHEEK)
+    for ex in (ox + 38, ox + 90):
+        fill_circle(buf, ex, oy + 48, 13, INK)
+        fill_circle(buf, ex - 4, oy + 42, 4.5, WHITE)
+    fill_rect(buf, ox + 40, oy + 80, 48, 8, INK)
+    fill_circle(buf, ox + 64, oy + 88, 18, INK)
+    fill_rect(buf, ox + 46, oy + 80, 36, 12, WHITE)
+    fill_rect(buf, ox + 52, oy + 92, 24, 10, TONGUE)
 
 
 def draw_determined(buf: bytearray, ox: int, oy: int) -> None:
-    # Angled brows
-    for i in range(6):
-        fill_rect(buf, ox + 6 + i, oy + 7 + i // 2, 2, 2, INK)
-        fill_rect(buf, ox + 24 - i, oy + 7 + i // 2, 2, 2, INK)
-    # Focused eyes
-    for ex in (ox + 9, ox + 22):
-        fill_rect(buf, ex - 2, oy + 11, 5, 4, INK)
-        fill_rect(buf, ex - 1, oy + 11, 2, 2, WHITE)
-    # Confident smirk
-    fill_rect(buf, ox + 11, oy + 21, 9, 2, INK)
-    fill_rect(buf, ox + 19, oy + 19, 3, 2, INK)
+    for i in range(28):
+        fill_rect(buf, ox + 22 + i, oy + 24 + i // 3, 6, 8, INK)
+        fill_rect(buf, ox + 100 - i, oy + 24 + i // 3, 6, 8, INK)
+    for ex in (ox + 38, ox + 90):
+        fill_rect(buf, ex - 10, oy + 42, 20, 18, INK)
+        fill_rect(buf, ex - 6, oy + 44, 7, 7, WHITE)
+    fill_rect(buf, ox + 42, oy + 84, 38, 8, INK)
+    fill_rect(buf, ox + 78, oy + 76, 12, 10, INK)
 
 
 def draw_panic(buf: bytearray, ox: int, oy: int) -> None:
-    # Raised brows
-    fill_rect(buf, ox + 6, oy + 6, 5, 2, INK)
-    fill_rect(buf, ox + 21, oy + 6, 5, 2, INK)
-    # Wide eyes with tiny pupils
-    for ex in (ox + 9, ox + 22):
-        fill_circle(buf, ex, oy + 13, 3.8, INK)
-        fill_circle(buf, ex, oy + 13, 2.7, WHITE)
-        fill_rect(buf, ex - 1, oy + 12, 2, 2, INK)
-    # Open "O" mouth
-    fill_circle(buf, ox + 16, oy + 23, 3.6, INK)
-    fill_circle(buf, ox + 16, oy + 23, 2.0, TONGUE)
-    # Sweat drop
-    fill_rect(buf, ox + 27, oy + 7, 3, 5, SWEAT)
-    set_px(buf, ox + 28, oy + 6, SWEAT)
+    fill_rect(buf, ox + 24, oy + 22, 24, 7, INK)
+    fill_rect(buf, ox + 80, oy + 22, 24, 7, INK)
+    for ex in (ox + 38, ox + 90):
+        fill_circle(buf, ex, oy + 52, 16, INK)
+        fill_circle(buf, ex, oy + 52, 11, WHITE)
+        fill_circle(buf, ex, oy + 52, 5, INK)
+        fill_rect(buf, ex - 6, oy + 44, 4, 4, WHITE)
+    fill_circle(buf, ox + 64, oy + 92, 15, INK)
+    fill_circle(buf, ox + 64, oy + 94, 9, TONGUE)
+    fill_rect(buf, ox + 106, oy + 26, 10, 20, SWEAT)
+    fill_circle(buf, ox + 111, oy + 44, 6, SWEAT)
 
 
 def draw_wink(buf: bytearray, ox: int, oy: int) -> None:
-    # Cheeks
-    fill_rect(buf, ox + 4, oy + 17, 5, 3, CHEEK)
-    fill_rect(buf, ox + 23, oy + 17, 5, 3, CHEEK)
-    # Left happy eye
-    fill_circle(buf, ox + 9, oy + 12, 3.1, INK)
-    fill_rect(buf, ox + 8, oy + 10, 2, 2, WHITE)
-    # Right wink ^ arc
-    fill_rect(buf, ox + 19, oy + 12, 2, 2, INK)
-    fill_rect(buf, ox + 21, oy + 10, 3, 2, INK)
-    fill_rect(buf, ox + 24, oy + 12, 2, 2, INK)
-    # Grin
-    fill_rect(buf, ox + 10, oy + 20, 12, 2, INK)
-    fill_rect(buf, ox + 12, oy + 22, 8, 2, INK)
+    fill_rect(buf, ox + 16, oy + 68, 20, 10, CHEEK)
+    fill_rect(buf, ox + 92, oy + 68, 20, 10, CHEEK)
+    fill_circle(buf, ox + 38, oy + 48, 13, INK)
+    fill_circle(buf, ox + 34, oy + 42, 4.5, WHITE)
+    # Crisp wink arch on right eye
+    for i in range(28):
+        dx = i - 14
+        arc_y = int(oy + 42 + (dx * dx) * 0.05)
+        fill_rect(buf, ox + 90 + dx, arc_y, 5, 7, INK)
+    fill_rect(buf, ox + 38, oy + 82, 52, 8, INK)
+    fill_rect(buf, ox + 46, oy + 90, 36, 7, INK)
+
+
+def draw_smug(buf: bytearray, ox: int, oy: int) -> None:
+    # Flat cool half-lidded brows & eyes + wry smirk
+    fill_rect(buf, ox + 22, oy + 32, 30, 8, INK)
+    fill_rect(buf, ox + 76, oy + 28, 30, 8, INK)
+    for ex in (ox + 38, ox + 90):
+        fill_rect(buf, ex - 12, oy + 42, 24, 14, INK)
+        fill_rect(buf, ex - 6, oy + 44, 7, 6, WHITE)
+    fill_rect(buf, ox + 42, oy + 84, 34, 7, INK)
+    fill_rect(buf, ox + 74, oy + 78, 14, 7, INK)
+
+
+def draw_shocked(buf: bytearray, ox: int, oy: int) -> None:
+    fill_rect(buf, ox + 24, oy + 18, 22, 7, INK)
+    fill_rect(buf, ox + 82, oy + 18, 22, 7, INK)
+    for ex in (ox + 38, ox + 90):
+        fill_circle(buf, ex, oy + 48, 17, INK)
+        fill_circle(buf, ex, oy + 48, 11, WHITE)
+        fill_circle(buf, ex, oy + 48, 6, INK)
+        fill_circle(buf, ex - 5, oy + 42, 4, WHITE)
+    fill_circle(buf, ox + 64, oy + 90, 12, INK)
+    fill_circle(buf, ox + 64, oy + 90, 6, GOLD)
+
+
+def draw_sleepy(buf: bytearray, ox: int, oy: int) -> None:
+    # Closed eyes for both sleepy mood and 0.12s natural blink
+    fill_rect(buf, ox + 22, oy + 50, 32, 8, INK)
+    fill_rect(buf, ox + 74, oy + 50, 32, 8, INK)
+    fill_rect(buf, ox + 26, oy + 56, 24, 4, INK)
+    fill_rect(buf, ox + 78, oy + 56, 24, 4, INK)
+    fill_rect(buf, ox + 48, oy + 84, 32, 6, INK)
+
+
+def draw_cheer(buf: bytearray, ox: int, oy: int) -> None:
+    fill_rect(buf, ox + 14, oy + 66, 22, 12, CHEEK)
+    fill_rect(buf, ox + 92, oy + 66, 22, 12, CHEEK)
+    for cx in (ox + 38, ox + 90):
+        for i in range(28):
+            dx = i - 14
+            arc_y = int(oy + 38 + (dx * dx) * 0.06)
+            fill_rect(buf, cx + dx, arc_y, 6, 8, INK)
+        fill_circle(buf, cx, oy + 54, 4, WHITE)
+    fill_rect(buf, ox + 36, oy + 76, 56, 8, INK)
+    fill_circle(buf, ox + 64, oy + 88, 22, INK)
+    fill_rect(buf, ox + 44, oy + 78, 40, 12, WHITE)
+    fill_rect(buf, ox + 50, oy + 92, 28, 12, TONGUE)
 
 
 def main() -> None:
-    pixels = bytearray(SIZE * SIZE * 4)
-    draw_happy(pixels, 0, 0)
-    draw_determined(pixels, CELL, 0)
-    draw_panic(pixels, 0, CELL)
-    draw_wink(pixels, CELL, CELL)
+    pixels = bytearray(WIDTH * HEIGHT * 4)
+    draw_happy(pixels, 0 * CELL, 0 * CELL)
+    draw_determined(pixels, 1 * CELL, 0 * CELL)
+    draw_panic(pixels, 2 * CELL, 0 * CELL)
+    draw_wink(pixels, 3 * CELL, 0 * CELL)
+    draw_smug(pixels, 0 * CELL, 1 * CELL)
+    draw_shocked(pixels, 1 * CELL, 1 * CELL)
+    draw_sleepy(pixels, 2 * CELL, 1 * CELL)
+    draw_cheer(pixels, 3 * CELL, 1 * CELL)
 
     out_path = Path(__file__).resolve().parents[2] / "public/assets/textures/faces.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(make_png(SIZE, SIZE, pixels))
+    out_path.write_bytes(make_png(WIDTH, HEIGHT, pixels))
     print(f"Generated {out_path} ({out_path.stat().st_size} bytes)")
 
 

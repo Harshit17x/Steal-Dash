@@ -3,7 +3,6 @@ import { getEffectiveCashPerSec } from '../data/lootConfig';
 import { getNextRebirthCost, getRebirthMultiplier } from '../data/tycoonConfig';
 import type { GameStore } from '../state/GameStore';
 
-const MAX_OFFLINE_SECONDS = 8 * 3600;
 const MIN_OFFLINE_SECONDS = 60;
 const OFFLINE_RATE_FACTOR = 0.5;
 export const GOLDEN_HOUR_INTERVAL_SECONDS = 600;
@@ -13,20 +12,22 @@ export function computeCashPerSec(
   pedestals: ReadonlyArray<{ relicId: string; mutation: 'normal' | 'golden' | 'diamond' | 'rainbow' }>,
   petIncomeBonus: number,
   rebirths: number,
-  tempBoostMultiplier: number
+  tempBoostMultiplier: number,
+  collectionMultiplier = 1.0
 ): number {
   let baseSum = 0;
   for (const p of pedestals) {
     baseSum += getEffectiveCashPerSec(p.relicId, p.mutation);
   }
   const rebirthMult = getRebirthMultiplier(rebirths);
-  return baseSum * (1 + petIncomeBonus) * rebirthMult * tempBoostMultiplier;
+  return baseSum * (1 + petIncomeBonus) * rebirthMult * tempBoostMultiplier * collectionMultiplier;
 }
 
 export function calculateOfflineEarnings(
   lastSavedTimestamp: number,
   nowTimestamp: number,
-  cashPerSec: number
+  cashPerSec: number,
+  maxHours = 8
 ): { amount: number; elapsedSeconds: number } {
   if (cashPerSec <= 0 || lastSavedTimestamp <= 0) {
     return { amount: 0, elapsedSeconds: 0 };
@@ -35,9 +36,18 @@ export function calculateOfflineEarnings(
   if (elapsedSeconds < MIN_OFFLINE_SECONDS) {
     return { amount: 0, elapsedSeconds };
   }
-  const cappedSeconds = Math.min(elapsedSeconds, MAX_OFFLINE_SECONDS);
+  const capSec = Math.max(3600, maxHours * 3600);
+  const cappedSeconds = Math.min(elapsedSeconds, capSec);
   const amount = Math.floor(cashPerSec * cappedSeconds * OFFLINE_RATE_FACTOR);
   return { amount, elapsedSeconds: cappedSeconds };
+}
+
+export function formatVaultRemainingText(capHours: number, elapsedOfflineSec = 0): string {
+  const capSec = Math.max(3600, capHours * 3600);
+  const remSec = Math.max(0, capSec - Math.max(0, elapsedOfflineSec));
+  const h = Math.floor(remSec / 3600);
+  const m = Math.floor((remSec % 3600) / 60);
+  return `Vault full in ${h} h ${m} m`;
 }
 
 export class EconomySystem {
@@ -73,11 +83,13 @@ export class EconomySystem {
   }
 
   recalculateRate(): number {
+    const bookMult = this.store.getCollectionStats().bookMultiplier;
     const rate = computeCashPerSec(
       this.store.state.pedestals,
       this.petIncomeBonusProvider(),
       this.store.state.rebirths,
-      this.getActiveTempMultiplier()
+      this.getActiveTempMultiplier(),
+      bookMult
     );
     this.store.cashPerSec = rate;
     return rate;
@@ -85,7 +97,12 @@ export class EconomySystem {
 
   checkOfflineEarnings(now = Date.now()): { amount: number; elapsedSeconds: number } {
     const rate = this.recalculateRate();
-    const result = calculateOfflineEarnings(this.store.state.lastSavedTimestamp, now, rate);
+    const result = calculateOfflineEarnings(
+      this.store.state.lastSavedTimestamp,
+      now,
+      rate,
+      this.store.getVaultCapHours()
+    );
     if (result.amount > 0) {
       this.bus.emit('OFFLINE_EARNINGS_READY', result);
     }

@@ -1,4 +1,5 @@
 import type { EventBus } from '../core/EventBus';
+import { rollPetFromEgg } from '../data/petConfig';
 import { getRebirthMultiplier } from '../data/tycoonConfig';
 import type { GameStore } from '../state/GameStore';
 
@@ -18,6 +19,8 @@ export interface DailyChestStatus {
   currentStreak: number;
   nextStreak: number;
   rewardCash: number;
+  rewardDiamonds: number;
+  grantsDiamondEgg: boolean;
 }
 
 export function getDailyChestStatus(store: GameStore, now = Date.now()): DailyChestStatus {
@@ -37,12 +40,17 @@ export function getDailyChestStatus(store: GameStore, now = Date.now()): DailyCh
   const baseReward = DAILY_REWARD_SCHEDULE[tierIdx]!;
   const rewardCash = Math.round(baseReward * getRebirthMultiplier(store.state.rebirths));
 
+  const rewardDiamonds = nextStreak >= 7 ? 5 : nextStreak >= 5 ? 3 : nextStreak >= 3 ? 1 : 0;
+  const grantsDiamondEgg = nextStreak >= 7;
+
   return {
     canClaim,
     todayKey,
     currentStreak: streak,
     nextStreak,
     rewardCash,
+    rewardDiamonds,
+    grantsDiamondEgg,
   };
 }
 
@@ -50,13 +58,22 @@ export function claimDailyChest(
   store: GameStore,
   bus: EventBus,
   now = Date.now()
-): { claimed: boolean; streak: number; rewardCash: number } {
+): { claimed: boolean; streak: number; rewardCash: number; rewardDiamonds: number; diamondPetId?: string } {
   const status = getDailyChestStatus(store, now);
   if (!status.canClaim) {
-    return { claimed: false, streak: status.currentStreak, rewardCash: 0 };
+    return { claimed: false, streak: status.currentStreak, rewardCash: 0, rewardDiamonds: 0 };
   }
 
   store.addCash(status.rewardCash);
+  if (status.rewardDiamonds > 0) {
+    store.addDiamonds(status.rewardDiamonds);
+  }
+  let diamondPetId: string | undefined;
+  if (status.grantsDiamondEgg) {
+    const rolled = rollPetFromEgg('mythic');
+    store.addPet(rolled.id, 'diamond');
+    diamondPetId = rolled.id;
+  }
   store.setDailyChestClaimed(status.todayKey, status.nextStreak);
   bus.emit('SAVE_REQUESTED', { immediate: true });
 
@@ -64,5 +81,7 @@ export function claimDailyChest(
     claimed: true,
     streak: status.nextStreak,
     rewardCash: status.rewardCash,
+    rewardDiamonds: status.rewardDiamonds,
+    diamondPetId,
   };
 }

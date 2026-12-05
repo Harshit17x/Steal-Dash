@@ -34,9 +34,9 @@
 
 .modal-tab {
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 14px;
   border: var(--stroke) solid var(--panel-stroke);
-  border-radius: var(--radius-s);
+  border-radius: 999px;
   background: var(--surface-soft);
   color: var(--panel-ink);
   font-family: var(--font-display);
@@ -46,6 +46,13 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.2);
+  transition: transform 80ms ease, box-shadow 80ms ease;
+}
+
+.modal-tab:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 rgba(29, 36, 51, 0.2);
 }
 
 .modal-tab.is-active {
@@ -77,6 +84,11 @@
 
 .modal-card-tile.is-equipped {
   background: #dcfce7;
+}
+
+.modal-card-tile.is-legendary {
+  background: #fffbeb;
+  box-shadow: 0 0 18px rgba(255, 176, 32, 0.38);
 }
 
 .modal-card-tile.is-silhouette {
@@ -165,9 +177,35 @@
 }
 
 .item-meta {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
-  color: #475569;
+  color: #334155;
+}
+
+.sd-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-m);
+  background: var(--surface-soft);
+  border: var(--stroke) solid var(--panel-stroke);
+}
+
+.sd-slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--panel-ink);
+}
+
+.sd-slider-input {
+  width: 100%;
+  accent-color: var(--c-primary);
+  min-height: 28px;
+  cursor: pointer;
 }
 
 .pill-chance {
@@ -289,6 +327,33 @@
 
 .egg-visual.is-wobbling {
   animation: sd-egg-wobble 0.42s ease-in-out 3;
+}
+
+.egg-crack {
+  position: absolute;
+  width: 6px;
+  background: var(--panel-stroke);
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.egg-crack-a {
+  left: 34px;
+  top: 28px;
+  height: 36px;
+  transform: rotate(22deg);
+}
+
+.egg-crack-b {
+  left: 50px;
+  top: 44px;
+  height: 32px;
+  transform: rotate(-28deg);
+}
+
+.egg-visual.is-cracking .egg-crack {
+  opacity: 1;
 }
 
 @keyframes sd-egg-wobble {

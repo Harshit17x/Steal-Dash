@@ -1,3 +1,4 @@
+import type { AudioManager } from '../core/AudioManager';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import {
   ALL_COSMETICS,
@@ -22,7 +23,9 @@ import {
   PETS,
   PET_BY_ID,
   rollPetFromEgg,
+  rollPetVariant,
   type EggTierId,
+  type PetVariant,
 } from '../data/petConfig';
 import { getNextRebirthCost, getRebirthMultiplier } from '../data/tycoonConfig';
 import type { LeaderboardEntry } from '../entities/LobbyBotManager';
@@ -36,6 +39,8 @@ import {
 import type { EconomySystem } from '../systems/EconomySystem';
 import type { GadgetSystem } from '../systems/GadgetSystem';
 import type { QuestSystem } from '../systems/QuestSystem';
+import type { BlackMarketSystem } from '../systems/BlackMarketSystem';
+import { formatCountdownMmSs, BLACK_MARKET_REROLL_COINS } from '../systems/BlackMarketSystem';
 import { formatCash } from './HudController';
 import { createIcon, type IconName } from './icons';
 import { buildLeaderboardElement } from './Leaderboard';
@@ -63,7 +68,9 @@ export class ModalManager {
     private adManager: AdManager,
     private bus: EventBus,
     private gadgetSystem?: GadgetSystem,
-    private questSystem?: QuestSystem
+    private questSystem?: QuestSystem,
+    private blackMarket?: BlackMarketSystem,
+    private audio?: AudioManager
   ) {
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'modal-backdrop hidden';
@@ -109,6 +116,42 @@ export class ModalManager {
       clearTimeout(id);
     }
     this.activeTimers = [];
+  }
+
+  private triggerButtonBounce(btn: HTMLButtonElement): void {
+    btn.classList.remove('is-bouncing');
+    void btn.offsetWidth;
+    btn.classList.add('is-bouncing');
+  }
+
+  private triggerInsufficientShake(btn: HTMLButtonElement, missingText: string): void {
+    const prevText = btn.textContent ?? '';
+    btn.classList.remove('sd-btn--error-shake');
+    void btn.offsetWidth;
+    btn.classList.add('sd-btn--error-shake');
+    btn.textContent = missingText;
+    this.audio?.playErrorBuzz();
+    const timer = window.setTimeout(() => {
+      btn.classList.remove('sd-btn--error-shake');
+      btn.textContent = prevText;
+    }, 1100);
+    this.activeTimers.push(timer);
+  }
+
+  private triggerPurchaseFeedback(btn: HTMLButtonElement, label: string, color = '#3ddc5f'): void {
+    this.triggerButtonBounce(btn);
+    this.audio?.playPadBuy();
+    this.bus.emit('PARTICLE_BURST', {
+      color: Number.parseInt(color.replace('#', ''), 16) || 0x3ddc5f,
+      count: 14,
+      position: { x: 0, y: 1.5, z: 33 },
+    });
+    this.bus.emit('FLOATING_TEXT_REQUEST', {
+      text: label,
+      color,
+      position: { x: 0, y: 2.0, z: 33 },
+      scale: 1.15,
+    });
   }
 
   private openPanel(
@@ -229,12 +272,18 @@ export class ModalManager {
                 };
               } else {
                 btn.className = `sd-btn ${affordable ? 'sd-btn--cash' : 'sd-btn--muted'} sd-btn--sm sd-btn--wide`;
-                btn.disabled = !affordable;
                 if (!affordable) btn.appendChild(createIcon('lock'));
                 btn.appendChild(document.createTextNode(formatCash(gadget.cost)));
                 btn.onclick = () => {
-                  if (!this.store.spendCash(gadget.cost)) return;
+                  if (!this.store.spendCash(gadget.cost)) {
+                    this.triggerInsufficientShake(
+                      btn,
+                      `Need ${formatCash(Math.max(1, gadget.cost - this.store.state.cash))}!`
+                    );
+                    return;
+                  }
                   this.store.unlockGadget(gadget.id);
+                  this.triggerPurchaseFeedback(btn, `BOUGHT ${gadget.name.toUpperCase()}!`, gadget.badgeColor);
                   this.bus.emit('SAVE_REQUESTED', { immediate: true });
                   renderTab();
                 };
@@ -336,7 +385,8 @@ export class ModalManager {
                 const affordable = this.store.state.cash >= item.cost;
 
                 const tile = document.createElement('div');
-                tile.className = `modal-card-tile ${equipped ? 'is-equipped' : ''}`;
+                const isLegendGlow = item.id === 'trail_rainbow' || item.id === 'hat_crown';
+                tile.className = `modal-card-tile ${equipped ? 'is-equipped' : ''}${isLegendGlow ? ' is-legendary' : ''}`;
                 tile.style.borderColor = item.cssColor ?? 'var(--panel-stroke)';
 
                 if (equipped) {
@@ -377,12 +427,18 @@ export class ModalManager {
                   };
                 } else {
                   btn.className = `sd-btn ${affordable ? 'sd-btn--cash' : 'sd-btn--muted'} sd-btn--sm sd-btn--wide`;
-                  btn.disabled = !affordable;
                   if (!affordable) btn.appendChild(createIcon('lock'));
                   btn.appendChild(document.createTextNode(formatCash(item.cost)));
                   btn.onclick = () => {
-                    if (!this.store.spendCash(item.cost)) return;
+                    if (!this.store.spendCash(item.cost)) {
+                      this.triggerInsufficientShake(
+                        btn,
+                        `Need ${formatCash(Math.max(1, item.cost - this.store.state.cash))}!`
+                      );
+                      return;
+                    }
                     this.store.unlockCosmetic(item.id);
+                    this.triggerPurchaseFeedback(btn, `UNLOCKED ${item.name.toUpperCase()}!`, item.cssColor ?? '#3ddc5f');
                     this.bus.emit('SAVE_REQUESTED', { immediate: true });
                     renderCosmetics();
                   };
@@ -447,6 +503,43 @@ export class ModalManager {
         sub.textContent = `Equipped: ${equippedCount}/${MAX_EQUIPPED_PETS} · Fuse 3 identical pets into a 2× Golden pet!`;
         body.appendChild(sub);
 
+        // Incubating premium eggs bar
+        if (this.store.state.incubators.length > 0) {
+          const incBox = document.createElement('div');
+          incBox.className = 'modal-fuse-bar';
+          const now = Date.now();
+          for (const inc of this.store.state.incubators) {
+            const remMs = Math.max(0, inc.readyAt - now);
+            const ready = remMs <= 0;
+            const incBtn = document.createElement('button');
+            incBtn.type = 'button';
+            incBtn.className = `sd-btn ${ready ? 'sd-btn--cash' : 'sd-btn--purple'} sd-btn--sm`;
+            incBtn.textContent = ready
+              ? `Claim ${EGG_TIERS[inc.tier].name}!`
+              : `${EGG_TIERS[inc.tier].name}: ${formatCountdownMmSs(remMs)} (Ad Skip)`;
+            incBtn.onclick = async () => {
+              if (!ready) {
+                const ok = await this.adManager.showRewarded('incubator_skip');
+                if (!ok) return;
+              }
+              this.store.removeIncubatorEgg(inc.uid);
+              const rolled = rollPetFromEgg(inc.tier);
+              const variant = rollPetVariant();
+              this.store.addPet(rolled.id, variant);
+              this.economy.recalculateRate();
+              this.bus.emit('EGG_HATCHED', {
+                tier: inc.tier,
+                petId: rolled.id,
+                rarity: rolled.rarity,
+                isFirstHighRarity: isLegendaryOrHigher(rolled.rarity),
+              });
+              this.openPetIndexModal();
+            };
+            incBox.appendChild(incBtn);
+          }
+          body.appendChild(incBox);
+        }
+
         // Group fuseable counts
         const nonGoldCounts = new Map<string, number>();
         for (const pet of this.store.state.pets) {
@@ -503,7 +596,8 @@ export class ModalManager {
           for (const pet of ownedInstances) {
             const mult = pet.isGolden ? GOLDEN_PET_MULTIPLIER : 1;
             const tile = document.createElement('div');
-            tile.className = `modal-card-tile ${pet.equipped ? 'is-equipped' : ''}`;
+            const isLegPet = isLegendaryOrHigher(cfg.rarity) || pet.isGolden;
+            tile.className = `modal-card-tile ${pet.equipped ? 'is-equipped' : ''}${isLegPet ? ' is-legendary' : ''}`;
             tile.style.borderColor = pet.isGolden ? 'var(--c-gold)' : RARITY_COLORS[cfg.rarity];
 
             if (pet.equipped) {
@@ -586,16 +680,45 @@ export class ModalManager {
           body.appendChild(list);
 
           const affordable = this.store.state.cash >= egg.cost;
+          const isTimedIncubator = tier !== 'common';
           const hatchBtn = document.createElement('button');
           hatchBtn.type = 'button';
           hatchBtn.className = `sd-btn ${affordable ? 'sd-btn--cash' : 'sd-btn--muted'} sd-btn--wide`;
           if (!affordable) hatchBtn.appendChild(createIcon('lock'));
-          hatchBtn.appendChild(document.createTextNode(`Hatch ${egg.name} (${formatCash(egg.cost)})`));
-          hatchBtn.disabled = !affordable;
+          hatchBtn.appendChild(
+            document.createTextNode(
+              isTimedIncubator
+                ? `Incubate ${egg.name} (${tier === 'rare' ? '10m' : '30m'} · ${formatCash(egg.cost)})`
+                : `Hatch ${egg.name} (${formatCash(egg.cost)})`
+            )
+          );
           hatchBtn.onclick = () => {
-            if (!this.store.spendCash(egg.cost)) return;
+            if (!this.store.spendCash(egg.cost)) {
+              this.triggerInsufficientShake(
+                hatchBtn,
+                `Need ${formatCash(Math.max(1, egg.cost - this.store.state.cash))}!`
+              );
+              return;
+            }
+            this.triggerPurchaseFeedback(hatchBtn, `HATCHING ${egg.name.toUpperCase()}!`, egg.accentColor);
+            if (isTimedIncubator) {
+              const durationMs = tier === 'rare' ? 10 * 60_000 : 30 * 60_000;
+              const now = Date.now();
+              this.store.addIncubatorEgg({
+                uid: `inc_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                tier,
+                startedAt: now,
+                readyAt: now + durationMs,
+                durationMs,
+              });
+              this.bus.emit('SAVE_REQUESTED', { immediate: true });
+              renderIncubatingView();
+              return;
+            }
+            const hadHatchedBefore = this.store.state.pets.length > 0;
             const rolled = rollPetFromEgg(tier);
-            const added = this.store.addPet(rolled.id, false);
+            const variant = rollPetVariant();
+            const added = this.store.addPet(rolled.id, variant);
             const isFirstHigh = isLegendaryOrHigher(rolled.rarity) && !this.store.firstHighPetCelebrated;
             if (isFirstHigh) this.store.firstHighPetCelebrated = true;
 
@@ -607,15 +730,48 @@ export class ModalManager {
               isFirstHighRarity: isFirstHigh,
             });
 
-            runHatchSequence(rolled, added.equipped);
+            runHatchSequence(rolled, variant, added.equipped, hadHatchedBefore);
           };
           footer.classList.remove('hidden');
           footer.appendChild(hatchBtn);
         };
 
+        const renderIncubatingView = () => {
+          body.innerHTML = '';
+          footer.innerHTML = '';
+          const p = document.createElement('p');
+          p.className = 'modal-sub';
+          p.textContent = `${egg.name} placed in Incubator! Watch an Ad to hatch immediately or check back later in Pets.`;
+          body.appendChild(p);
+          const skipAdBtn = document.createElement('button');
+          skipAdBtn.type = 'button';
+          skipAdBtn.className = 'sd-btn sd-btn--purple sd-btn--wide';
+          skipAdBtn.textContent = 'Watch Ad to Hatch Now!';
+          skipAdBtn.onclick = async () => {
+            const ok = await this.adManager.showRewarded('incubator_skip');
+            if (!ok) return;
+            const latest = [...this.store.state.incubators].reverse().find((i) => i.tier === tier);
+            if (latest) this.store.removeIncubatorEgg(latest.uid);
+            const rolled = rollPetFromEgg(tier);
+            const variant = rollPetVariant();
+            const added = this.store.addPet(rolled.id, variant);
+            this.economy.recalculateRate();
+            this.bus.emit('EGG_HATCHED', {
+              tier,
+              petId: rolled.id,
+              rarity: rolled.rarity,
+              isFirstHighRarity: isLegendaryOrHigher(rolled.rarity),
+            });
+            runHatchSequence(rolled, variant, added.equipped, true);
+          };
+          footer.appendChild(skipAdBtn);
+        };
+
         const runHatchSequence = (
           rolled: ReturnType<typeof rollPetFromEgg>,
-          autoEquipped: boolean
+          variant: PetVariant,
+          autoEquipped: boolean,
+          canSkipImmediately: boolean
         ) => {
           this.clearTimers();
           body.innerHTML = '';
@@ -630,10 +786,15 @@ export class ModalManager {
 
           const eggEl = document.createElement('div');
           eggEl.className = 'egg-visual is-wobbling';
+          const crackA = document.createElement('div');
+          crackA.className = 'egg-crack egg-crack-a';
+          const crackB = document.createElement('div');
+          crackB.className = 'egg-crack egg-crack-b';
+          eggEl.append(crackA, crackB);
 
           const hint = document.createElement('p');
           hint.className = 'modal-sub';
-          hint.textContent = 'Hatching... hold button to skip!';
+          hint.textContent = canSkipImmediately ? 'Hatching... tap Skip anytime!' : 'Hatching your very first pet...';
 
           const flash = document.createElement('div');
           flash.className = 'egg-flash';
@@ -661,14 +822,19 @@ export class ModalManager {
             orb.className = 'egg-pet-orb';
             orb.appendChild(createIcon('paw'));
 
+            const variantPrefix = variant !== 'normal' ? `${variant.toUpperCase()} ` : '';
             const rarityEl = document.createElement('div');
             rarityEl.className = 'egg-pet-rarity';
             rarityEl.style.color = rarityColor;
-            rarityEl.textContent = `${rolled.rarity.toUpperCase()} PET!`;
+            rarityEl.textContent = `${variantPrefix}${rolled.rarity.toUpperCase()} PET!`;
 
             const nameEl = document.createElement('div');
             nameEl.className = 'egg-pet-name';
             nameEl.textContent = rolled.name;
+
+            const perkEl = document.createElement('div');
+            perkEl.className = 'item-meta';
+            perkEl.textContent = `Perk: ${rolled.perkLabel}`;
 
             const statusEl = document.createElement('div');
             statusEl.className = 'item-meta';
@@ -676,7 +842,7 @@ export class ModalManager {
               ? 'Auto-Equipped to your squad!'
               : 'Added to your Pet Index!';
 
-            reveal.append(orb, rarityEl, nameEl, statusEl);
+            reveal.append(orb, rarityEl, nameEl, perkEl, statusEl);
             stage.append(burst, reveal, flashNow);
 
             footer.innerHTML = '';
@@ -688,35 +854,25 @@ export class ModalManager {
             footer.appendChild(againBtn);
           };
 
-          const skipBtn = document.createElement('button');
-          skipBtn.type = 'button';
-          skipBtn.className = 'sd-btn sd-btn--gold sd-btn--wide';
-          skipBtn.textContent = 'Hold to Skip';
+          if (canSkipImmediately) {
+            const skipBtn = document.createElement('button');
+            skipBtn.type = 'button';
+            skipBtn.className = 'sd-btn sd-btn--gold sd-btn--wide';
+            skipBtn.textContent = 'Tap or Hold to Skip';
+            skipBtn.addEventListener('click', () => showReveal());
+            footer.appendChild(skipBtn);
+          }
 
-          let holdTimer: number | null = null;
-          const startHold = () => {
-            if (holdTimer !== null || revealed) return;
-            holdTimer = window.setTimeout(() => showReveal(), 220);
-            this.activeTimers.push(holdTimer);
-          };
-          const cancelHold = () => {
-            if (holdTimer !== null) {
-              clearTimeout(holdTimer);
-              holdTimer = null;
-            }
-          };
-          skipBtn.addEventListener('pointerdown', startHold);
-          skipBtn.addEventListener('pointerup', cancelHold);
-          skipBtn.addEventListener('pointerleave', cancelHold);
-          skipBtn.addEventListener('click', () => showReveal());
-
-          footer.appendChild(skipBtn);
+          const crackTimer = window.setTimeout(() => {
+            eggEl.classList.add('is-cracking');
+          }, 580);
+          this.activeTimers.push(crackTimer);
 
           const wobbleTimer = window.setTimeout(() => {
             flash.classList.add('is-flashing');
             const revealTimer = window.setTimeout(() => showReveal(), 180);
             this.activeTimers.push(revealTimer);
-          }, 1250);
+          }, 1260);
           this.activeTimers.push(wobbleTimer);
         };
 
@@ -813,9 +969,10 @@ export class ModalManager {
 
   openCollectionBookModal(): void {
     const mutations: MutationType[] = ['normal', 'golden', 'diamond', 'rainbow'];
-    const totalCombos = RELICS.length * mutations.length;
+    const stats = this.store.getCollectionStats();
     const discoveredSet = new Set(this.store.state.discoveredRelics);
-    const pct = Math.round((discoveredSet.size / Math.max(1, totalCombos)) * 100);
+    const pct = Math.round((stats.totalFound / Math.max(1, stats.totalCombos)) * 100);
+    const bookBonusPct = Math.round((stats.bookMultiplier - 1) * 100);
 
     this.openPanel(
       'collection',
@@ -823,8 +980,19 @@ export class ModalManager {
       (body, footer) => {
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
-        sub.textContent = `Discovered ${discoveredSet.size} / ${totalCombos} relics & mutations (${pct}%)`;
+        sub.textContent = `Discovered ${stats.totalFound}/${stats.totalCombos} (${pct}%) · +5% Cash/s per completed page (Active: +${bookBonusPct}%)`;
         body.appendChild(sub);
+
+        const pagesRow = document.createElement('div');
+        pagesRow.className = 'modal-fuse-bar';
+        for (const page of stats.pages) {
+          const pill = document.createElement('span');
+          pill.className = 'pill-chance';
+          pill.style.background = page.complete ? 'var(--c-cash)' : 'var(--c-bg-soft)';
+          pill.textContent = `${page.title}: ${page.found}/${page.total} found${page.complete ? ' (+5%)' : ''}`;
+          pagesRow.appendChild(pill);
+        }
+        body.appendChild(pagesRow);
 
         const grid = document.createElement('div');
         grid.className = 'collection-grid';
@@ -898,9 +1066,10 @@ export class ModalManager {
           const isClaimed = status.canClaim ? dayNum < status.nextStreak : dayNum <= status.currentStreak;
           const isToday = status.canClaim && dayNum === Math.min(7, status.nextStreak);
           card.className = `daily-day-card${isClaimed ? ' is-claimed' : ''}${isToday ? ' is-today' : ''}`;
+          const bonusTag = dayNum === 7 ? ' + DIAMOND EGG!' : dayNum === 5 ? ' +3 Gems' : dayNum === 3 ? ' +1 Gem' : '';
           card.innerHTML = `
             <div>DAY ${dayNum}</div>
-            <div>${formatCash(baseAmt * getRebirthMultiplier(this.store.state.rebirths))}</div>
+            <div>${formatCash(baseAmt * getRebirthMultiplier(this.store.state.rebirths))}${bonusTag}</div>
           `;
           grid.appendChild(card);
         });
@@ -943,12 +1112,92 @@ export class ModalManager {
     );
   }
 
+  openBlackMarketModal(handlers: {
+    onEggPurchased?: (tier: EggTierId) => void;
+    onVoucherPurchased?: (relicId: string) => void;
+    onBoostPurchased?: () => void;
+  }): void {
+    const bm = this.blackMarket;
+    if (!bm) return;
+    const state = bm.ensureInitialized();
+    const rem = bm.getRemainingMs();
+
+    this.openPanel(
+      'black_market',
+      { title: `Black Market · ${formatCountdownMmSs(rem)}`, icon: 'star', headerBg: '#7c3aed' },
+      (body, footer) => {
+        const sub = document.createElement('p');
+        sub.className = 'modal-sub';
+        sub.textContent = `Stock rotates every 5:00 · Coins: ${this.store.state.coins} · Diamonds: ${this.store.state.diamonds}`;
+        body.appendChild(sub);
+
+        const grid = document.createElement('div');
+        grid.className = 'modal-grid';
+        for (const slot of state.slots) {
+          const bought = state.purchasedIndices.includes(slot.slotIndex);
+          const card = document.createElement('div');
+          card.className = `modal-card-tile ${bought ? 'is-equipped' : ''}${slot.isLegendary ? ' is-legendary' : ''}`;
+          card.style.borderColor = slot.isLegendary ? '#ffb020' : 'var(--panel-stroke)';
+          card.innerHTML = `
+            <div>
+              <span class="modal-tile-rarity" style="background:${slot.isLegendary ? '#ffb020' : '#7c3aed'}">${slot.isLegendary ? 'LEGENDARY ' : ''}${slot.kind.toUpperCase()}</span>
+              <div class="modal-tile-title">${slot.label}</div>
+              <div class="modal-tile-meta">${slot.cost} ${slot.currency.toUpperCase()}</div>
+            </div>
+          `;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `sd-btn ${bought ? 'sd-btn--muted' : slot.isLegendary ? 'sd-btn--gold' : 'sd-btn--cash'} sd-btn--sm sd-btn--wide`;
+          btn.disabled = bought;
+          btn.textContent = bought ? 'Purchased' : `Buy (${slot.cost} ${slot.currency})`;
+          btn.onclick = () => {
+            const res = bm.buySlot(slot.slotIndex, handlers);
+            if (!res.ok) {
+              this.triggerInsufficientShake(btn, res.error ?? 'Not enough!');
+              return;
+            }
+            this.triggerPurchaseFeedback(btn, `BOUGHT ${slot.label.toUpperCase()}!`, '#ffb020');
+            this.economy.recalculateRate();
+            this.openBlackMarketModal(handlers);
+          };
+          card.appendChild(btn);
+          grid.appendChild(card);
+        }
+        body.appendChild(grid);
+
+        const rerollBtn = document.createElement('button');
+        rerollBtn.type = 'button';
+        const canReroll = this.store.state.coins >= BLACK_MARKET_REROLL_COINS;
+        rerollBtn.className = `sd-btn ${canReroll ? 'sd-btn--gold' : 'sd-btn--muted'} sd-btn--wide`;
+        rerollBtn.textContent = `Reroll Stock (${BLACK_MARKET_REROLL_COINS} Coins)`;
+        rerollBtn.onclick = () => {
+          if (!bm.rerollWithCoins()) {
+            this.triggerInsufficientShake(
+              rerollBtn,
+              `Need ${Math.max(1, BLACK_MARKET_REROLL_COINS - this.store.state.coins)} Coins!`
+            );
+            return;
+          }
+          this.triggerPurchaseFeedback(rerollBtn, 'STOCK REROLLED!', '#ffc531');
+          this.openBlackMarketModal(handlers);
+        };
+        footer.appendChild(rerollBtn);
+      }
+    );
+  }
+
   openRebirthModal(): void {
     const rebirths = this.store.state.rebirths;
     const cost = getNextRebirthCost(rebirths);
     const curMult = getRebirthMultiplier(rebirths);
     const nextMult = getRebirthMultiplier(rebirths + 1);
     const affordable = this.store.state.cash >= cost;
+    const ownsLegendary =
+      this.store.state.pedestals.some((p) => {
+        const r = RELICS.find((cfg) => cfg.id === p.relicId);
+        return r ? isLegendaryOrHigher(r.rarity) : false;
+      }) ||
+      this.store.state.discoveredRelics.some((k) => k.startsWith('void_diamond:') || k.startsWith('quantum_relic:') || k.startsWith('mythic_egg:'));
 
     this.openPanel(
       'rebirth',
@@ -970,18 +1219,36 @@ export class ModalManager {
 
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
-        sub.textContent = 'Reset your base → get permanent cash multiplier forever. Keeps all Pets and Unlocked Gadgets!';
+        sub.textContent = `Goal: Own a Legendary relic (${ownsLegendary ? 'Done' : 'Missing'}) + ${formatCash(cost)} cash. Rewards: ${nextMult.toFixed(2)}× multiplier, +5 Diamonds, Vault Crown & Secret Bridge!`;
 
-        body.append(compare, sub);
+        const vaultBtn = document.createElement('button');
+        vaultBtn.type = 'button';
+        const canVaultUp = this.store.state.diamonds >= 5;
+        vaultBtn.className = `sd-btn ${canVaultUp ? 'sd-btn--primary' : 'sd-btn--muted'} sd-btn--sm sd-btn--wide`;
+        vaultBtn.disabled = !canVaultUp;
+        vaultBtn.textContent = `Offline Vault Cap: ${this.store.getVaultCapHours()}h (+2h for 5 Diamonds)`;
+        vaultBtn.onclick = () => {
+          if (this.store.upgradeVaultCap(5)) {
+            this.openRebirthModal();
+          }
+        };
+
+        body.append(compare, sub, vaultBtn);
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `sd-btn ${affordable ? 'sd-btn--purple' : 'sd-btn--muted'} sd-btn--wide`;
         if (!affordable) btn.appendChild(createIcon('lock'));
         btn.appendChild(document.createTextNode(`Rebirth Now (${formatCash(cost)})`));
-        btn.disabled = !affordable;
         btn.onclick = async () => {
-          if (!this.economy.performRebirth()) return;
+          if (!this.economy.performRebirth()) {
+            this.triggerInsufficientShake(
+              btn,
+              `Need ${formatCash(Math.max(1, cost - this.store.state.cash))}!`
+            );
+            return;
+          }
+          this.triggerPurchaseFeedback(btn, `REBIRTH ${rebirths + 1}!`, '#a35bff');
           this.close();
           await this.adManager.showMidgame('post_rebirth');
         };
@@ -1164,6 +1431,42 @@ export class ModalManager {
         };
         flashRow.appendChild(flashBtn);
 
+        const makeVolumeSlider = (label: string, initial: number, onChange: (val: number) => void) => {
+          const row = document.createElement('div');
+          row.className = 'sd-slider-row';
+          const head = document.createElement('div');
+          head.className = 'sd-slider-head';
+          const titleEl = document.createElement('span');
+          titleEl.textContent = label;
+          const pctEl = document.createElement('span');
+          pctEl.textContent = `${Math.round(initial * 100)}%`;
+          head.append(titleEl, pctEl);
+
+          const slider = document.createElement('input');
+          slider.type = 'range';
+          slider.className = 'sd-slider-input';
+          slider.min = '0';
+          slider.max = '100';
+          slider.value = String(Math.round(initial * 100));
+          slider.setAttribute('aria-label', label);
+          slider.addEventListener('input', () => {
+            const v = Math.max(0, Math.min(1, Number(slider.value) / 100));
+            pctEl.textContent = `${Math.round(v * 100)}%`;
+            onChange(v);
+          });
+          row.append(head, slider);
+          return row;
+        };
+
+        const sfxSliderRow = makeVolumeSlider('Effects Volume', s.sfxVolume ?? 1.0, (v) => {
+          this.store.setSfxVolume(v);
+          this.audio?.setSfxVolume(v);
+        });
+        const musicSliderRow = makeVolumeSlider('Ambience Volume', s.musicVolume ?? 0.75, (v) => {
+          this.store.setMusicVolume(v);
+          this.audio?.setMusicVolume(v);
+        });
+
         const controlsRow = document.createElement('div');
         controlsRow.className = 'modal-item';
         controlsRow.innerHTML = `
@@ -1173,7 +1476,7 @@ export class ModalManager {
           </div>
         `;
 
-        list.append(soundRow, qualRow, flashRow, controlsRow);
+        list.append(soundRow, sfxSliderRow, musicSliderRow, qualRow, flashRow, controlsRow);
         body.appendChild(list);
       }
     );

@@ -1,9 +1,30 @@
 import * as THREE from 'three';
 import { LOBBY_BOT_PROFILES, type BotProfile } from '../data/botConfig';
+import type { MutationType } from '../data/lootConfig';
 import { PET_BY_ID } from '../data/petConfig';
-import type { RivalBaseNode } from '../world/LevelLoader';
+import { FACE_CELL, type FaceExpression, type RivalBaseNode, type ZoneBounds, type ZoneId } from '../world/LevelLoader';
 
-type BotPhase = 'outbound' | 'raiding' | 'returning';
+type BotPhase = 'outbound' | 'raiding' | 'raid_escape' | 'returning';
+
+export interface StolenPlayerRelic {
+  slotIndex: number;
+  relicId: string;
+  mutation: MutationType;
+}
+
+export interface BotRaidHooks {
+  playerPos: THREE.Vector3;
+  playerZone: ZoneId;
+  zoneBounds?: ZoneBounds;
+  playerPedestalPos: THREE.Vector3;
+  hasPlayerRelics: () => boolean;
+  stealFromPlayerPedestal: () => StolenPlayerRelic | null;
+  restoreToPlayerPedestal: (stolen: StolenPlayerRelic) => void;
+  awardRaidCoins: (coins: number) => void;
+  onRaidStarted?: (raiderName: string, stolen: StolenPlayerRelic | null, raiderPos: THREE.Vector3) => void;
+  onRaidResolved?: (defended: boolean, raiderName: string, stolenBack: boolean, coinBonus: number) => void;
+  onRareBotFind?: (message: string) => void;
+}
 
 export interface LeaderboardEntry {
   id: string;
@@ -15,6 +36,7 @@ export interface LeaderboardEntry {
 
 interface RuntimeBot {
   profile: BotProfile;
+  active: boolean;
   homePos: THREE.Vector3;
   position: THREE.Vector3;
   yaw: number;
@@ -28,7 +50,37 @@ interface RuntimeBot {
   waitTimer: number;
   petMesh: THREE.Mesh | null;
   cashPerSec: number;
+  completedRuns: number;
+  ghostAlpha: number;
   raidGoal: THREE.Vector3 | null;
+  stolenFromPlayer: StolenPlayerRelic | null;
+  baseStoredRelic: StolenPlayerRelic | null;
+}
+
+export function resolvePointZoneXZ(pos: { x: number; z: number }, bounds: ZoneBounds): ZoneId {
+  for (const id of ['z3', 'z2', 'z1', 'hub'] as const) {
+    const b = bounds[id];
+    if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
+      return id;
+    }
+  }
+  return 'hub';
+}
+
+export function selectActiveBotsInZoneCap(
+  positions: ReadonlyArray<{ x: number; z: number }>,
+  playerZone: ZoneId,
+  bounds: ZoneBounds
+): boolean[] {
+  let seenInZone = false;
+  return positions.map((pos) => {
+    const z = resolvePointZoneXZ(pos, bounds);
+    if (playerZone !== 'hub' && z === playerZone) {
+      if (seenInZone) return false;
+      seenInZone = true;
+    }
+    return true;
+  });
 }
 
 const BOT_OUTLINE_MAT = new THREE.MeshBasicMaterial({
@@ -45,22 +97,61 @@ export class LobbyBotManager {
   private torsoOutlineMesh: THREE.InstancedMesh | null = null;
   private headMesh: THREE.InstancedMesh | null = null;
   private headOutlineMesh: THREE.InstancedMesh | null = null;
+  private faceMesh: THREE.InstancedMesh | null = null;
   private legMesh: THREE.InstancedMesh | null = null;
   private legOutlineMesh: THREE.InstancedMesh | null = null;
   private armMesh: THREE.InstancedMesh | null = null;
   private armOutlineMesh: THREE.InstancedMesh | null = null;
   private hatMesh: THREE.InstancedMesh | null = null;
   private relicInstMesh: THREE.InstancedMesh | null = null;
+  private rivalBaseRelicMesh: THREE.InstancedMesh | null = null;
 
   private dummy = new THREE.Object3D();
   private colorTmp = new THREE.Color();
   private elapsed = 0;
-  private raidCooldown = 18;
+  private targetBotCount = 3;
+  private raidCooldown = 195;
+  private rareAnnounceCooldown = 35;
   private playerRaidsEnabled = false;
   private onRivalRaid?: (raiderName: string) => void;
 
   setOnRivalRaid(cb: (raiderName: string) => void): void {
     this.onRivalRaid = cb;
+  }
+
+  setTargetBotCount(count: number): void {
+    const clamped = Math.max(3, Math.min(LOBBY_BOT_PROFILES.length, Math.round(count)));
+    this.targetBotCount = clamped;
+    this.bots.forEach((b, idx) => {
+      b.active = idx < this.targetBotCount;
+      if (b.petMesh) b.petMesh.visible = b.active;
+    });
+  }
+
+  getActiveBotCount(): number {
+    return this.bots.filter((b) => b.active).length;
+  }
+
+  getActiveRaidTarget(): { raiderName: string; position: THREE.Vector3; escaping: boolean; stolenAtBase: boolean } | null {
+    const raider = this.bots.find((b) => b.active && (b.phase === 'raid_escape' || b.baseStoredRelic !== null));
+    if (!raider) return null;
+    if (raider.phase === 'raid_escape') {
+      return { raiderName: raider.profile.gamertag, position: raider.position, escaping: true, stolenAtBase: false };
+    }
+    return { raiderName: raider.profile.gamertag, position: raider.homePos, escaping: false, stolenAtBase: true };
+  }
+
+  triggerRaidOnPlayer(hooks: BotRaidHooks): boolean {
+    const raider = this.bots.find(
+      (b) => b.active && b.phase !== 'raiding' && b.phase !== 'raid_escape' && !b.baseStoredRelic
+    );
+    if (!raider || !hooks.hasPlayerRelics()) return false;
+    raider.phase = 'raiding';
+    raider.carryingRelic = false;
+    raider.waitTimer = 0;
+    raider.raidGoal = hooks.playerPedestalPos.clone();
+    hooks.onRaidStarted?.(raider.profile.gamertag, null, raider.position);
+    return true;
   }
 
   setPlayerRaidsEnabled(enabled: boolean): void {
@@ -81,14 +172,16 @@ export class LobbyBotManager {
     relicGeometries: Map<string, THREE.BufferGeometry>,
     rivalBases: Map<string, RivalBaseNode>,
     waypoints: THREE.Vector3[],
-    paletteMaterial: THREE.MeshStandardMaterial
+    paletteMaterial: THREE.MeshStandardMaterial,
+    facesTexture?: THREE.Texture
   ): void {
     this.group.clear();
     this.bots = [];
+    this.faceMesh = null;
     this.waypoints =
       waypoints.length > 0
         ? waypoints
-        : [new THREE.Vector3(0, 0, 18), new THREE.Vector3(0, 0, -10), new THREE.Vector3(0, 0, -35)];
+        : [new THREE.Vector3(-38, 0, 20), new THREE.Vector3(-78, 0, -20), new THREE.Vector3(0, 0, -55)];
 
     const torsoGeo = botParts.get('bot_torso') ?? new THREE.BoxGeometry(0.72, 0.70, 0.38);
     const headGeo = botParts.get('bot_head') ?? new THREE.BoxGeometry(0.48, 0.43, 0.48);
@@ -120,6 +213,45 @@ export class LobbyBotManager {
 
     const relicGeo = relicGeometries.get('relic_gold_bar') ?? new THREE.BoxGeometry(0.5, 0.3, 0.3);
     this.relicInstMesh = new THREE.InstancedMesh(relicGeo, paletteMaterial, count);
+    this.rivalBaseRelicMesh = new THREE.InstancedMesh(relicGeo, paletteMaterial, count);
+    this.rivalBaseRelicMesh.castShadow = false;
+
+    if (facesTexture) {
+      const faceGeo = new THREE.PlaneGeometry(0.38, 0.34);
+      const botFaceExprs: FaceExpression[] = ['happy', 'determined', 'smug', 'wink', 'cheer'];
+      const faceOffsets = new Float32Array(count * 2);
+      for (let i = 0; i < count; i += 1) {
+        const expr = botFaceExprs[i % botFaceExprs.length]!;
+        const [col, row] = FACE_CELL[expr];
+        faceOffsets[i * 2] = col * 0.25;
+        faceOffsets[i * 2 + 1] = row * 0.5;
+      }
+      faceGeo.setAttribute('aFaceUv', new THREE.InstancedBufferAttribute(faceOffsets, 2));
+      const faceMat = new THREE.MeshBasicMaterial({
+        map: facesTexture,
+        transparent: true,
+        alphaTest: 0.1,
+        depthWrite: false,
+      });
+      faceMat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nattribute vec2 aFaceUv;\nvarying vec2 vBotFaceOffset;')
+          .replace('#include <uv_vertex>', '#include <uv_vertex>\nvBotFaceOffset = aFaceUv;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec2 vBotFaceOffset;')
+          .replace(
+            '#include <map_fragment>',
+            `#ifdef USE_MAP
+              vec2 scaledFaceUv = vec2(vMapUv.x * 0.25 + vBotFaceOffset.x, vMapUv.y * 0.5 + vBotFaceOffset.y);
+              vec4 sampledDiffuseColor = texture2D( map, scaledFaceUv );
+              diffuseColor *= sampledDiffuseColor;
+            #endif`
+          );
+      };
+      this.faceMesh = new THREE.InstancedMesh(faceGeo, faceMat, count);
+      this.faceMesh.castShadow = false;
+      this.group.add(this.faceMesh);
+    }
 
     this.group.add(
       this.torsoMesh,
@@ -131,13 +263,15 @@ export class LobbyBotManager {
       this.armMesh,
       this.armOutlineMesh,
       this.hatMesh,
-      this.relicInstMesh
+      this.relicInstMesh,
+      this.rivalBaseRelicMesh
     );
 
     LOBBY_BOT_PROFILES.forEach((profile, idx) => {
       const baseNode = rivalBases.get(profile.rivalBaseId);
+      const baseOffset = profile.id === 'bot_4' ? new THREE.Vector3(4.5, 0, 0) : new THREE.Vector3(0, 0, 0);
       const homePos = baseNode
-        ? baseNode.position.clone().add(new THREE.Vector3(0, 0.4, 0))
+        ? baseNode.position.clone().add(new THREE.Vector3(0, 0.4, 0)).add(baseOffset)
         : new THREE.Vector3(-20 + idx * 5, 0.4, 30);
 
       let petMesh: THREE.Mesh | null = null;
@@ -147,6 +281,7 @@ export class LobbyBotManager {
         if (petGeo) {
           petMesh = new THREE.Mesh(petGeo, paletteMaterial);
           petMesh.scale.setScalar(profile.isVip ? 1.25 : 0.9);
+          petMesh.visible = idx < this.targetBotCount;
           this.group.add(petMesh);
         }
       }
@@ -157,6 +292,7 @@ export class LobbyBotManager {
         (profile.isVip ? 48 : idx * 2);
       this.bots.push({
         profile,
+        active: idx < this.targetBotCount,
         homePos,
         position: homePos.clone(),
         yaw: 0,
@@ -170,7 +306,11 @@ export class LobbyBotManager {
         waitTimer: idx * 0.6,
         petMesh,
         cashPerSec: baseRate,
+        completedRuns: profile.isVip ? 1 : 0,
+        ghostAlpha: 1,
         raidGoal: null,
+        stolenFromPlayer: null,
+        baseStoredRelic: null,
       });
 
       this.colorTmp.setHex(profile.shirtHex);
@@ -186,6 +326,7 @@ export class LobbyBotManager {
       this.hatMesh!.setColorAt(idx, this.colorTmp);
     });
 
+    if (this.faceMesh) this.faceMesh.instanceMatrix.needsUpdate = true;
     for (const mesh of [this.torsoMesh, this.legMesh, this.armMesh, this.hatMesh]) {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
@@ -193,26 +334,82 @@ export class LobbyBotManager {
     this.syncInstances();
   }
 
-  update(dt: number): void {
+  update(dt: number, raidHooks?: BotRaidHooks): void {
     this.elapsed += dt;
-    const baseSpeed = 7.4;
+    const baseSpeed = 6.8;
 
+    if (this.rareAnnounceCooldown > 0) {
+      this.rareAnnounceCooldown = Math.max(0, this.rareAnnounceCooldown - dt);
+    }
+
+    // Never raid the player in the first 3 min (180s): raidCooldown starts at 195s
     this.raidCooldown -= dt;
     if (this.raidCooldown <= 0 && this.bots.length >= 2) {
-      this.raidCooldown = 26 + Math.random() * 14;
-      const raider = this.bots.find((b) => b.phase === 'outbound' && b.wpCursor <= 1 && !b.carryingRelic);
-      if (raider) {
-        const rivals = this.bots.filter((other) => other !== raider);
-        const victim = rivals[Math.floor(Math.random() * rivals.length)];
-        if (victim) {
-          raider.phase = 'raiding';
-          raider.raidGoal = victim.homePos.clone();
-          this.onRivalRaid?.(raider.profile.gamertag);
+      this.raidCooldown = 195 + Math.random() * 45;
+      if (raidHooks && raidHooks.hasPlayerRelics()) {
+        this.triggerRaidOnPlayer(raidHooks);
+      } else {
+        const raider = this.bots.find((b) => b.active && b.phase === 'outbound' && b.wpCursor <= 1 && !b.carryingRelic);
+        if (raider) {
+          const rivals = this.bots.filter((other) => other.active && other !== raider);
+          const victim = rivals[Math.floor(Math.random() * rivals.length)];
+          if (victim) {
+            raider.phase = 'raiding';
+            raider.raidGoal = victim.homePos.clone();
+            this.onRivalRaid?.(raider.profile.gamertag);
+          }
+        }
+      }
+    }
+
+    // Enforce max 1 bot simultaneously inside player's active non-hub zone
+    let occupiedZoneBot: RuntimeBot | null = null;
+    if (raidHooks?.zoneBounds && raidHooks.playerZone !== 'hub') {
+      for (const b of this.bots) {
+        if (!b.active) continue;
+        if (resolvePointZoneXZ(b.position, raidHooks.zoneBounds) === raidHooks.playerZone) {
+          occupiedZoneBot = b;
+          break;
         }
       }
     }
 
     for (const bot of this.bots) {
+      if (!bot.active) continue;
+
+      if (raidHooks) {
+        // Intercept escaping raider -> immediate defense + 25 coin bonus!
+        if (bot.phase === 'raid_escape' && bot.stolenFromPlayer) {
+          const pDx = raidHooks.playerPos.x - bot.position.x;
+          const pDz = raidHooks.playerPos.z - bot.position.z;
+          if (pDx * pDx + pDz * pDz <= 3.24) {
+            const recovered = bot.stolenFromPlayer;
+            bot.stolenFromPlayer = null;
+            bot.carryingRelic = false;
+            bot.phase = 'returning';
+            bot.waitTimer = 3.0;
+            raidHooks.restoreToPlayerPedestal(recovered);
+            raidHooks.awardRaidCoins(25);
+            raidHooks.onRaidResolved?.(true, bot.profile.gamertag, false, 25);
+            this.updateBotAttachments(bot, dt);
+            continue;
+          }
+        }
+
+        // Steal back stolen relic by running onto rival's base!
+        if (bot.baseStoredRelic) {
+          const bDx = raidHooks.playerPos.x - bot.homePos.x;
+          const bDz = raidHooks.playerPos.z - bot.homePos.z;
+          if (bDx * bDx + bDz * bDz <= 4.84) {
+            const recovered = bot.baseStoredRelic;
+            bot.baseStoredRelic = null;
+            raidHooks.restoreToPlayerPedestal(recovered);
+            raidHooks.awardRaidCoins(15);
+            raidHooks.onRaidResolved?.(true, bot.profile.gamertag, true, 15);
+          }
+        }
+      }
+
       if (bot.waitTimer > 0) {
         bot.waitTimer -= dt;
         this.updateBotAttachments(bot, dt);
@@ -221,13 +418,32 @@ export class LobbyBotManager {
 
       const speed = baseSpeed * bot.profile.speedMultiplier * (bot.carryingRelic ? 0.85 : 1.0);
       const goal =
-        bot.phase === 'raiding' && bot.raidGoal
-          ? bot.raidGoal
-          : bot.phase === 'outbound'
-            ? this.waypoints[bot.wpCursor] ?? bot.homePos
-            : bot.raidGoal === null && bot.wpCursor >= 0
-              ? this.waypoints[bot.wpCursor]!
-              : bot.homePos;
+        bot.phase === 'raid_escape'
+          ? bot.homePos
+          : bot.phase === 'raiding' && bot.raidGoal
+            ? bot.raidGoal
+            : bot.phase === 'outbound'
+              ? this.waypoints[bot.wpCursor] ?? bot.homePos
+              : bot.raidGoal === null && bot.wpCursor >= 0
+                ? this.waypoints[bot.wpCursor]!
+                : bot.homePos;
+
+      // Keep second bot out of the player's current non-hub zone
+      if (
+        raidHooks?.zoneBounds &&
+        raidHooks.playerZone !== 'hub' &&
+        occupiedZoneBot !== null &&
+        occupiedZoneBot !== bot &&
+        bot.phase !== 'raid_escape'
+      ) {
+        const goalZone = resolvePointZoneXZ(goal, raidHooks.zoneBounds);
+        if (goalZone === raidHooks.playerZone) {
+          bot.phase = 'returning';
+          bot.wpCursor = -1;
+          this.updateBotAttachments(bot, dt);
+          continue;
+        }
+      }
 
       const dx = goal.x - bot.position.x;
       const dz = goal.z - bot.position.z;
@@ -235,16 +451,47 @@ export class LobbyBotManager {
 
       if (dist < 0.75) {
         if (bot.phase === 'raiding') {
-          bot.carryingRelic = true;
-          bot.phase = 'returning';
-          bot.wpCursor = -1;
+          if (raidHooks && bot.raidGoal && bot.raidGoal.distanceToSquared(raidHooks.playerPedestalPos) < 4.0) {
+            const stolen = raidHooks.stealFromPlayerPedestal();
+            if (stolen) {
+              bot.stolenFromPlayer = stolen;
+              bot.carryingRelic = true;
+              bot.phase = 'raid_escape';
+              bot.waitTimer = 0.25;
+              raidHooks.onRaidStarted?.(bot.profile.gamertag, stolen, bot.position);
+            } else {
+              bot.phase = 'returning';
+              bot.wpCursor = -1;
+            }
+          } else {
+            bot.carryingRelic = true;
+            bot.phase = 'returning';
+            bot.wpCursor = -1;
+            bot.raidGoal = null;
+            bot.waitTimer = 0.45;
+          }
+        } else if (bot.phase === 'raid_escape') {
+          if (bot.stolenFromPlayer) {
+            bot.baseStoredRelic = bot.stolenFromPlayer;
+            bot.stolenFromPlayer = null;
+            raidHooks?.onRaidResolved?.(false, bot.profile.gamertag, false, 0);
+          }
+          bot.carryingRelic = false;
           bot.raidGoal = null;
-          bot.waitTimer = 0.45;
+          bot.phase = 'outbound';
+          bot.wpCursor = 0;
+          bot.waitTimer = 2.0;
         } else if (bot.phase === 'outbound') {
           if (bot.wpCursor >= bot.targetWpIndex) {
             bot.carryingRelic = true;
             bot.phase = 'returning';
             bot.waitTimer = 0.4;
+            if (this.rareAnnounceCooldown <= 0 && bot.profile.targetZone >= 2 && raidHooks?.onRareBotFind) {
+              this.rareAnnounceCooldown = 95;
+              const rareLabel =
+                bot.profile.targetZone === 3 ? 'DIAMOND Void Diamond' : 'GOLDEN Jade Idol';
+              raidHooks.onRareBotFind(`${bot.profile.gamertag} found a ${rareLabel}!`);
+            }
           } else {
             bot.wpCursor += 1;
           }
@@ -253,6 +500,7 @@ export class LobbyBotManager {
             bot.wpCursor -= 1;
           } else {
             if (bot.carryingRelic) {
+              bot.completedRuns += 1;
               bot.cashPerSec += bot.profile.targetZone === 3 ? 12 : bot.profile.targetZone === 2 ? 5 : 2;
             }
             bot.carryingRelic = false;
@@ -264,11 +512,32 @@ export class LobbyBotManager {
           }
         }
       } else {
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
         const step = Math.min(dist, speed * dt);
-        bot.position.x += (dx / dist) * step;
-        bot.position.z += (dz / dist) * step;
+        let nx = bot.position.x + dirX * step;
+        let nz = bot.position.z + dirZ * step;
+
+        // Yield 2m corridor & ghost fade to 50% alpha within 1.5m of player (except active thief)
+        if (raidHooks && bot.phase !== 'raid_escape') {
+          const pDx = bot.position.x - raidHooks.playerPos.x;
+          const pDz = bot.position.z - raidHooks.playerPos.z;
+          const pDist = Math.hypot(pDx, pDz);
+          bot.ghostAlpha = pDist < 1.5 ? 0.5 : 1.0;
+          if (pDist < 2.4 && pDist > 0.05) {
+            // Step laterally perpendicular to path so doorway/lanes stay clear
+            const sideSign = pDx * -dirZ + pDz * dirX >= 0 ? 1 : -1;
+            nx += -dirZ * sideSign * 2.2 * dt;
+            nz += dirX * sideSign * 2.2 * dt;
+          }
+        } else {
+          bot.ghostAlpha = 1.0;
+        }
+
+        bot.position.x = nx;
+        bot.position.z = nz;
         bot.position.y = THREE.MathUtils.lerp(bot.position.y, goal.y, Math.min(1, 8 * dt));
-        bot.yaw = Math.atan2(-dx, -dz);
+        bot.yaw = Math.atan2(-dirX, -dirZ);
         bot.walkPhase += dt * speed * 1.85;
 
         bot.jumpTimer -= dt;
@@ -285,17 +554,19 @@ export class LobbyBotManager {
   }
 
   getBotLabels(): Array<{ text: string; position: THREE.Vector3; yOffset: number; isVip: boolean }> {
-    return this.bots.map((b) => ({
-      text: b.profile.gamertag,
-      position: b.position,
-      yOffset: 2.35 + b.jumpOffsetY,
-      isVip: b.profile.isVip,
-    }));
+    return this.bots
+      .filter((b) => b.active)
+      .map((b) => ({
+        text: b.profile.gamertag,
+        position: b.position,
+        yOffset: 2.35 + b.jumpOffsetY,
+        isVip: b.profile.isVip,
+      }));
   }
 
   forEachBotPosition(cb: (x: number, y: number, z: number) => void): void {
     for (const b of this.bots) {
-      cb(b.position.x, b.position.y, b.position.z);
+      if (b.active) cb(b.position.x, b.position.y, b.position.z);
     }
   }
 
@@ -308,13 +579,15 @@ export class LobbyBotManager {
         isVip: false,
         isPlayer: true,
       },
-      ...this.bots.map((b) => ({
-        id: b.profile.id,
-        name: b.profile.gamertag,
-        cashPerSec: Math.round(b.cashPerSec),
-        isVip: b.profile.isVip,
-        isPlayer: false,
-      })),
+      ...this.bots
+        .filter((b) => b.active)
+        .map((b) => ({
+          id: b.profile.id,
+          name: b.profile.gamertag,
+          cashPerSec: Math.round(b.cashPerSec),
+          isVip: b.profile.isVip,
+          isPlayer: false,
+        })),
     ];
     entries.sort((a, b) => b.cashPerSec - a.cashPerSec);
     return entries;
@@ -357,33 +630,70 @@ export class LobbyBotManager {
     }
 
     this.bots.forEach((bot, idx) => {
+      if (!bot.active) {
+        this.dummy.position.set(0, -100, 0);
+        this.dummy.scale.set(0.001, 0.001, 0.001);
+        this.dummy.updateMatrix();
+        this.torsoMesh!.setMatrixAt(idx, this.dummy.matrix);
+        this.torsoOutlineMesh!.setMatrixAt(idx, this.dummy.matrix);
+        this.headMesh!.setMatrixAt(idx, this.dummy.matrix);
+        this.headOutlineMesh!.setMatrixAt(idx, this.dummy.matrix);
+        this.hatMesh!.setMatrixAt(idx, this.dummy.matrix);
+        if (this.faceMesh) this.faceMesh.setMatrixAt(idx, this.dummy.matrix);
+        this.legMesh!.setMatrixAt(idx * 2, this.dummy.matrix);
+        this.legMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
+        this.legOutlineMesh!.setMatrixAt(idx * 2, this.dummy.matrix);
+        this.legOutlineMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
+        this.armMesh!.setMatrixAt(idx * 2, this.dummy.matrix);
+        this.armMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
+        this.armOutlineMesh!.setMatrixAt(idx * 2, this.dummy.matrix);
+        this.armOutlineMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
+        this.relicInstMesh!.setMatrixAt(idx, this.dummy.matrix);
+        this.rivalBaseRelicMesh?.setMatrixAt(idx, this.dummy.matrix);
+        return;
+      }
       const py = bot.position.y + bot.jumpOffsetY;
       const swing = bot.waitTimer > 0 ? 0 : Math.sin(bot.walkPhase) * 0.7;
+      const gScale = bot.ghostAlpha < 0.9 ? 0.86 : 1.0;
 
       // Torso (y=1.07)
       this.dummy.position.set(bot.position.x, py + 1.07, bot.position.z);
       this.dummy.rotation.set(0, bot.yaw, 0);
-      this.dummy.scale.set(1, 1, 1);
+      this.dummy.scale.setScalar(gScale);
       this.dummy.updateMatrix();
       this.torsoMesh!.setMatrixAt(idx, this.dummy.matrix);
-      this.dummy.scale.setScalar(1.07);
+      this.dummy.scale.setScalar(1.07 * gScale);
       this.dummy.updateMatrix();
       this.torsoOutlineMesh!.setMatrixAt(idx, this.dummy.matrix);
 
       // Head (y=1.635) + Hat (y=1.85)
       this.dummy.position.set(bot.position.x, py + 1.635, bot.position.z);
       this.dummy.rotation.set(0, bot.yaw, 0);
-      this.dummy.scale.set(1, 1, 1);
+      this.dummy.scale.setScalar(gScale);
       this.dummy.updateMatrix();
       this.headMesh!.setMatrixAt(idx, this.dummy.matrix);
-      this.dummy.scale.setScalar(1.07);
+      this.dummy.scale.setScalar(1.07 * gScale);
       this.dummy.updateMatrix();
       this.headOutlineMesh!.setMatrixAt(idx, this.dummy.matrix);
 
       this.dummy.position.set(bot.position.x, py + 1.85, bot.position.z);
-      this.dummy.scale.set(1, 1, 1);
+      this.dummy.scale.setScalar(gScale);
       this.dummy.updateMatrix();
       this.hatMesh!.setMatrixAt(idx, this.dummy.matrix);
+
+      if (this.faceMesh) {
+        const cosFace = Math.cos(bot.yaw);
+        const sinFace = Math.sin(bot.yaw);
+        this.dummy.position.set(
+          bot.position.x - 0.244 * sinFace,
+          py + 1.625,
+          bot.position.z - 0.244 * cosFace
+        );
+        this.dummy.rotation.set(0, bot.yaw + Math.PI, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.faceMesh.setMatrixAt(idx, this.dummy.matrix);
+      }
 
       const cosY = Math.cos(bot.yaw);
       const sinY = Math.sin(bot.yaw);
@@ -434,7 +744,7 @@ export class LobbyBotManager {
       this.dummy.updateMatrix();
       this.armOutlineMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
 
-      // Instanced carried relic
+      // Instanced carried relic + Rival base pedestal relic display
       if (bot.carryingRelic) {
         this.dummy.position.set(bot.position.x, py + 2.35, bot.position.z);
         this.dummy.rotation.set(0, this.elapsed * 2.2 + idx, 0);
@@ -445,8 +755,26 @@ export class LobbyBotManager {
       }
       this.dummy.updateMatrix();
       this.relicInstMesh!.setMatrixAt(idx, this.dummy.matrix);
+
+      if (this.rivalBaseRelicMesh) {
+        if (bot.completedRuns > 0 || bot.baseStoredRelic) {
+          this.dummy.position.set(
+            bot.homePos.x,
+            bot.homePos.y + 0.9 + Math.sin(this.elapsed * 2.4 + idx) * 0.14,
+            bot.homePos.z
+          );
+          this.dummy.rotation.set(0, this.elapsed * 1.8 + idx, 0);
+          this.dummy.scale.setScalar(bot.baseStoredRelic ? 1.35 : 0.95);
+        } else {
+          this.dummy.position.set(0, -100, 0);
+          this.dummy.scale.set(0.001, 0.001, 0.001);
+        }
+        this.dummy.updateMatrix();
+        this.rivalBaseRelicMesh.setMatrixAt(idx, this.dummy.matrix);
+      }
     });
 
+    if (this.faceMesh) this.faceMesh.instanceMatrix.needsUpdate = true;
     for (const mesh of [
       this.torsoMesh,
       this.torsoOutlineMesh,
@@ -458,8 +786,9 @@ export class LobbyBotManager {
       this.armOutlineMesh,
       this.hatMesh,
       this.relicInstMesh,
+      this.rivalBaseRelicMesh,
     ]) {
-      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh) mesh.instanceMatrix.needsUpdate = true;
     }
   }
 }

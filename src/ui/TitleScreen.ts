@@ -4,6 +4,7 @@ import { createIcon } from './icons';
 export interface TitleScreenOptions {
   offlineAmount: number;
   savedCash: number;
+  vaultStatusText?: string;
   hasSave: boolean;
   muted: boolean;
   onPlay: (claim2xOffline: boolean) => void | Promise<void>;
@@ -74,6 +75,15 @@ export class TitleScreen {
       textWrap.append(starIcon, msg);
       banner.appendChild(textWrap);
       card.appendChild(banner);
+    }
+
+    if (opts.vaultStatusText) {
+      const capNote = document.createElement('div');
+      capNote.className = 'modal-sub title-vault-cap';
+      capNote.style.textAlign = 'center';
+      capNote.style.margin = '2px 0 4px';
+      capNote.textContent = opts.vaultStatusText;
+      card.appendChild(capNote);
     }
 
     this.playBtn = document.createElement('button');

@@ -73,8 +73,8 @@ describe('Phase 4 Map Landmarks, Dressing & Telegraphing', () => {
     );
 
     const instancedCount = hm.group.children.filter((c) => c instanceof THREE.InstancedMesh).length;
-    // laser + laserEmitters + laserFloorLine + saw + sawTracks = 5 InstancedMeshes
-    expect(instancedCount).toBe(5);
+    // laser + laserGlow + laserEmitters + laserFloorLine + saw + sawTracks = 6 InstancedMeshes
+    expect(instancedCount).toBe(6);
   });
 
   it('creates instanced display stands in LootSpawner and Zone 3 alarms in ArenaDecor', () => {

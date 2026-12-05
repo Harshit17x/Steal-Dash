@@ -43,7 +43,7 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     });
 
     const railBtns = host.querySelectorAll('.hud-rail-btn');
-    expect(railBtns.length).toBe(4);
+    expect(railBtns.length).toBe(5);
     expect(host.querySelector('.hud-objective-chip')?.textContent).toContain('Grab a relic in The Lobby');
 
     // Holding a relic displays speed penalty & income preview

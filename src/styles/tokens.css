@@ -45,9 +45,9 @@
   /* Shape */
   --radius-s: 10px;
   --radius-m: 16px;
-  --radius-l: 24px;
-  --stroke: 3px;
-  --press-depth: 5px;
+  --radius-l: 20px;
+  --stroke: 4px;
+  --press-depth: 6px;
 
   /* Type */
   --font-display: 'Lilita One', 'Fredoka', system-ui, sans-serif;

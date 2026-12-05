@@ -19,9 +19,20 @@ const VARIANT_ICON_COLOR: Record<ToastVariant, string> = {
   purple: 'var(--c-purple)',
 };
 
+interface PooledToastSlot {
+  el: HTMLDivElement;
+  iconHost: HTMLSpanElement;
+  textEl: HTMLSpanElement;
+  active: boolean;
+  seq: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  hideTimer: ReturnType<typeof setTimeout> | null;
+}
+
 export class Toasts {
   private container: HTMLDivElement | null = null;
-  private activeItems: Array<{ el: HTMLDivElement; timer: ReturnType<typeof setTimeout> }> = [];
+  private pool: PooledToastSlot[] = [];
+  private seqCounter = 0;
 
   constructor(parent?: HTMLElement) {
     if (typeof document === 'undefined') return;
@@ -30,58 +41,89 @@ export class Toasts {
     this.container.className = 'sd-toast-stack';
     this.container.setAttribute('aria-live', 'polite');
     host.appendChild(this.container);
+
+    for (let i = 0; i < MAX_VISIBLE_TOASTS; i++) {
+      const el = document.createElement('div');
+      el.className = 'sd-toast-slot hidden';
+      const iconHost = document.createElement('span');
+      iconHost.className = 'sd-toast-icon hidden';
+      const textEl = document.createElement('span');
+      el.append(iconHost, textEl);
+      this.container.appendChild(el);
+      this.pool.push({
+        el,
+        iconHost,
+        textEl,
+        active: false,
+        seq: 0,
+        timer: null,
+        hideTimer: null,
+      });
+    }
+  }
+
+  getPoolSize(): number {
+    return this.pool.length;
   }
 
   show(message: string, opts: ToastOptions = {}): void {
-    if (!this.container) return;
+    if (!this.container || this.pool.length === 0) return;
     const variant: ToastVariant = opts.variant ?? 'info';
     const durationMs = opts.durationMs ?? DEFAULT_DURATION_MS;
 
-    while (this.activeItems.length >= MAX_VISIBLE_TOASTS) {
-      const oldest = this.activeItems.shift();
-      if (oldest) {
-        clearTimeout(oldest.timer);
-        oldest.el.remove();
-      }
+    let slot = this.pool.find((s) => !s.active);
+    if (!slot) {
+      slot = this.pool.reduce((oldest, cur) => (cur.seq < oldest.seq ? cur : oldest), this.pool[0]!);
     }
 
-    const el = document.createElement('div');
-    el.className = `sd-toast sd-toast--${variant}`;
+    if (slot.timer) clearTimeout(slot.timer);
+    if (slot.hideTimer) clearTimeout(slot.hideTimer);
 
+    slot.active = true;
+    slot.seq = ++this.seqCounter;
+    slot.el.className = `sd-toast sd-toast--${variant}`;
+
+    slot.iconHost.innerHTML = '';
     if (opts.icon) {
       const iconEl = createIcon(opts.icon);
       iconEl.style.color = VARIANT_ICON_COLOR[variant];
-      el.appendChild(iconEl);
+      slot.iconHost.appendChild(iconEl);
+      slot.iconHost.classList.remove('hidden');
+    } else {
+      slot.iconHost.classList.add('hidden');
     }
 
-    const textEl = document.createElement('span');
-    textEl.textContent = message;
-    el.appendChild(textEl);
+    slot.textEl.textContent = message;
+    this.container.appendChild(slot.el);
 
-    this.container.appendChild(el);
-
-    const timer = setTimeout(() => {
-      this.dismiss(el);
+    slot.timer = setTimeout(() => {
+      this.dismissSlot(slot!);
     }, durationMs);
-
-    this.activeItems.push({ el, timer });
   }
 
-  private dismiss(el: HTMLDivElement): void {
-    const idx = this.activeItems.findIndex((item) => item.el === el);
-    if (idx !== -1) {
-      clearTimeout(this.activeItems[idx]!.timer);
-      this.activeItems.splice(idx, 1);
+  private dismissSlot(slot: PooledToastSlot): void {
+    if (slot.timer) {
+      clearTimeout(slot.timer);
+      slot.timer = null;
     }
-    el.classList.add('sd-toast--leaving');
-    setTimeout(() => el.remove(), 210);
+    slot.el.classList.add('sd-toast--leaving');
+    slot.hideTimer = setTimeout(() => {
+      slot.active = false;
+      slot.hideTimer = null;
+      slot.textEl.textContent = '';
+      slot.el.className = 'sd-toast-slot hidden';
+    }, 210);
   }
 
   clear(): void {
-    for (const item of this.activeItems) {
-      clearTimeout(item.timer);
-      item.el.remove();
+    for (const slot of this.pool) {
+      if (slot.timer) clearTimeout(slot.timer);
+      if (slot.hideTimer) clearTimeout(slot.hideTimer);
+      slot.timer = null;
+      slot.hideTimer = null;
+      slot.active = false;
+      slot.textEl.textContent = '';
+      slot.el.className = 'sd-toast-slot hidden';
     }
-    this.activeItems = [];
   }
 }

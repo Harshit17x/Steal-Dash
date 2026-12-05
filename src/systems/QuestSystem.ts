@@ -109,6 +109,7 @@ export class QuestSystem {
     if (currentProgress < cfg.target) return { claimed: false, rewardCash: 0 };
 
     this.store.addCash(cfg.rewardCash);
+    this.store.addDiamonds(1);
 
     const nextIds = [...qState.activeIds];
     const nextProgress = { ...qState.progress };

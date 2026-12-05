@@ -116,6 +116,14 @@ export class InputManager {
     this.pendingPitchDelta -= dy * 0.0045;
   }
 
+  addTouchZoomDelta(delta: number): void {
+    this.pendingZoomDelta += delta;
+  }
+
+  isTouchMode(): boolean {
+    return this.isTouchDevice;
+  }
+
   poll(): InputSnapshot {
     let kx = 0;
     let kz = 0;

@@ -1,21 +1,26 @@
 import * as THREE from 'three';
+import { SpringSway } from '../advanced/anim/SpringSway';
 import type { AudioManager } from '../core/AudioManager';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import type { InputSnapshot } from '../core/InputManager';
 import { DEFAULT_STEP_UP, resolveCapsuleAABBs, type AABB, type CapsuleCollider } from '../core/Physics';
 import { COSMETIC_BY_ID } from '../data/cosmeticConfig';
+import { isEpicOrHigher } from '../data/lootConfig';
 import { getCarryUpgradeFromPads } from '../data/tycoonConfig';
 import type { GameStore } from '../state/GameStore';
+import { applyFaceAtlasUV, FACE_CELL, type FaceExpression } from '../world/LevelLoader';
 
-export const PLAYER_BASE_SPEED = 9.4;
-const GRAVITY = 30.0;
-const JUMP_VELOCITY = 11.8;
-const COYOTE_TIME = 0.12;
+export const PLAYER_BASE_SPEED = 6.0;
+const GRAVITY = 37.8;
+const JUMP_VELOCITY = 12.0;
+const COYOTE_TIME = 0.10;
 const JUMP_BUFFER_TIME = 0.12;
-/** Extra gravity while falling: snappy arcs instead of a floaty moon jump. Skipped after launch pads so their tuned trajectories land where designed. */
-const FALL_GRAVITY_MULT = 1.5;
-/** Extra gravity when jump is released early on the way up (variable jump height). */
-const JUMP_CUT_GRAVITY_MULT = 2.2;
+/** Extra gravity while falling: snappy arcs (1.8m peak, ~0.58s air time). */
+const FALL_GRAVITY_MULT = 1.42;
+/** Extra gravity when jump is released early (~1.0m tap hop). */
+const JUMP_CUT_GRAVITY_MULT = 2.05;
+const GROUND_ACCEL_TIME = 0.12;
+const GROUND_DECEL_TIME = 0.08;
 const MAX_FALL_SPEED = 36;
 /** How far below the feet the ground can be and still keep the player glued to it (stairs, ramps). */
 const GROUND_SNAP = 0.3;
@@ -26,19 +31,58 @@ const RESPAWN_DELAY = 0.8;
 const WALK_OMEGA_SCALE = 1.85;
 const RAINBOW_TRAIL_COLORS = [0xff3b4e, 0xffc531, 0x3ddc5f, 0x2fa4ff, 0xa35bff, 0xff3d9a];
 
-export type FaceExpression = 'happy' | 'determined' | 'panic' | 'wink';
-
-const FACE_CELL: Record<FaceExpression, [number, number]> = {
-  happy: [0, 0],
-  determined: [1, 0],
-  panic: [0, 1],
-  wink: [1, 1],
-};
+export type { FaceExpression };
 
 const OUTLINE_MATERIAL = new THREE.MeshBasicMaterial({
   color: 0x1d2433,
   side: THREE.BackSide,
 });
+
+export function stepHorizontalVelocity(
+  vx: number,
+  vz: number,
+  targetVx: number,
+  targetVz: number,
+  maxSpeed: number,
+  hasInput: boolean,
+  grounded: boolean,
+  dt: number
+): [number, number] {
+  const airFactor = grounded ? 1.0 : 0.65;
+  const rampTime = hasInput ? GROUND_ACCEL_TIME : GROUND_DECEL_TIME;
+  const maxDelta = (Math.max(maxSpeed, 0.1) / rampTime) * airFactor * dt;
+  const dx = targetVx - vx;
+  const dz = targetVz - vz;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= maxDelta || dist < 1e-6) {
+    return [targetVx, targetVz];
+  }
+  const scale = maxDelta / dist;
+  return [vx + dx * scale, vz + dz * scale];
+}
+
+export function simulateJumpArc(holdJump: boolean, dt = 1 / 60): { peakHeight: number; airTime: number } {
+  let y = 0;
+  let vy = JUMP_VELOCITY;
+  let peak = 0;
+  let airTime = 0;
+  let steps = 0;
+  while (steps < 240) {
+    const heldNow = holdJump || steps === 0;
+    let gravMult = 1.0;
+    if (vy < 0) gravMult = FALL_GRAVITY_MULT;
+    else if (!heldNow && vy > 2.0) gravMult = JUMP_CUT_GRAVITY_MULT;
+    vy = Math.max(-MAX_FALL_SPEED, vy - GRAVITY * gravMult * dt);
+    y += vy * dt;
+    airTime += dt;
+    steps += 1;
+    if (y > peak) peak = y;
+    if (y <= 0 && steps > 1) {
+      break;
+    }
+  }
+  return { peakHeight: peak, airTime };
+}
 
 export function computeEffectiveSpeed(
   baseSpeed: number,
@@ -79,14 +123,14 @@ function applyVertexTint(geo: THREE.BufferGeometry, hexColor: number): void {
 export class PlayerController {
   readonly group = new THREE.Group();
   readonly visualRig = new THREE.Group();
-  readonly position = new THREE.Vector3(0, 0.8, 22.8);
+  readonly position = new THREE.Vector3(-38, 0.8, -4);
   readonly velocity = new THREE.Vector3();
   /** Simulation position at the start of the last fixed tick, for render interpolation. */
-  private readonly prevPosition = new THREE.Vector3(0, 0.8, 22.8);
+  private readonly prevPosition = new THREE.Vector3(-38, 0.8, -4);
   private launched = false;
 
-  private spawnPoint = new THREE.Vector3(0, 0.8, 22.8);
-  private yaw = 0;
+  private spawnPoint = new THREE.Vector3(-38, 0.8, -4);
+  private yaw = -1.5;
   private grounded = false;
   private wasGrounded = false;
   private coyoteTimer = 0;
@@ -96,6 +140,10 @@ export class PlayerController {
   private stepBounceY = 0;
   private victoryHopTimer = 0;
   private happyFaceTimer = 0;
+  private shockedFaceTimer = 0;
+  private blinkCountdown = 3.6;
+  private blinkActiveTimer = 0;
+  private renderedFaceCell: FaceExpression = 'happy';
   private emoteTimer = 0;
   private spawnPopTimer = 0;
   private sweatTimer = 0;
@@ -104,9 +152,11 @@ export class PlayerController {
 
   private squashY = 1.0;
   private squashVelY = 0;
+  private landSquashTimer = 0;
 
   private respawning = false;
   private respawnTimer = 0;
+  private stunTimer = 0;
   private invulnTimer = 0;
   private cloakActive = false;
   private dashSpeedBoost = 1.0;
@@ -129,6 +179,11 @@ export class PlayerController {
   private currentExpression: FaceExpression = 'happy';
 
   private heldMesh: THREE.Mesh | null = null;
+  /** Pivot at head height so carried relics wobble from their base (Claude track). */
+  private heldPivot = new THREE.Group();
+  private heldSway = new SpringSway({ gain: 0.03, stiffness: 110, damping: 7.5, maxAngle: 0.5 });
+  private packSway = new SpringSway({ gain: 0.016, stiffness: 160, damping: 10, maxAngle: 0.28 });
+  private packBaseRot = new THREE.Euler();
   private outlineMeshes: THREE.Mesh[] = [];
   private shirtMeshes: THREE.Mesh[] = [];
   private pantsMeshes: THREE.Mesh[] = [];
@@ -143,6 +198,8 @@ export class PlayerController {
   private cloakMaterial: THREE.MeshStandardMaterial;
 
   private petSpeedBonusProvider: () => number = () => 0;
+  private petJumpBonusProvider: () => number = () => 0;
+  private petCarryBonusProvider: () => number = () => 0;
 
   constructor(
     private store: GameStore,
@@ -162,7 +219,13 @@ export class PlayerController {
 
     this.bus.on('LOOT_PLACED', () => {
       this.victoryHopTimer = 0.42;
-      this.happyFaceTimer = 1.8;
+      this.happyFaceTimer = 1.0;
+    });
+    this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
+      if (isEpicOrHigher(loot.rarity) || loot.mutation !== 'normal') {
+        this.shockedFaceTimer = 0.65;
+        this.happyFaceTimer = 1.0;
+      }
     });
     this.store.subscribe(() => this.syncCosmetics());
   }
@@ -171,13 +234,22 @@ export class PlayerController {
     this.petSpeedBonusProvider = fn;
   }
 
+  setPetJumpBonusProvider(fn: () => number): void {
+    this.petJumpBonusProvider = fn;
+  }
+
+  setPetCarryBonusProvider(fn: () => number): void {
+    this.petCarryBonusProvider = fn;
+  }
+
   initVisuals(
     parts: Map<string, THREE.Mesh>,
     relicGeometries: Map<string, THREE.BufferGeometry>,
     paletteMaterial: THREE.MeshStandardMaterial,
     spawn: THREE.Vector3,
     facesTexture?: THREE.Texture,
-    hatParts?: Map<string, THREE.BufferGeometry>
+    hatParts?: Map<string, THREE.BufferGeometry>,
+    spawnYaw = -1.5
   ): void {
     this.paletteMaterial = paletteMaterial;
     this.shirtMat = paletteMaterial.clone();
@@ -188,6 +260,8 @@ export class PlayerController {
     this.hatGeometries = hatParts ?? new Map();
     this.spawnPoint.copy(spawn);
     this.position.copy(spawn);
+    this.prevPosition.copy(spawn);
+    this.yaw = spawnYaw;
     this.group.position.copy(spawn);
 
     this.visualRig.clear();
@@ -265,6 +339,7 @@ export class PlayerController {
         this.visualRig.add(clone);
       } else if (name === 'player_backpack') {
         this.backpack = clone;
+        this.packBaseRot.copy(clone.rotation);
         this.nonTintMeshes.push(clone);
         this.visualRig.add(clone);
       } else {
@@ -277,10 +352,16 @@ export class PlayerController {
 
     const fallbackGeo = relicGeometries.values().next().value ?? new THREE.BoxGeometry(0.5, 0.5, 0.5);
     this.heldMesh = new THREE.Mesh(fallbackGeo, paletteMaterial);
-    this.heldMesh.position.set(0, 2.38, -0.1);
+    this.heldMesh.position.set(0, 0.3, 0);
     this.heldMesh.castShadow = true;
     this.heldMesh.visible = false;
-    this.visualRig.add(this.heldMesh);
+    this.heldPivot.position.set(0, 2.08, -0.1);
+    this.heldPivot.rotation.set(0, 0, 0);
+    this.heldPivot.clear(); // re-init safe
+    this.heldPivot.add(this.heldMesh);
+    this.visualRig.add(this.heldPivot);
+    this.heldSway.reset();
+    this.packSway.reset();
 
     this.syncCosmetics();
   }
@@ -319,24 +400,19 @@ export class PlayerController {
   }
 
   setFaceExpression(expr: FaceExpression): void {
-    if (!this.faceQuad || this.currentExpression === expr) return;
-    this.applyFaceCell(expr);
+    this.currentExpression = expr;
+    this.syncRenderedFaceCell();
   }
 
-  private applyFaceCell(expr: FaceExpression): void {
+  private syncRenderedFaceCell(): void {
     if (!this.faceQuad) return;
-    this.currentExpression = expr;
-    const [col, row] = FACE_CELL[expr];
-    const u0 = col * 0.5;
-    const u1 = u0 + 0.5;
-    const v0 = row * 0.5;
-    const v1 = v0 + 0.5;
-    const uv = this.faceQuad.geometry.attributes.uv as THREE.BufferAttribute;
-    uv.setXY(0, u0, v0);
-    uv.setXY(1, u1, v0);
-    uv.setXY(2, u0, v1);
-    uv.setXY(3, u1, v1);
-    uv.needsUpdate = true;
+    const isPanicOrShocked = this.currentExpression === 'panic' || this.currentExpression === 'shocked';
+    const nextCell: FaceExpression =
+      this.blinkActiveTimer > 0 && !isPanicOrShocked ? 'sleepy' : this.currentExpression;
+    if (this.renderedFaceCell === nextCell && this.faceQuad.userData.faceInit) return;
+    this.renderedFaceCell = nextCell;
+    this.faceQuad.userData.faceInit = true;
+    applyFaceAtlasUV(this.faceQuad.geometry, nextCell);
   }
 
   syncHeldVisual(relicGeometries: Map<string, THREE.BufferGeometry>): void {
@@ -364,6 +440,7 @@ export class PlayerController {
   }
 
   getDebugState(): Record<string, unknown> {
+    void FACE_CELL;
     return {
       pos: this.position.toArray(),
       vel: this.velocity.toArray(),
@@ -373,6 +450,8 @@ export class PlayerController {
       respawning: this.respawning,
       grappling: this.grappling,
       expression: this.currentExpression,
+      renderedFaceCell: this.renderedFaceCell,
+      blinking: this.blinkActiveTimer > 0,
     };
   }
 
@@ -434,14 +513,51 @@ export class PlayerController {
     this.velocity.set(0, 0, 0);
   }
 
-  applyLaunch(velY: number, velZ: number): void {
+  applyLaunch(velY: number, velZ: number, velX = 0): void {
     this.grounded = false;
     this.coyoteTimer = 0;
+    this.velocity.x = velX;
     this.velocity.y = velY;
     this.velocity.z = velZ;
     this.launched = true;
     this.squashY = 1.28;
     this.audio?.playJump();
+  }
+
+  isStunned(): boolean {
+    return this.stunTimer > 0;
+  }
+
+  getStunRemaining(): number {
+    return this.stunTimer;
+  }
+
+  isLaunched(): boolean {
+    return this.launched;
+  }
+
+  triggerHazardStun(knockX: number, knockZ: number, duration = 0.6): HeldLoot | null {
+    if (this.respawning || this.stunTimer > 0 || this.invulnTimer > 0) return null;
+    const dropped = this.store.heldLoot;
+    if (dropped) {
+      this.store.heldLoot = null;
+      this.store.notify();
+    }
+    this.stunTimer = duration;
+    this.invulnTimer = duration + 0.65;
+    this.shockedFaceTimer = duration + 0.3;
+    this.grappling = false;
+    this.emoteTimer = 0;
+    this.squashY = 0.82;
+    this.squashVelY = 0;
+    this.velocity.set(knockX, 5.2, knockZ);
+    this.grounded = false;
+    this.bus.emit('PARTICLE_BURST', {
+      color: 0xff3b4e,
+      count: 14,
+      position: { x: this.position.x, y: this.position.y + 0.95, z: this.position.z },
+    });
+    return dropped;
   }
 
   triggerCaught(reason: 'laser' | 'saw' | 'warden' | 'fall', keepLootPending = false): HeldLoot | null {
@@ -471,6 +587,8 @@ export class PlayerController {
   completeRespawn(savedLoot = false): void {
     this.respawning = false;
     this.respawnTimer = 0;
+    this.stunTimer = 0;
+    this.landSquashTimer = 0;
     this.invulnTimer = 1.1;
     this.spawnPopTimer = 0.32;
     this.position.copy(this.spawnPoint);
@@ -493,6 +611,9 @@ export class PlayerController {
     this.prevPosition.copy(this.position);
     if (this.invulnTimer > 0) {
       this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    }
+    if (this.stunTimer > 0) {
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
     }
 
     if (this.respawning) {
@@ -528,22 +649,23 @@ export class PlayerController {
       return;
     }
 
+    const stunned = this.stunTimer > 0;
     // Coyote time + Jump buffer
-    if (this.grounded) {
+    if (this.grounded && !stunned) {
       this.coyoteTimer = COYOTE_TIME;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
-    if (input.jumpPressed) {
+    if (input.jumpPressed && !stunned) {
       this.jumpBufferTimer = JUMP_BUFFER_TIME;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
-    // Effective speed with Carry-Weight formula
+    // Effective speed with Carry-Weight formula (reduced by Ember Drake + base carry pads)
     const lootWeight = this.store.heldLoot?.weight ?? 0;
-    const carryUpgrade = getCarryUpgradeFromPads(this.store.state.unlockedPads);
+    const carryUpgrade = Math.min(0.85, getCarryUpgradeFromPads(this.store.state.unlockedPads) + this.petCarryBonusProvider());
     const petSpeedBonus = this.petSpeedBonusProvider();
     const maxSpeed =
       computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade) *
@@ -552,19 +674,28 @@ export class PlayerController {
     // Transform input relative to camera yaw
     const sinY = Math.sin(cameraYaw);
     const cosY = Math.cos(cameraYaw);
-    const moveWorldX = input.moveX * cosY + input.moveZ * sinY;
-    const moveWorldZ = -input.moveX * sinY + input.moveZ * cosY;
+    const rawMoveX = stunned ? 0 : input.moveX;
+    const rawMoveZ = stunned ? 0 : input.moveZ;
+    const moveWorldX = rawMoveX * cosY + rawMoveZ * sinY;
+    const moveWorldZ = -rawMoveX * sinY + rawMoveZ * cosY;
     const inputLen = Math.hypot(moveWorldX, moveWorldZ);
-
-    const accel = this.grounded ? 55 : 28;
-    const decel = this.grounded ? 42 : 10;
 
     if (inputLen > 0.05) {
       this.emoteTimer = 0; // moving cancels emote cleanly
       const targetVx = moveWorldX * maxSpeed;
       const targetVz = moveWorldZ * maxSpeed;
-      this.velocity.x = THREE.MathUtils.lerp(this.velocity.x, targetVx, Math.min(1, accel * dt * 0.22));
-      this.velocity.z = THREE.MathUtils.lerp(this.velocity.z, targetVz, Math.min(1, accel * dt * 0.22));
+      const [nvx, nvz] = stepHorizontalVelocity(
+        this.velocity.x,
+        this.velocity.z,
+        targetVx,
+        targetVz,
+        maxSpeed,
+        true,
+        this.grounded,
+        dt
+      );
+      this.velocity.x = nvx;
+      this.velocity.z = nvz;
 
       const targetYaw = Math.atan2(-moveWorldX, -moveWorldZ);
       let diff = targetYaw - this.yaw;
@@ -572,14 +703,24 @@ export class PlayerController {
       while (diff < -Math.PI) diff += Math.PI * 2;
       this.yaw += diff * Math.min(1, 16 * dt);
     } else if (this.dashSpeedBoost <= 1.05) {
-      const factor = Math.max(0, 1 - decel * dt * 0.25);
-      this.velocity.x *= factor;
-      this.velocity.z *= factor;
+      const [nvx, nvz] = stepHorizontalVelocity(
+        this.velocity.x,
+        this.velocity.z,
+        0,
+        0,
+        maxSpeed,
+        false,
+        this.grounded,
+        dt
+      );
+      this.velocity.x = nvx;
+      this.velocity.z = nvz;
     }
 
-    // Execute buffered/coyote jump
-    if (this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
-      this.velocity.y = JUMP_VELOCITY;
+    // Execute buffered/coyote jump (boosted by Cyber Falcon)
+    if (!stunned && this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
+      const jumpMult = 1 + Math.min(0.35, this.petJumpBonusProvider());
+      this.velocity.y = JUMP_VELOCITY * jumpMult;
       this.grounded = false;
       this.coyoteTimer = 0;
       this.jumpBufferTimer = 0;
@@ -630,12 +771,14 @@ export class PlayerController {
     }
 
     if (this.grounded && preImpactVy < 0) {
-      if (!this.wasGrounded && preImpactVy < -4.5) {
-        this.squashY = 0.75;
+      if (!this.wasGrounded && preImpactVy < -4.0) {
+        this.squashY = 0.9;
+        this.squashVelY = 0;
+        this.landSquashTimer = 0.08;
         this.audio?.playLand();
         this.bus.emit('PARTICLE_BURST', {
           color: 0xe2e8f0,
-          count: 8,
+          count: 7,
           position: { x: this.position.x, y: this.position.y + 0.08, z: this.position.z },
         });
       }
@@ -658,16 +801,33 @@ export class PlayerController {
   private updateVisuals(dt: number, horizSpeed: number): void {
     this.idleTime += dt;
     if (this.victoryHopTimer > 0) this.victoryHopTimer = Math.max(0, this.victoryHopTimer - dt);
-    if (this.happyFaceTimer > 0) this.happyFaceTimer = Math.max(0, this.happyFaceTimer - dt);
+    if (this.shockedFaceTimer > 0) this.shockedFaceTimer = Math.max(0, this.shockedFaceTimer - dt);
+    else if (this.happyFaceTimer > 0) this.happyFaceTimer = Math.max(0, this.happyFaceTimer - dt);
     if (this.emoteTimer > 0) this.emoteTimer = Math.max(0, this.emoteTimer - dt);
     if (this.spawnPopTimer > 0) this.spawnPopTimer = Math.max(0, this.spawnPopTimer - dt);
 
-    // Spring-damped squash & stretch back to 1.0
-    const k = 180;
-    const damp = 18;
-    const force = (1.0 - this.squashY) * k - this.squashVelY * damp;
-    this.squashVelY += force * dt;
-    this.squashY += this.squashVelY * dt;
+    if (this.blinkActiveTimer > 0) {
+      this.blinkActiveTimer = Math.max(0, this.blinkActiveTimer - dt);
+    } else {
+      this.blinkCountdown -= dt;
+      if (this.blinkCountdown <= 0) {
+        this.blinkActiveTimer = 0.12;
+        this.blinkCountdown = 3.0 + Math.random() * 3.0;
+      }
+    }
+
+    // Hold landing squash at 0.9 for 80ms, then spring back cleanly
+    if (this.landSquashTimer > 0) {
+      this.landSquashTimer = Math.max(0, this.landSquashTimer - dt);
+      this.squashY = 0.9;
+      this.squashVelY = 0;
+    } else {
+      const k = 180;
+      const damp = 18;
+      const force = (1.0 - this.squashY) * k - this.squashVelY * damp;
+      this.squashVelY += force * dt;
+      this.squashY += this.squashVelY * dt;
+    }
     const xzScale = 1 / Math.sqrt(Math.max(0.55, this.squashY));
 
     let popScale = 1.0;
@@ -682,12 +842,12 @@ export class PlayerController {
     const lootWeight = this.store.heldLoot?.weight ?? 0;
     const speedRatio = Math.min(1, horizSpeed / PLAYER_BASE_SPEED);
 
-    // Backpack bulge when carrying loot
+    // Loot sack grows cleanly from 0.6 -> 1.2 with carried weight
     if (this.backpack) {
-      const targetS = lootWeight > 0 ? 1.32 + lootWeight * 0.35 : 0.92;
+      const targetS = lootWeight > 0 ? 0.6 + Math.min(1, lootWeight) * 0.6 : 0.6;
       const cur = this.backpack.scale.x;
       const next = THREE.MathUtils.lerp(cur, targetS, Math.min(1, 12 * dt));
-      this.backpack.scale.set(next, next, next * 1.12);
+      this.backpack.scale.set(next, next, next * 1.05);
     }
 
     // Sweat drops on heavy carry
@@ -724,13 +884,15 @@ export class PlayerController {
       }
     }
 
-    // Face expression selection
-    if (this.store.wardenState === 'CHASE' || this.store.wardenState === 'ALERT') {
+    // Face expression selection + periodic 0.12s blink
+    if (this.stunTimer > 0 || this.store.wardenState === 'CHASE' || this.store.wardenState === 'ALERT') {
       this.setFaceExpression('panic');
+    } else if (this.shockedFaceTimer > 0) {
+      this.setFaceExpression('shocked');
+    } else if (this.happyFaceTimer > 0) {
+      this.setFaceExpression('cheer');
     } else if (this.emoteTimer > 0) {
       this.setFaceExpression('wink');
-    } else if (this.happyFaceTimer > 0) {
-      this.setFaceExpression('happy');
     } else if (lootWeight > 0) {
       this.setFaceExpression('determined');
     } else {
@@ -843,6 +1005,19 @@ export class PlayerController {
 
     if (this.heldMesh && this.heldMesh.visible) {
       this.heldMesh.rotation.y += dt * 2.2;
+      this.heldSway.update(dt, this.velocity.x, this.velocity.y, this.velocity.z, this.yaw);
+      this.heldPivot.rotation.set(this.heldSway.pitch, 0, this.heldSway.roll);
+    } else {
+      this.heldSway.reset();
+      this.heldPivot.rotation.set(0, 0, 0);
+    }
+    if (this.backpack) {
+      this.packSway.update(dt, this.velocity.x, this.velocity.y, this.velocity.z, this.yaw);
+      this.backpack.rotation.set(
+        this.packBaseRot.x + this.packSway.pitch,
+        this.packBaseRot.y,
+        this.packBaseRot.z + this.packSway.roll
+      );
     }
   }
 }

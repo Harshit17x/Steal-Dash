@@ -68,8 +68,60 @@
 }
 
 .sd-btn:active:not(:disabled) {
-  transform: translateY(var(--press-depth));
-  box-shadow: 0 0 0 var(--btn-shadow, var(--c-primary-dark));
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 var(--btn-shadow, var(--c-primary-dark));
+}
+
+.sd-btn--primary-action {
+  text-transform: uppercase;
+}
+
+@keyframes sd-btn-click-bounce {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(0.95);
+  }
+  75% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.sd-btn.is-bouncing {
+  animation: sd-btn-click-bounce 240ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes sd-btn-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  45% {
+    transform: translateX(6px);
+  }
+  70% {
+    transform: translateX(-4px);
+  }
+  85% {
+    transform: translateX(4px);
+  }
+}
+
+.sd-btn.sd-btn--error-shake {
+  --btn-bg: #ffe4e6;
+  --btn-shadow: #c81d30;
+  color: #9f1239;
+  -webkit-text-stroke: 0;
+  border-color: #c81d30;
+  font-weight: 800;
+  animation: sd-btn-shake 320ms ease-in-out;
 }
 
 .sd-btn:focus-visible {
@@ -91,21 +143,25 @@
 .sd-btn--cash {
   --btn-bg: var(--c-cash);
   --btn-shadow: var(--c-cash-dark);
+  text-transform: uppercase;
 }
 
 .sd-btn--gold {
   --btn-bg: var(--c-gold);
   --btn-shadow: var(--c-gold-dark);
+  text-transform: uppercase;
 }
 
 .sd-btn--danger {
   --btn-bg: var(--c-danger);
   --btn-shadow: var(--c-danger-dark);
+  text-transform: uppercase;
 }
 
 .sd-btn--purple {
   --btn-bg: var(--c-purple);
   --btn-shadow: var(--c-purple-dark);
+  text-transform: uppercase;
 }
 
 .sd-btn--muted {
@@ -162,9 +218,9 @@
 }
 
 .sd-close-btn {
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
   padding: 0;
   border: var(--stroke) solid var(--panel-stroke);
   border-radius: 12px;
@@ -174,12 +230,12 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  box-shadow: 0 3px 0 var(--c-danger-dark);
+  box-shadow: 0 4px 0 var(--c-danger-dark);
   transition: transform 80ms ease, box-shadow 80ms ease;
 }
 
 .sd-close-btn:active {
-  transform: translateY(3px);
+  transform: translateY(4px);
   box-shadow: 0 0 0 var(--c-danger-dark);
 }
 

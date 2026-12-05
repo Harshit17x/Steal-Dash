@@ -1,7 +1,7 @@
 /**
  * Interactive physics props: kickable beach balls, sliding/tumbling crates
- * and wobbling traffic cones. Simulated by RigidWorld, rendered with one
- * InstancedMesh per prop type (3 draw calls total).
+ * and wobbling traffic cones. Simulated by RigidWorld, rendered with a single
+ * BatchedMesh (1 draw call + 1 shadow pass, per-instance frustum culling).
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -10,6 +10,8 @@ import type { FloorSpot } from './placement';
 
 interface PropInstance {
   body: RigidBody;
+  /** BatchedMesh instance id. */
+  inst: number;
   home: FloorSpot;
   quat: THREE.Quaternion;
   /** Cone wobble spring state (tilt angle + angular velocity). */
@@ -114,9 +116,7 @@ export class PhysicsProps {
   private balls: PropInstance[] = [];
   private crates: PropInstance[] = [];
   private cones: PropInstance[] = [];
-  private ballMesh: THREE.InstancedMesh;
-  private crateMesh: THREE.InstancedMesh;
-  private coneMesh: THREE.InstancedMesh;
+  private batch: THREE.BatchedMesh;
 
   constructor(
     private world: RigidWorld,
@@ -133,45 +133,49 @@ export class PhysicsProps {
     const crateSpots = take(counts.crates);
     const coneSpots = take(counts.cones);
 
-    this.ballMesh = new THREE.InstancedMesh(buildBallGeometry(), mat, Math.max(1, ballSpots.length));
-    this.crateMesh = new THREE.InstancedMesh(buildCrateGeometry(), mat, Math.max(1, crateSpots.length));
-    this.coneMesh = new THREE.InstancedMesh(buildConeGeometry(), mat, Math.max(1, coneSpots.length));
-    for (const [mesh, name] of [
-      [this.ballMesh, 'advanced_balls'],
-      [this.crateMesh, 'advanced_crates'],
-      [this.coneMesh, 'advanced_cones'],
-    ] as const) {
-      mesh.name = name;
-      // Cones are thin: skip their shadow pass to save a draw call.
-      mesh.castShadow = castShadows && mesh !== this.coneMesh;
-      mesh.receiveShadow = true;
-      mesh.frustumCulled = false; // instances move; bounds are not recomputed
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.group.add(mesh);
-    }
-    this.ballMesh.count = ballSpots.length;
-    this.crateMesh.count = crateSpots.length;
-    this.coneMesh.count = coneSpots.length;
+    const geos = [buildBallGeometry(), buildCrateGeometry(), buildConeGeometry()];
+    const total = Math.max(1, ballSpots.length + crateSpots.length + coneSpots.length);
+    const verts = geos.reduce((n, g) => n + g.attributes.position!.count, 0);
+    this.batch = new THREE.BatchedMesh(total, verts, 0, mat);
+    this.batch.name = 'advanced_physics_props_batch';
+    this.batch.castShadow = castShadows;
+    this.batch.receiveShadow = true;
+    this.batch.frustumCulled = false; // whole-batch bounds go stale as props move; per-instance culling still runs
+    this.batch.sortObjects = false; // opaque: draw order doesn't matter
+    const [ballGeo, crateGeo, coneGeo] = geos.map((g) => this.batch.addGeometry(g)) as [number, number, number];
+    geos.forEach((g) => g.dispose());
+    this.group.add(this.batch);
 
+    const white = new THREE.Color(0xffffff);
     ballSpots.forEach((s, idx) => {
-      this.balls.push(this.spawn(s, 'ball', BALL_R, 0.6, 0.78, 0.35));
-      this.ballMesh.setColorAt(idx, new THREE.Color(BALL_COLORS[idx % BALL_COLORS.length]!));
+      const p = this.spawn(s, 'ball', BALL_R, 0.6, 0.78, 0.35, ballGeo);
+      this.batch.setColorAt(p.inst, new THREE.Color(BALL_COLORS[idx % BALL_COLORS.length]!));
+      this.balls.push(p);
     });
     crateSpots.forEach((s, idx) => {
-      const p = this.spawn(s, 'box', CRATE_S / 2, 3.0, 0.15, 0.7);
+      const p = this.spawn(s, 'box', CRATE_S / 2, 3.0, 0.15, 0.7, crateGeo);
+      this.batch.setColorAt(p.inst, white);
       p.quat.setFromAxisAngle(_up, (idx * 1.37) % (Math.PI / 2));
       this.crates.push(p);
     });
     coneSpots.forEach((s, idx) => {
-      const p = this.spawn(s, 'cone', CONE_R, 0.8, 0.2, 0.8);
+      const p = this.spawn(s, 'cone', CONE_R, 0.8, 0.2, 0.8, coneGeo);
+      this.batch.setColorAt(p.inst, white);
       p.quat.setFromAxisAngle(_up, idx * 0.7);
       this.cones.push(p);
     });
-    if (this.ballMesh.instanceColor) this.ballMesh.instanceColor.needsUpdate = true;
     this.update(0);
   }
 
-  private spawn(home: FloorSpot, kind: 'ball' | 'box' | 'cone', radius: number, mass: number, restitution: number, friction: number): PropInstance {
+  private spawn(
+    home: FloorSpot,
+    kind: 'ball' | 'box' | 'cone',
+    radius: number,
+    mass: number,
+    restitution: number,
+    friction: number,
+    geometryId: number
+  ): PropInstance {
     const body = this.world.add(home.x, home.y + radius + 0.01, home.z, {
       kind,
       radius,
@@ -183,6 +187,7 @@ export class PhysicsProps {
     });
     return {
       body,
+      inst: this.batch.addInstance(geometryId),
       home,
       quat: new THREE.Quaternion(),
       tilt: 0,
@@ -199,13 +204,12 @@ export class PhysicsProps {
   }
 
   update(dt: number): void {
-    this.syncList(this.balls, this.ballMesh, dt, 'ball');
-    this.syncList(this.crates, this.crateMesh, dt, 'box');
-    this.syncList(this.cones, this.coneMesh, dt, 'cone');
+    this.syncList(this.balls, dt, 'ball');
+    this.syncList(this.crates, dt, 'box');
+    this.syncList(this.cones, dt, 'cone');
   }
 
-  private syncList(list: PropInstance[], mesh: THREE.InstancedMesh, dt: number, kind: 'ball' | 'box' | 'cone'): void {
-    let dirty = false;
+  private syncList(list: PropInstance[], dt: number, kind: 'ball' | 'box' | 'cone'): void {
     for (let idx = 0; idx < list.length; idx++) {
       const p = list[idx]!;
       const b = p.body;
@@ -225,10 +229,10 @@ export class PhysicsProps {
           });
           p.body = nb;
           p.quat.identity();
+          this.batch.setVisibleAt(p.inst, true);
+        } else {
+          this.batch.setVisibleAt(p.inst, false);
         }
-        _m.makeScale(0, 0, 0);
-        mesh.setMatrixAt(idx, _m);
-        dirty = true;
         continue;
       }
       if (b.sleeping && dt > 0 && p.tilt === 0 && p.tiltVel === 0) continue;
@@ -292,18 +296,13 @@ export class PhysicsProps {
       } else {
         _m.compose(_v, p.quat, _scale);
       }
-      mesh.setMatrixAt(idx, _m);
-      dirty = true;
+      this.batch.setMatrixAt(p.inst, _m);
     }
-    if (dirty) mesh.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
-    for (const mesh of [this.ballMesh, this.crateMesh, this.coneMesh]) {
-      mesh.geometry.dispose();
-      mesh.dispose();
-    }
-    (this.ballMesh.material as THREE.Material).dispose();
+    this.batch.dispose();
+    (this.batch.material as THREE.Material).dispose();
   }
 }
 

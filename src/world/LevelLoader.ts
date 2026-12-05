@@ -3,7 +3,47 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AABB } from '../core/Physics';
+import type { ZoneLightId } from '../core/GameEngine';
 import type { EggTierId } from '../data/petConfig';
+
+export type ZoneId = ZoneLightId;
+export type ZoneBounds = Record<ZoneId, { minX: number; minZ: number; maxX: number; maxZ: number }>;
+
+export type FaceExpression =
+  | 'happy'
+  | 'determined'
+  | 'panic'
+  | 'wink'
+  | 'smug'
+  | 'shocked'
+  | 'sleepy'
+  | 'cheer';
+
+// 512x256 (4 columns x 2 rows) expression atlas grid
+export const FACE_CELL: Record<FaceExpression, [number, number]> = {
+  happy: [0, 0],
+  determined: [1, 0],
+  panic: [2, 0],
+  wink: [3, 0],
+  smug: [0, 1],
+  shocked: [1, 1],
+  sleepy: [2, 1],
+  cheer: [3, 1],
+};
+
+export function applyFaceAtlasUV(geometry: THREE.BufferGeometry, expr: FaceExpression): void {
+  const [col, row] = FACE_CELL[expr];
+  const u0 = col * 0.25;
+  const u1 = u0 + 0.25;
+  const v0 = row * 0.5;
+  const v1 = v0 + 0.5;
+  const uv = geometry.attributes.uv as THREE.BufferAttribute;
+  uv.setXY(0, u0, v0);
+  uv.setXY(1, u1, v0);
+  uv.setXY(2, u0, v1);
+  uv.setXY(3, u1, v1);
+  uv.needsUpdate = true;
+}
 
 export interface WaypointNode {
   index: number;
@@ -12,13 +52,15 @@ export interface WaypointNode {
 
 export interface HazardDescriptor {
   id: string;
-  kind: 'laser' | 'saw' | 'spotlight' | 'crumble';
+  kind: 'laser' | 'saw' | 'spotlight' | 'crumble' | 'platform';
+  zone?: ZoneId;
   basePosition: THREE.Vector3;
   size: THREE.Vector3;
   axis: 'x' | 'y' | 'z';
   range: number;
   speed: number;
   phase: number;
+  isGrid?: boolean;
   radius: number;
   warningDuration: number;
   respawnDuration: number;
@@ -36,6 +78,7 @@ export interface LaunchPadNode {
   padId: string;
   position: THREE.Vector3;
   radius: number;
+  velX: number;
   velY: number;
   velZ: number;
 }
@@ -61,10 +104,16 @@ export interface PedestalNode {
 
 export interface InteractiveHubNode {
   id: string;
-  kind: 'egg' | 'rebirth' | 'ad_2x' | 'ad_vip';
+  kind: 'egg' | 'rebirth' | 'ad_2x' | 'ad_vip' | 'black_market';
   tier?: EggTierId;
   position: THREE.Vector3;
   radius: number;
+}
+
+export interface RebirthGateNode {
+  mesh: THREE.Mesh;
+  collider: AABB;
+  requiredRebirths: number;
 }
 
 export interface RivalBaseNode {
@@ -89,7 +138,9 @@ export interface LoadedLevel {
   arenaGroup: THREE.Group;
   staticColliders: AABB[];
   safeZone: AABB;
+  zoneBounds: Record<ZoneId, AABB>;
   playerSpawn: THREE.Vector3;
+  playerSpawnYaw: number;
   pads: Map<string, PadNode>;
   builds: Map<string, BuildGroup>;
   pedestals: PedestalNode[];
@@ -103,6 +154,33 @@ export interface LoadedLevel {
   botWaypoints: THREE.Vector3[];
   hubInteractables: InteractiveHubNode[];
   rivalBases: Map<string, RivalBaseNode>;
+  rebirthGate: RebirthGateNode | null;
+  vaultBeacon: THREE.Object3D | null;
+}
+
+export function distanceToAABBXZ(pos: { x: number; z: number }, box: AABB): number {
+  const dx = pos.x < box.minX ? box.minX - pos.x : pos.x > box.maxX ? pos.x - box.maxX : 0;
+  const dz = pos.z < box.minZ ? box.minZ - pos.z : pos.z > box.maxZ ? pos.z - box.maxZ : 0;
+  return Math.hypot(dx, dz);
+}
+
+export function resolveZoneAtPoint(bounds: Record<ZoneId, AABB>, pos: { x: number; z: number }): ZoneId {
+  for (const id of ['z3', 'z2', 'z1', 'hub'] as const) {
+    const b = bounds[id];
+    if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
+      return id;
+    }
+  }
+  let best: ZoneId = 'hub';
+  let bestDist = Infinity;
+  for (const id of ['hub', 'z1', 'z2', 'z3'] as const) {
+    const d = distanceToAABBXZ(pos, bounds[id]);
+    if (d < bestDist) {
+      bestDist = d;
+      best = id;
+    }
+  }
+  return best;
 }
 
 function parseTrailingNumber(name: string): number {
@@ -128,12 +206,26 @@ function normalizeGeometry(geom: THREE.BufferGeometry, worldMatrix: THREE.Matrix
   return nonIndexed;
 }
 
-/** Coarse arena zones along Z (hub at +Z, vault at -Z) used to chunk static geometry. */
-function staticZoneOf(z: number): string {
-  if (z > 15) return 'hub';
-  if (z > -5) return 'z1';
-  if (z > -28) return 'z2';
-  return 'z3';
+function normalizeZoneId(raw: unknown): ZoneId | null {
+  if (raw === 'hub' || raw === 'z1' || raw === 'z2' || raw === 'z3') return raw;
+  return null;
+}
+
+/** Resolve arena zone from node extras first, falling back to Hub-and-Spokes XZ island bounds. */
+function staticZoneOf(ud: Record<string, unknown>, bounds: THREE.Box3, name = ''): ZoneId {
+  const fromExtra = normalizeZoneId(ud.zone);
+  if (fromExtra) return fromExtra;
+  if (name.includes('_z1_') || name.endsWith('_z1') || name.includes('bridge_z1')) return 'z1';
+  if (name.includes('_z2_') || name.endsWith('_z2') || name === 'col_wall_bridge_z2_floor') return 'z2';
+  if (name.includes('_z3_') || name.endsWith('_z3') || name.includes('bridge_z3') || name.includes('vault')) {
+    return 'z3';
+  }
+  const cx = (bounds.min.x + bounds.max.x) * 0.5;
+  const cz = (bounds.min.z + bounds.max.z) * 0.5;
+  if (cx < -58 && cz > 1) return 'z1';
+  if (cx < -34 && cz <= -15) return 'z2';
+  if (cx >= -32 && cz <= -28) return 'z3';
+  return 'hub';
 }
 
 function box3ToAABB(box: THREE.Box3, enabled = true): AABB {
@@ -187,10 +279,11 @@ export class LevelLoader {
     });
     onProgress?.(20);
 
-    const [arenaGltf, charsGltf, relicsGltf] = await Promise.all([
+    const [arenaGltf, charsGltf, relicsGltf, petsGltf] = await Promise.all([
       this.loadGLB('./assets/models/arena.glb'),
       this.loadGLB('./assets/models/characters.glb'),
       this.loadGLB('./assets/models/relics.glb'),
+      this.loadGLB('./assets/models/pets.glb'),
     ]);
     onProgress?.(75);
 
@@ -199,6 +292,7 @@ export class LevelLoader {
       charsGltf,
       paletteMaterial
     );
+    this.parsePetsInto(petsGltf, petGeometries);
     const relicGeometries = this.parseRelics(relicsGltf);
     onProgress?.(100);
 
@@ -232,10 +326,10 @@ export class LevelLoader {
     // one giant mesh: frustum culling can then skip far zones in both the main and
     // the shadow pass, and flat floors never get drawn into the shadow map.
     const staticBuckets = new Map<string, { geoms: THREE.BufferGeometry[]; castShadow: boolean }>();
-    const addStatic = (o: THREE.Mesh, bounds: THREE.Box3) => {
+    const addStatic = (o: THREE.Mesh, bounds: THREE.Box3, ud: Record<string, unknown>) => {
       const height = bounds.max.y - bounds.min.y;
       const isFlat = height < 0.2 || o.name.endsWith('_floor');
-      const zone = staticZoneOf((bounds.min.z + bounds.max.z) * 0.5);
+      const zone = staticZoneOf(ud, bounds, o.name);
       // Flat pieces never cast and are nearly always on screen: one draw call for all of them.
       const key = isFlat ? 'flat' : `${zone}_solid`;
       let bucket = staticBuckets.get(key);
@@ -261,8 +355,17 @@ export class LevelLoader {
     const hubInteractables: InteractiveHubNode[] = [];
     const rivalBases = new Map<string, RivalBaseNode>();
 
-    let playerSpawn = new THREE.Vector3(0, 0.8, 22.8);
-    let safeZone: AABB = { minX: -26, minY: -2, minZ: 16, maxX: 26, maxY: 14, maxZ: 49 };
+    let playerSpawn = new THREE.Vector3(-38, 0.8, -4);
+    let playerSpawnYaw = -1.5;
+    let safeZone: AABB = { minX: -45, minY: -2, minZ: -12, maxX: 45, maxY: 16, maxZ: 58 };
+    const zoneBounds: Record<ZoneId, AABB> = {
+      hub: { minX: -45, minY: -2, minZ: -12, maxX: 45, maxY: 16, maxZ: 58 },
+      z1: { minX: -110, minY: -2, minZ: 2, maxX: -60, maxY: 16, maxZ: 38 },
+      z2: { minX: -92, minY: -2, minZ: -56, maxX: -36, maxY: 16, maxZ: -16 },
+      z3: { minX: -30, minY: -2, minZ: -74, maxX: 30, maxY: 32, maxZ: -30 },
+    };
+    let rebirthGate: RebirthGateNode | null = null;
+    let vaultBeacon: THREE.Object3D | null = null;
 
     const worldPos = new THREE.Vector3();
     const box = new THREE.Box3();
@@ -277,6 +380,25 @@ export class LevelLoader {
 
       if (name === 'spawn_player') {
         playerSpawn = worldPos.clone();
+        playerSpawnYaw = Number(ud.yaw ?? -1.5);
+        return;
+      }
+
+      if (name.startsWith('zone_bounds_')) {
+        const zId = normalizeZoneId(ud.zone) ?? normalizeZoneId(name.replace('zone_bounds_', ''));
+        if (zId) {
+          const hx = Number(ud.halfX ?? 25);
+          const hy = Number(ud.halfY ?? 12);
+          const hz = Number(ud.halfZ ?? 20);
+          zoneBounds[zId] = {
+            minX: worldPos.x - hx,
+            minY: worldPos.y - hy,
+            minZ: worldPos.z - hz,
+            maxX: worldPos.x + hx,
+            maxY: worldPos.y + hy,
+            maxZ: worldPos.z + hz,
+          };
+        }
         return;
       }
 
@@ -321,9 +443,10 @@ export class LevelLoader {
       if (name.startsWith('launch_')) {
         launchPads.push({
           id: name,
-          padId: String(ud.padId ?? 'pad_launch'),
+          padId: String(ud.padId ?? ''),
           position: worldPos.clone(),
           radius: Number(ud.radius ?? 1.4),
+          velX: Number(ud.velX ?? 0),
           velY: Number(ud.velY ?? 16.5),
           velZ: Number(ud.velZ ?? -18.5),
         });
@@ -335,9 +458,33 @@ export class LevelLoader {
       box.setFromObject(obj);
       box.getSize(size);
 
+      if (name === 'deco_vault_beacon') {
+        const clone = obj.clone();
+        clone.material = paletteMaterial;
+        clone.castShadow = false;
+        arenaGroup.add(clone);
+        vaultBeacon = clone;
+        return;
+      }
+
+      if (name === 'rebirth_shortcut_gate') {
+        const clone = obj.clone();
+        clone.material = paletteMaterial.clone();
+        clone.castShadow = true;
+        arenaGroup.add(clone);
+        const collider = box3ToAABB(box, true);
+        staticColliders.push(collider);
+        rebirthGate = {
+          mesh: clone,
+          collider,
+          requiredRebirths: Number(ud.requiredRebirths ?? 1),
+        };
+        return;
+      }
+
       if (name.startsWith('col_wall_')) {
         staticColliders.push(box3ToAABB(box));
-        addStatic(obj, box);
+        addStatic(obj, box, ud);
         return;
       }
 
@@ -349,7 +496,7 @@ export class LevelLoader {
             isVip: Boolean(ud.isVip) || name === 'rival_base_vip',
           });
         }
-        addStatic(obj, box);
+        addStatic(obj, box, ud);
         return;
       }
 
@@ -391,8 +538,14 @@ export class LevelLoader {
         return;
       }
 
-      if (name.startsWith('egg_') || name === 'rebirth_portal' || name === 'ad_booth_2x' || name === 'ad_booth_vip') {
-        addStatic(obj, box);
+      if (
+        name.startsWith('egg_') ||
+        name === 'rebirth_portal' ||
+        name === 'ad_booth_2x' ||
+        name === 'ad_booth_vip' ||
+        name === 'black_market_kiosk'
+      ) {
+        addStatic(obj, box, ud);
         if (name.startsWith('egg_')) {
           const tier = (ud.tier as EggTierId | undefined) ?? (name.replace('egg_', '') as EggTierId);
           hubInteractables.push({
@@ -408,6 +561,13 @@ export class LevelLoader {
             kind: 'rebirth',
             position: worldPos.clone(),
             radius: 2.5,
+          });
+        } else if (name === 'black_market_kiosk') {
+          hubInteractables.push({
+            id: name,
+            kind: 'black_market',
+            position: worldPos.clone(),
+            radius: 2.6,
           });
         } else if (name === 'ad_booth_2x') {
           hubInteractables.push({
@@ -428,7 +588,7 @@ export class LevelLoader {
       }
 
       if (name.startsWith('grapple_')) {
-        addStatic(obj, box);
+        addStatic(obj, box, ud);
         grappleNodes.push({
           id: name,
           position: worldPos.clone(),
@@ -441,7 +601,8 @@ export class LevelLoader {
         name.startsWith('laser_move_') ||
         name.startsWith('saw_roll_') ||
         name.startsWith('spotlight_') ||
-        name.startsWith('tile_crumble_')
+        name.startsWith('tile_crumble_') ||
+        name.startsWith('plat_move_')
       ) {
         const kind: HazardDescriptor['kind'] = name.startsWith('laser_move_')
           ? 'laser'
@@ -449,18 +610,23 @@ export class LevelLoader {
             ? 'saw'
             : name.startsWith('spotlight_')
               ? 'spotlight'
-              : 'crumble';
+              : name.startsWith('plat_move_')
+                ? 'platform'
+                : 'crumble';
+        const zone = staticZoneOf(ud, box, name);
         const geom = obj.geometry.clone();
         // Keep local geometry centered at origin; HazardManager places instances/meshes at world pos
         hazards.push({
           id: name,
           kind,
+          zone,
           basePosition: worldPos.clone(),
           size: size.clone(),
           axis: (ud.axis as 'x' | 'y' | 'z') ?? 'x',
           range: Number(ud.range ?? 4.0),
           speed: Number(ud.speed ?? 1.8),
           phase: Number(ud.phase ?? 0),
+          isGrid: Boolean(ud.isGrid),
           radius: Number(ud.radius ?? Math.max(size.x, size.z) * 0.5),
           warningDuration: Number(ud.warningDuration ?? 0.65),
           respawnDuration: Number(ud.respawnDuration ?? 2.4),
@@ -530,7 +696,9 @@ export class LevelLoader {
       arenaGroup,
       staticColliders,
       safeZone,
+      zoneBounds,
       playerSpawn,
+      playerSpawnYaw,
       pads,
       builds,
       pedestals: addedPedestals,
@@ -544,6 +712,8 @@ export class LevelLoader {
       botWaypoints: botWps.map((w) => w.position),
       hubInteractables,
       rivalBases,
+      rebirthGate,
+      vaultBeacon,
     };
   }
 
@@ -589,6 +759,16 @@ export class LevelLoader {
     });
 
     return { playerParts, hatParts, wardenParts, botParts, petGeometries };
+  }
+
+  private parsePetsInto(gltf: GLTF, out: Map<string, THREE.BufferGeometry>): void {
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (obj.name.startsWith('pet_')) {
+        out.set(obj.name, obj.geometry.clone());
+      }
+    });
   }
 
   private parseRelics(gltf: GLTF): Map<string, THREE.BufferGeometry> {

@@ -12,6 +12,7 @@ import type { AABB } from '../core/Physics';
 import { RigidWorld, type Pusher } from './physics/RigidWorld';
 import { findFreeFloorSpots, findFloors, type AvoidPoint } from './props/placement';
 import { PhysicsProps } from './props/PhysicsProps';
+import { RelicToss } from './props/RelicToss';
 import { ShatterFX } from './fx/ShatterFX';
 import { ConfettiFX } from './fx/ConfettiFX';
 import { BirdFlock } from './ambient/BirdFlock';
@@ -36,10 +37,23 @@ export interface AdvancedDeps {
 
 export interface AdvancedHandle {
   world: RigidWorld;
+  /** Root group of everything this layer adds (debug/inspection). */
+  root: THREE.Group;
   kick: (x: number, y: number, z: number, radius?: number, strength?: number) => void;
   confetti: (x: number, y: number, z: number) => void;
   shatter: (x: number, y: number, z: number) => void;
   gamepadConnected: () => boolean;
+  /** Throw a dropped relic physically; drives `target` (DroppedRelic.position). */
+  tossRelic: (opts: {
+    target: THREE.Vector3;
+    isAlive: () => boolean;
+    geometry: THREE.BufferGeometry | undefined;
+    material: THREE.Material;
+    dirX: number;
+    dirZ: number;
+    ttl: number;
+    from: { x: number; y: number; z: number };
+  }) => void;
   setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
@@ -65,6 +79,8 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   });
   const props = new PhysicsProps(world, spots, counts, deps.highQuality);
   root.add(props.group);
+  const relicToss = new RelicToss(world);
+  root.add(relicToss.group);
 
   // --- FX ----------------------------------------------------------------
   const shatter = new ShatterFX(world);
@@ -174,6 +190,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
 
     world.update(dt);
     props.update(dt);
+    relicToss.update(dt);
     shatter.update(dt);
     confetti.update(dt);
     for (const f of flocks) f.update(dt);
@@ -181,10 +198,12 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
 
   const handle: AdvancedHandle = {
     world,
+    root,
     kick: (x, y, z, radius = 4, strength = 5) => world.explode(x, y, z, radius, strength),
     confetti: (x, y, z) => confetti.burst(x, y, z, 80, 1.2),
     shatter: (x, y, z) => shatter.burst(x, y, z),
     gamepadConnected: () => gamepad.connected,
+    tossRelic: (o) => relicToss.toss(o.target, o.isAlive, o.geometry, o.material, o.dirX, o.dirZ, o.ttl, o.from),
     setVisible: (visible) => {
       root.visible = visible;
     },
@@ -193,6 +212,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
       haptics.dispose();
       debug?.dispose();
       props.dispose();
+      relicToss.dispose();
       scene.onBeforeRender = prevHook;
       scene.remove(root);
     },

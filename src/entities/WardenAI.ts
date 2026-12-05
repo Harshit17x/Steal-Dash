@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { EventBus } from '../core/EventBus';
 import { pointInsideAABB, type AABB } from '../core/Physics';
 import type { GameStore } from '../state/GameStore';
+import { applyFaceAtlasUV } from '../world/LevelLoader';
 import { PLAYER_BASE_SPEED, type PlayerController } from './PlayerController';
 
 export type WardenState = 'PATROL' | 'ALERT' | 'CHASE' | 'RETURN';
@@ -30,30 +31,48 @@ export class WardenAI {
   private armR: THREE.Object3D | null = null;
   private legL: THREE.Object3D | null = null;
   private legR: THREE.Object3D | null = null;
+  private sirenMesh: THREE.Mesh | null = null;
+  private sirenElapsed = 0;
   private eyeMat: THREE.MeshBasicMaterial;
+  private sirenMat: THREE.MeshStandardMaterial;
   private flashlightMat: THREE.MeshBasicMaterial;
+  private stealthMultiplierProvider: () => number = () => 1.0;
 
   constructor(private store: GameStore, private bus: EventBus) {
     this.group.name = 'warden_root';
 
     this.eyeMat = new THREE.MeshBasicMaterial({ color: 0xffb020 });
+    this.sirenMat = new THREE.MeshStandardMaterial({
+      color: 0xff2255,
+      emissive: 0xff2255,
+      emissiveIntensity: 0.7,
+      roughness: 0.4,
+      metalness: 0,
+    });
     this.flashlightMat = new THREE.MeshBasicMaterial({
       color: 0xfff3b0,
       transparent: true,
       opacity: 0.16,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
   }
 
+  setStealthMultiplierProvider(fn: () => number): void {
+    this.stealthMultiplierProvider = fn;
+  }
+
   init(
     parts: Map<string, THREE.Mesh>,
     waypoints: THREE.Vector3[],
-    paletteMaterial: THREE.MeshStandardMaterial
+    paletteMaterial: THREE.MeshStandardMaterial,
+    facesTexture?: THREE.Texture
   ): void {
-    this.waypoints = waypoints.length > 0 ? waypoints : [new THREE.Vector3(0, 0, -40)];
+    this.waypoints = waypoints.length > 0 ? waypoints : [new THREE.Vector3(0, 0, -48)];
     this.position.copy(this.waypoints[0]!);
     this.group.position.copy(this.position);
+    this.sirenMesh = null;
 
     for (const child of [...this.group.children]) {
       if (child.name.startsWith('warden_')) {
@@ -68,23 +87,45 @@ export class WardenAI {
     };
 
     for (const [name, mesh] of parts.entries()) {
-      const mat: THREE.Material = name === 'warden_eye' ? this.eyeMat : paletteMaterial;
+      const mat: THREE.Material =
+        name === 'warden_eye'
+          ? this.eyeMat
+          : name === 'warden_siren'
+            ? this.sirenMat
+            : paletteMaterial;
       const clone = new THREE.Mesh(mesh.geometry, mat);
       clone.position.copy(mesh.position);
-      clone.castShadow = true;
+      clone.castShadow = name !== 'warden_siren';
       clone.name = name;
 
       if (name === 'warden_eye') {
         this.group.add(clone);
+      } else if (name === 'warden_siren') {
+        this.sirenMesh = clone;
+        this.group.add(clone);
       } else if (name === 'warden_head') {
         addOutline(clone, 1.05);
-        // Attach downward-angled flashlight beam cone to head
-        const beamGeo = new THREE.ConeGeometry(1.6, 8.2, 12, 1, true);
-        beamGeo.translate(0, -4.1, 0);
-        beamGeo.rotateX(-Math.PI * 0.62);
+        if (facesTexture) {
+          const faceGeo = new THREE.PlaneGeometry(0.46, 0.42);
+          applyFaceAtlasUV(faceGeo, 'determined');
+          const faceMat = new THREE.MeshBasicMaterial({
+            map: facesTexture,
+            transparent: true,
+            alphaTest: 0.1,
+            depthWrite: false,
+          });
+          const faceQuad = new THREE.Mesh(faceGeo, faceMat);
+          faceQuad.position.set(0, -0.02, -0.294);
+          faceQuad.rotation.y = Math.PI;
+          clone.add(faceQuad);
+        }
+        // Attach additive downward-angled flashlight beam cone to 2.4m Warden head (no scene light)
+        const beamGeo = new THREE.ConeGeometry(1.4, 7.6, 12, 1, true);
+        beamGeo.translate(0, -3.8, 0);
+        beamGeo.rotateX(-Math.PI * 0.60);
         const beam = new THREE.Mesh(beamGeo, this.flashlightMat);
         beam.name = 'warden_flashlight_beam';
-        beam.position.set(0, 0.2, -0.75);
+        beam.position.set(0, 0.12, -0.34);
         clone.add(beam);
         this.group.add(clone);
       } else {
@@ -122,7 +163,7 @@ export class WardenAI {
       this.bus.emit('FLOATING_TEXT_REQUEST', {
         text: '!',
         color: '#ff2255',
-        position: { x: this.position.x, y: this.position.y + 5.8, z: this.position.z },
+        position: { x: this.position.x, y: this.position.y + 3.0, z: this.position.z },
         scale: 1.5,
       });
     }
@@ -227,14 +268,39 @@ export class WardenAI {
     this.group.position.copy(this.position);
     this.group.rotation.y = this.yaw;
     this.animateLimbs(dt);
+    this.updateSiren(dt);
     return caughtPlayer;
+  }
+
+  private updateSiren(dt: number): void {
+    this.sirenElapsed += dt;
+    const chasing = this.state === 'CHASE' || this.state === 'ALERT';
+    if (!chasing) {
+      this.sirenMat.color.setHex(0xffb020);
+      this.sirenMat.emissive.setHex(0xffb020);
+      this.sirenMat.emissiveIntensity = 0.45;
+      return;
+    }
+    if (this.store.state.settings.reduceFlashing) {
+      this.sirenMat.color.setHex(0xff2255);
+      this.sirenMat.emissive.setHex(0xff2255);
+      this.sirenMat.emissiveIntensity = 0.9;
+      return;
+    }
+    // Smooth 1.2 Hz siren color transition (crimson <-> police cyan)
+    const t = 0.5 + 0.5 * Math.sin(this.sirenElapsed * Math.PI * 2 * 1.2);
+    this.sirenMat.color.setHex(t > 0.5 ? 0xff2255 : 0x2fd6ff);
+    this.sirenMat.emissive.copy(this.sirenMat.color);
+    this.sirenMat.emissiveIntensity = 0.55 + t * 0.5;
+    if (this.sirenMesh) this.sirenMesh.rotation.y += dt * 3.0;
   }
 
   private checkVisionCone(targetPos: THREE.Vector3): boolean {
     const dx = targetPos.x - this.position.x;
     const dz = targetPos.z - this.position.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > VISION_RANGE || dist < 0.001) return false;
+    const effectiveRange = VISION_RANGE * Math.max(0.45, Math.min(1.0, this.stealthMultiplierProvider()));
+    if (dist > effectiveRange || dist < 0.001) return false;
 
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);

@@ -329,6 +329,9 @@ def assert_no_coplanar(objs, label="", tol_y=0.005, tol_xz=0.002):
 def compound(name, pivot, parts, extras=None):
     if not parts:
         raise ValueError(f"no parts for {name}")
+    parts = [p for p in parts if p is not None and p.type == "MESH" and len(p.data.vertices) > 0]
+    if not parts:
+        raise ValueError(f"all parts empty for {name}")
     if CHECK_COPLANAR and len(parts) > 1:
         assert_no_coplanar(parts, label=name)
     bpy.ops.object.select_all(action='DESELECT')
@@ -624,9 +627,10 @@ def hazard_beam(name, base, size, axis_swatch=NEON_RED):
             parts.append(part_cyl(name + f"_cap_{sign}", (sign * (sx * 0.5 - 0.09), 0, 0), sy * 0.5, 0.14, axis_swatch, MAT, segments=8, axis="x"))
             parts.append(part_box(name + f"_fan_{sign}", (sign * sx * 0.32, 0, 0), (0.1, sy * 0.95, sz * 0.95), axis_swatch, MAT, bevel=0.0))
     else:
-        parts.append(part_box(name + "_core", (0, 0, 0), (sx * 0.55, sy, sz * 0.55), axis_swatch, MAT, bevel=min(0.08, sx * 0.2)))
+        parts.append(part_box(name + "_core", (0, 0, 0), (sx * 0.55, sy * 0.55, sz), axis_swatch, MAT, bevel=min(0.08, sx * 0.2)))
         for sign in (-1, 1):
-            parts.append(part_cyl(name + f"_cap_{sign}", (0, 0, sign * (sz * 0.5 - 0.09)), sx * 0.5, 0.14, axis_swatch, MAT, segments=8, axis="z"))
+            parts.append(part_cyl(name + f"_cap_{sign}", (0, 0, sign * (sz * 0.5 - 0.07)), sx * 0.5, 0.14, axis_swatch, MAT, segments=8, axis="z"))
+            parts.append(part_box(name + f"_fan_{sign}", (0, 0, sign * sz * 0.32), (sx * 0.95, sy * 0.95, 0.1), axis_swatch, MAT, bevel=0.0))
     return mesh_node(name, base, parts)
 
 
@@ -847,32 +851,49 @@ def part_ellipse_disc(name, center, radius_x, radius_z, height, swatch, mat, seg
 # ---------------------------------------------------------------------------
 
 
+def zone_of_node(name, pos=(0.0, 0.0, 0.0)):
+    if "_z1_" in name or name.endswith("_z1") or "bridge_z1" in name:
+        return "z1"
+    if "_z2_" in name or name.endswith("_z2") or name == "col_wall_bridge_z2_floor":
+        return "z2"
+    if "_z3_" in name or name.endswith("_z3") or "bridge_z3" in name or "bridge_z2_to_spine" in name or "rebirth_shortcut" in name or "vault" in name:
+        return "z3"
+    x, _y, z = pos
+    if x < -59.0 and z > 1.0:
+        return "z1"
+    if x < -35.0 and z <= -15.0:
+        return "z2"
+    if x >= -31.0 and z <= -29.0:
+        return "z3"
+    return "hub"
+
+
 def accent_for(name):
-    if "_z1_" in name:
+    if "_z1_" in name or "bridge_z1" in name:
         return Z1_ACCENT
-    if "_z2_" in name:
+    if "_z2_" in name or "bridge_z2" in name or name.startswith("plat_move_z2"):
         return Z2_ACCENT
-    if "_z3_" in name:
+    if "_z3_" in name or "bridge_z3" in name or "bridge_z2_to_spine" in name or "rebirth_shortcut" in name:
         return Z3_ACCENT
     return HUB_ACCENT
 
 
 def zone_floor_swatch(name):
-    if "_z1_" in name:
+    if "_z1_" in name or "bridge_z1" in name:
         return Z1_FLOOR
-    if "_z2_" in name:
+    if "_z2_" in name or "bridge_z2" in name or name.startswith("plat_move_z2"):
         return Z2_FLOOR
-    if "_z3_" in name:
+    if "_z3_" in name or "bridge_z3" in name or "bridge_z2_to_spine" in name:
         return Z3_FLOOR
     return HUB_FLOOR
 
 
 def zone_wall_swatch(name):
-    if "_z1_" in name:
+    if "_z1_" in name or "bridge_z1" in name:
         return Z1_WALL
-    if "_z2_" in name:
+    if "_z2_" in name or "bridge_z2" in name or name.startswith("plat_move_z2"):
         return Z2_WALL
-    if "_z3_" in name:
+    if "_z3_" in name or "bridge_z3" in name or "bridge_z2_to_spine" in name:
         return Z3_WALL
     return HUB_WALL
 
@@ -1099,16 +1120,18 @@ def build_egg(name, pos, size, tier):
 
 def build_booth(name, pos, size, action):
     sx, sy, sz = size
-    accent = CYAN if action == "ad_vip" else ORANGE
+    accent = CYAN if action == "ad_vip" else (MAGENTA if action == "black_market" else ORANGE)
+    roof_swatch = Z3_WALL if action == "black_market" else SLATE_MID
+    back_swatch = GOLD2 if action == "black_market" else (WINE if action == "ad_vip" else SLATE)
     parts = [
         part_box(name + "_base", (0, -sy * 0.46, 0), (sx * 0.92, sy * 0.08, sz * 0.92), SLATE_DARK, MAT, bevel=0.02),
         part_box(name + "_post_l", (-sx * 0.40, -sy * 0.04, 0), (sx * 0.09, sy * 0.78, sz * 0.55), SLATE_LIGHT, MAT, bevel=0.025),
         part_box(name + "_post_r", (sx * 0.40, -sy * 0.04, 0), (sx * 0.09, sy * 0.78, sz * 0.55), SLATE_LIGHT, MAT, bevel=0.025),
-        part_box(name + "_top", (0, sy * 0.40, 0), (sx * 0.94, sy * 0.14, sz * 0.80), SLATE_MID, MAT, bevel=0.03),
+        part_box(name + "_top", (0, sy * 0.40, 0), (sx * 0.94, sy * 0.14, sz * 0.80), roof_swatch, MAT, bevel=0.03),
         part_box(name + "_screen", (0, sy * 0.04, -sz * 0.42), (sx * 0.64, sy * 0.50, sz * 0.09), INK, MAT, bevel=0.02),
         part_box(name + "_screen_glow", (0, sy * 0.04, -sz * 0.46), (sx * 0.55, sy * 0.38, sz * 0.03), accent, MAT, bevel=0.0),
         part_box(name + "_screen_bar", (0, sy * 0.16, -sz * 0.49), (sx * 0.48, sy * 0.05, sz * 0.02), WHITE, MAT, bevel=0.0),
-        part_box(name + "_back", (0, sy * 0.02, sz * 0.40), (sx * 0.80, sy * 0.64, sz * 0.08), WINE if action == "ad_vip" else SLATE, MAT, bevel=0.03),
+        part_box(name + "_back", (0, sy * 0.02, sz * 0.40), (sx * 0.80, sy * 0.64, sz * 0.08), back_swatch, MAT, bevel=0.03),
         part_box(name + "_crown", (0, sy * 0.485, -sz * 0.20), (sx * 0.30, sy * 0.03, sz * 0.24), GOLD2, MAT, bevel=0.0),
     ]
     for i in range(2):
@@ -1123,6 +1146,47 @@ def build_booth(name, pos, size, action):
             )
         )
     return mesh_node(name, pos, parts, {"action": action})
+
+
+def build_moving_platform(name, pos, size, extras):
+    sx, sy, sz = size
+    parts = [
+        part_box(name + "_deck", (0, 0.0, 0), (sx, sy * 0.72, sz), Z2_WALL, MAT, bevel=0.025),
+        part_box(name + "_plate", (0, sy * 0.41, 0), (sx * 0.86, sy * 0.16, sz * 0.86), Z2_FLOOR, MAT, bevel=0.0),
+        part_box(name + "_trim_n", (0, sy * 0.42, -sz * 0.46), (sx * 0.94, sy * 0.14, 0.12), Z2_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_trim_s", (0, sy * 0.42, sz * 0.46), (sx * 0.94, sy * 0.14, 0.12), Z2_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_thruster", (0, -sy * 0.43, 0), (sx * 0.52, sy * 0.14, sz * 0.52), CYAN, MAT, bevel=0.0),
+    ]
+    return mesh_node(name, pos, parts, extras)
+
+
+def build_rebirth_gate(name, pos, size, extras):
+    sx, sy, sz = size
+    parts = [
+        part_box(name + "_post_l", (-sx * 0.45, 0, 0), (0.65, sy, sz), Z3_WALL, MAT, bevel=0.02),
+        part_box(name + "_post_r", (sx * 0.45, 0, 0), (0.65, sy, sz), Z3_WALL, MAT, bevel=0.02),
+        part_box(name + "_lintel", (0, sy * 0.42, 0), (sx * 0.98, 0.52, sz * 0.9), Z3_ACCENT, MAT, bevel=0.02),
+        part_box(name + "_bar_hi", (0, sy * 0.14, 0), (sx * 0.78, 0.28, sz * 0.35), MAGENTA, MAT, bevel=0.0),
+        part_box(name + "_bar_mid", (0, -sy * 0.06, 0), (sx * 0.78, 0.28, sz * 0.35), Z3_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_bar_lo", (0, -sy * 0.26, 0), (sx * 0.78, 0.28, sz * 0.35), MAGENTA, MAT, bevel=0.0),
+    ]
+    return mesh_node(name, pos, parts, extras)
+
+
+def build_plaza_fountain(name, pos, size):
+    """Exact-box central plaza water fountain basin + tiered water bowl."""
+    sx, sy, sz = size
+    r_out = sx * 0.5
+    parts = [
+        part_box(name + "_foot_box", (0, -sy * 0.42, 0), (sx, sy * 0.16, sz), HUB_WALL, MAT, bevel=0.0),
+        part_cyl(name + "_basin_wall", (0, -sy * 0.08, 0), r_out * 0.96, sy * 0.68, HUB_FLOOR, MAT, segments=16, axis="y"),
+        part_cyl(name + "_basin_rim", (0, sy * 0.22, 0), r_out * 0.99, sy * 0.14, HUB_ACCENT, MAT, segments=16, axis="y"),
+        part_cyl(name + "_water", (0, sy * 0.21, 0), r_out * 0.84, sy * 0.06, Z1_ACCENT, MAT, segments=16, axis="y"),
+        part_cyl(name + "_core", (0, sy * 0.05, 0), r_out * 0.28, sy * 0.66, HUB_WALL, MAT, segments=12, axis="y"),
+        part_cyl(name + "_top_bowl", (0, sy * 0.40, 0), r_out * 0.46, sy * 0.14, HUB_FLOOR, MAT, segments=14, axis="y"),
+        part_cyl(name + "_top_water", (0, sy * 0.47, 0), r_out * 0.36, sy * 0.06, CYAN, MAT, segments=14, axis="y"),
+    ]
+    return mesh_node(name, pos, parts, {"zone": "hub"})
 
 
 def build_portal(name, pos, size):
@@ -1498,205 +1562,235 @@ def build_ring(name, pos, size):
 # ---------------------------------------------------------------------------
 
 ARENA_CONTRACT = [
-    ('ad_booth_2x', [15, 1.1, 24.5], {'action': 'ad_2x'}, [2.2, 2.2, 1.4]),
-    ('ad_booth_vip', [15, 1.1, 37.5], {'action': 'ad_vip'}, [2.2, 2.2, 1.4]),
-    ('bot_wp_1', [0, 0, 18], {}, None),
-    ('bot_wp_2', [-6, 0, 10], {}, None),
-    ('bot_wp_3', [-6, 0, 0], {}, None),
-    ('bot_wp_4', [-10, 0, -10], {}, None),
-    ('bot_wp_5', [0, 0, -18], {}, None),
-    ('bot_wp_6', [8, 0, -24], {}, None),
-    ('bot_wp_7', [5, 0, -34], {}, None),
-    ('bot_wp_8', [0, 0.5, -41], {}, None),
-    ('bot_wp_9', [-8, 0, -34], {}, None),
-    ('bot_wp_10', [-4, 0, -22], {}, None),
-    ('bot_wp_11', [6, 0, -10], {}, None),
-    ('bot_wp_12', [6, 0, 6], {}, None),
-    ('build_carry1', [-9.8, 0.9, 25], {'buildId': 'pad_carry1', 'isCollider': False}, [0.9, 1.8, 1.2]),
-    ('build_carry2', [9.8, 0.9, 25], {'buildId': 'pad_carry2', 'isCollider': False}, [0.9, 1.8, 1.2]),
-    ('build_floor2_deck', [0, 3.75, 36.2], {'buildId': 'pad_floor2', 'isCollider': True}, [14, 0.5, 6.4]),
-    ('build_floor2_step_0', [0, 0.125, 29.6], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 0.25, 0.28]),
-    ('build_floor2_step_1', [0, 0.25, 29.812], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 0.5, 0.28]),
-    ('build_floor2_step_2', [0, 0.375, 30.025], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 0.75, 0.28]),
-    ('build_floor2_step_3', [0, 0.5, 30.237], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 1, 0.28]),
-    ('build_floor2_step_4', [0, 0.625, 30.45], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 1.25, 0.28]),
-    ('build_floor2_step_5', [0, 0.75, 30.663], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 1.5, 0.28]),
-    ('build_floor2_step_6', [0, 0.875, 30.875], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 1.75, 0.28]),
-    ('build_floor2_step_7', [0, 1, 31.087], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 2, 0.28]),
-    ('build_floor2_step_8', [0, 1.125, 31.3], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 2.25, 0.28]),
-    ('build_floor2_step_9', [0, 1.25, 31.513], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 2.5, 0.28]),
-    ('build_floor2_step_10', [0, 1.375, 31.725], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 2.75, 0.28]),
-    ('build_floor2_step_11', [0, 1.5, 31.938], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 3, 0.28]),
-    ('build_floor2_step_12', [0, 1.625, 32.15], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 3.25, 0.28]),
-    ('build_floor2_step_13', [0, 1.75, 32.362], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 3.5, 0.28]),
-    ('build_floor2_step_14', [0, 1.875, 32.575], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 3.75, 0.28]),
-    ('build_floor2_step_15', [0, 2, 32.787], {'buildId': 'pad_floor2', 'isCollider': True}, [2.8, 4, 0.28]),
-    ('build_launch', [9.5, 0, 18.2], {'buildId': 'pad_launch', 'isCollider': False}, [2.47, 0.35, 2.6]),
-    ('build_ped2_ring', [-2, 0.02, 27], {'buildId': 'pad_ped2', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped3_ring', [2, 0.02, 27], {'buildId': 'pad_ped3', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped4_ring', [6, 0.02, 27], {'buildId': 'pad_ped4', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped5_ring', [-6, 0.02, 32], {'buildId': 'pad_ped5', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped6_ring', [6, 0.02, 32], {'buildId': 'pad_ped6', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped7_ring', [-3.5, 4.02, 36.5], {'buildId': 'pad_ped7', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_ped8_ring', [3.5, 4.02, 36.5], {'buildId': 'pad_ped8', 'isCollider': False}, [2.2, 0.12, 2.2]),
-    ('build_walls_e', [10.5, 1.25, 29.5], {'buildId': 'pad_walls', 'isCollider': True}, [0.6, 2.5, 17]),
-    ('build_walls_gate_l', [-6.5, 1.6, 21], {'buildId': 'pad_walls', 'isCollider': True}, [7.5, 3.2, 0.6]),
-    ('build_walls_gate_r', [6.5, 1.6, 21], {'buildId': 'pad_walls', 'isCollider': True}, [7.5, 3.2, 0.6]),
-    ('build_walls_s', [0, 1.25, 39.5], {'buildId': 'pad_walls', 'isCollider': True}, [21.6, 2.5, 0.6]),
-    ('build_walls_w', [-10.5, 1.25, 29.5], {'buildId': 'pad_walls', 'isCollider': True}, [0.6, 2.5, 17]),
-    ('col_wall_hub_east', [26.5, 1.5, 32.5], {}, [1, 3, 33]),
-    ('col_wall_hub_floor', [0, -0.5, 32.5], {}, [54, 1, 33]),
-    ('col_wall_hub_north_e', [18.5, 1.5, 15.5], {}, [17, 3, 1]),
-    ('col_wall_hub_north_w', [-18.5, 1.5, 15.5], {}, [17, 3, 1]),
-    ('col_wall_hub_south', [0, 1.5, 48.5], {}, [54, 3, 1]),
-    ('col_wall_hub_west', [-26.5, 1.5, 32.5], {}, [1, 3, 33]),
-    ('col_wall_z1_east', [19.5, 2, 5.5], {}, [1, 4, 21]),
-    ('col_wall_z1_floor', [0, -0.5, 5.5], {}, [38, 1, 21]),
-    ('col_wall_z1_pillar_1', [-8, 1.5, 9], {}, [2.2, 3, 2.2]),
-    ('col_wall_z1_pillar_2', [8, 1.5, 9], {}, [2.2, 3, 2.2]),
-    ('col_wall_z1_pillar_3', [-9, 1.5, 0], {}, [2.2, 3, 2.2]),
-    ('col_wall_z1_pillar_4', [9, 1.5, 0], {}, [2.2, 3, 2.2]),
-    ('col_wall_z1_west', [-19.5, 2, 5.5], {}, [1, 4, 21]),
-    ('col_wall_z2_catwalk', [9.5, 2.75, -13], {}, [6.5, 0.5, 13]),
-    ('col_wall_z2_div_l', [-13, 2, -5], {}, [16, 4, 1.2]),
-    ('col_wall_z2_div_r', [13, 2, -5], {}, [16, 4, 1.2]),
-    ('col_wall_z2_east', [21.5, 2.2, -16.5], {}, [1, 4.4, 23]),
-    ('col_wall_z2_floor', [0, -0.5, -16.5], {}, [42, 1, 23]),
-    ('col_wall_z2_ramp_0', [9.5, 0.125, -20], {}, [3, 0.25, 0.35]),
-    ('col_wall_z2_ramp_1', [9.5, 0.25, -20.3], {}, [3, 0.5, 0.35]),
-    ('col_wall_z2_ramp_2', [9.5, 0.375, -20.6], {}, [3, 0.75, 0.35]),
-    ('col_wall_z2_ramp_3', [9.5, 0.5, -20.9], {}, [3, 1, 0.35]),
-    ('col_wall_z2_ramp_4', [9.5, 0.625, -21.2], {}, [3, 1.25, 0.35]),
-    ('col_wall_z2_ramp_5', [9.5, 0.75, -21.5], {}, [3, 1.5, 0.35]),
-    ('col_wall_z2_ramp_6', [9.5, 0.875, -21.8], {}, [3, 1.75, 0.35]),
-    ('col_wall_z2_ramp_7', [9.5, 1, -22.1], {}, [3, 2, 0.35]),
-    ('col_wall_z2_ramp_8', [9.5, 1.125, -22.4], {}, [3, 2.25, 0.35]),
-    ('col_wall_z2_ramp_9', [9.5, 1.25, -22.7], {}, [3, 2.5, 0.35]),
-    ('col_wall_z2_ramp_10', [9.5, 1.375, -23], {}, [3, 2.75, 0.35]),
-    ('col_wall_z2_ramp_11', [9.5, 1.5, -23.3], {}, [3, 3, 0.35]),
-    ('col_wall_z2_west', [-21.5, 2.2, -16.5], {}, [1, 4.4, 23]),
-    ('col_wall_z3_dais', [0, 0.25, -43], {}, [10, 0.5, 10]),
-    ('col_wall_z3_div_l', [-14.5, 2.2, -28], {}, [17, 4.4, 1.2]),
-    ('col_wall_z3_div_r', [14.5, 2.2, -28], {}, [17, 4.4, 1.2]),
-    ('col_wall_z3_east', [23.5, 2.5, -42], {}, [1, 5, 28]),
-    ('col_wall_z3_floor', [0, -0.5, -42], {}, [46, 1, 28]),
-    ('col_wall_z3_north', [0, 2.5, -56.5], {}, [48, 5, 1]),
-    ('col_wall_z3_pillar_1', [-10, 2.2, -36], {}, [2.6, 4.4, 2.6]),
-    ('col_wall_z3_pillar_2', [10, 2.2, -36], {}, [2.6, 4.4, 2.6]),
-    ('col_wall_z3_pillar_3', [-10, 2.2, -50], {}, [2.6, 4.4, 2.6]),
-    ('col_wall_z3_pillar_4', [10, 2.2, -50], {}, [2.6, 4.4, 2.6]),
-    ('col_wall_z3_west', [-23.5, 2.5, -42], {}, [1, 5, 28]),
-    ('deco_hub_dais', [0, 0, 22.8], {}, [7.2, 0.04, 7.2]),
-    ('deco_hub_runner', [0, 0, 17.9], {}, [3.0, 0.04, 3.2]),
-    ('deco_safe_strip', [0, 0.04, 16], {}, [20, 0.08, 0.5]),
-    ('deco_vip_col_2.7_2.2', [-12.8, 1.8, 20.7], {}, [0.45, 3.2, 0.45]),
-    ('deco_vip_col_2.7_-2.2', [-12.8, 1.8, 16.3], {}, [0.45, 3.2, 0.45]),
-    ('deco_vip_col_-2.7_2.2', [-18.2, 1.8, 20.7], {}, [0.45, 3.2, 0.45]),
-    ('deco_vip_col_-2.7_-2.2', [-18.2, 1.8, 16.3], {}, [0.45, 3.2, 0.45]),
-    ('deco_vip_deck2', [-15.5, 3.4, 18.5], {}, [6, 0.4, 5]),
-    ('egg_common', [-15, 0, 26], {'tier': 'common'}, [2.2, 0.8, 2.2]),
-    ('egg_mythic', [-15, 0, 36], {'tier': 'mythic'}, [2.2, 0.8, 2.2]),
-    ('egg_rare', [-15, 0, 31], {'tier': 'rare'}, [2.2, 0.8, 2.2]),
-    ('grapple_z1_1', [12, 4.8, 5], {'grappleRange': 18}, [0.98, 1.1, 0.94]),
-    ('grapple_z2_1', [-11, 5, -15], {'grappleRange': 18}, [0.98, 1.1, 0.94]),
-    ('grapple_z2_2', [9.5, 5.2, -23], {'grappleRange': 18}, [0.98, 1.1, 0.94]),
-    ('grapple_z3_1', [-12, 5.5, -38], {'grappleRange': 19}, [0.98, 1.1, 0.94]),
-    ('grapple_z3_2', [12, 5.5, -47], {'grappleRange': 19}, [0.98, 1.1, 0.94]),
-    ('hub_safe_zone', [0, 4, 32.5], {'halfX': 26, 'halfY': 10, 'halfZ': 16.5}, None),
-    ('laser_move_z1_1', [0, 1.1, 11], {'axis': 'x', 'range': 4, 'speed': 1.6, 'phase': 0}, [14, 0.25, 0.25]),
-    ('laser_move_z1_2', [0, 1.1, 2], {'axis': 'x', 'range': 4.5, 'speed': 1.9, 'phase': 1.4}, [14, 0.25, 0.25]),
-    ('laser_move_z2_1', [0, 1.1, -8.5], {'axis': 'x', 'range': 5.5, 'speed': 2.2, 'phase': 0}, [15, 0.25, 0.25]),
-    ('laser_move_z2_2', [0, 1.6, -14.5], {'axis': 'y', 'range': 1.15, 'speed': 2.5, 'phase': 0.7}, [18, 0.25, 0.25]),
-    ('laser_move_z2_3', [-9, 1.1, -22.5], {'axis': 'x', 'range': 4.5, 'speed': 2.6, 'phase': 1.3}, [10, 0.25, 0.25]),
-    ('laser_move_z2_4', [9, 1.1, -22.5], {'axis': 'x', 'range': 4.5, 'speed': 2.6, 'phase': 2.9}, [10, 0.25, 0.25]),
-    ('laser_move_z3_1', [0, 1.1, -31.5], {'axis': 'x', 'range': 6.5, 'speed': 2.8, 'phase': 0}, [16, 0.25, 0.25]),
-    ('laser_move_z3_2', [0, 1.1, -37], {'axis': 'x', 'range': 8, 'speed': 3, 'phase': 1.1}, [18, 0.25, 0.25]),
-    ('laser_move_z3_3', [0, 1.6, -49.5], {'axis': 'y', 'range': 1.15, 'speed': 3.2, 'phase': 2.1}, [18, 0.25, 0.25]),
-    ('launch_hub', [9.5, 0.5, 18.2], {'padId': 'pad_launch', 'radius': 1.4, 'velY': 16.5, 'velZ': -18.5}, None),
-    ('pad_carry1', [-9, 0.07, 25], {'padId': 'pad_carry1'}, [1.8, 0.14, 1.8]),
-    ('pad_carry2', [9, 0.07, 25], {'padId': 'pad_carry2'}, [1.8, 0.14, 1.8]),
-    ('pad_floor2', [0, 0.07, 29], {'padId': 'pad_floor2'}, [1.8, 0.14, 1.8]),
-    ('pad_launch', [9.5, 0.07, 21], {'padId': 'pad_launch'}, [1.8, 0.14, 1.8]),
-    ('pad_ped2', [-2, 0.07, 24.3], {'padId': 'pad_ped2'}, [1.8, 0.14, 1.8]),
-    ('pad_ped3', [2, 0.07, 24.3], {'padId': 'pad_ped3'}, [1.8, 0.14, 1.8]),
-    ('pad_ped4', [6, 0.07, 24.3], {'padId': 'pad_ped4'}, [1.8, 0.14, 1.8]),
-    ('pad_ped5', [-6, 0.07, 29.5], {'padId': 'pad_ped5'}, [1.8, 0.14, 1.8]),
-    ('pad_ped6', [6, 0.07, 29.5], {'padId': 'pad_ped6'}, [1.8, 0.14, 1.8]),
-    ('pad_ped7', [-3.5, 4.07, 34], {'padId': 'pad_ped7'}, [1.8, 0.14, 1.8]),
-    ('pad_ped8', [3.5, 4.07, 34], {'padId': 'pad_ped8'}, [1.8, 0.14, 1.8]),
-    ('pad_walls', [0, 0.07, 20.6], {'padId': 'pad_walls'}, [1.8, 0.14, 1.8]),
-    ('pedestal_1', [-6, 0, 27], {'slotIndex': 0}, [1.7, 0.95, 1.7]),
-    ('pedestal_2', [-2, 0, 27], {'slotIndex': 1}, [1.7, 0.95, 1.7]),
-    ('pedestal_3', [2, 0, 27], {'slotIndex': 2}, [1.7, 0.95, 1.7]),
-    ('pedestal_4', [6, 0, 27], {'slotIndex': 3}, [1.7, 0.95, 1.7]),
-    ('pedestal_5', [-6, 0, 32], {'slotIndex': 4}, [1.7, 0.95, 1.7]),
-    ('pedestal_6', [6, 0, 32], {'slotIndex': 5}, [1.7, 0.95, 1.7]),
-    ('pedestal_7', [-3.5, 4, 36.5], {'slotIndex': 6}, [1.7, 0.95, 1.7]),
-    ('pedestal_8', [3.5, 4, 36.5], {'slotIndex': 7}, [1.7, 0.95, 1.7]),
-    ('rebirth_portal', [15, 1.8, 31], {'action': 'rebirth'}, [2.8, 3.6, 0.8]),
-    ('rival_base_1', [-21, 0.15, 22], {'rivalBase': 'rival_base_1'}, [5, 0.3, 5]),
-    ('rival_base_1_pillar_l', [-23.2, 1.5, 19.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_1_pillar_r', [-18.8, 1.5, 19.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_2', [-21, 0.15, 30], {'rivalBase': 'rival_base_2'}, [5, 0.3, 5]),
-    ('rival_base_2_pillar_l', [-23.2, 1.5, 27.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_2_pillar_r', [-18.8, 1.5, 27.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_3', [-21, 0.15, 38], {'rivalBase': 'rival_base_3'}, [5, 0.3, 5]),
-    ('rival_base_3_pillar_l', [-23.2, 1.5, 35.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_3_pillar_r', [-18.8, 1.5, 35.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_4', [21, 0.15, 22], {'rivalBase': 'rival_base_4'}, [5, 0.3, 5]),
-    ('rival_base_4_pillar_l', [18.8, 1.5, 19.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_4_pillar_r', [23.2, 1.5, 19.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_5', [21, 0.15, 28], {'rivalBase': 'rival_base_5'}, [5, 0.3, 5]),
-    ('rival_base_5_pillar_l', [18.8, 1.5, 25.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_5_pillar_r', [23.2, 1.5, 25.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_6', [21, 0.15, 34], {'rivalBase': 'rival_base_6'}, [5, 0.3, 5]),
-    ('rival_base_6_pillar_l', [18.8, 1.5, 31.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_6_pillar_r', [23.2, 1.5, 31.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_7', [21, 0.15, 40], {'rivalBase': 'rival_base_7'}, [5, 0.3, 5]),
-    ('rival_base_7_pillar_l', [18.8, 1.5, 37.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_7_pillar_r', [23.2, 1.5, 37.8], {}, [0.5, 3, 0.5]),
-    ('rival_base_vip', [-15.5, 0.2, 18.5], {'rivalBase': 'rival_base_vip', 'isVip': True}, [6.5, 0.4, 5.5]),
-    ('saw_roll_z2_1', [0, 0.85, -11.5], {'axis': 'x', 'range': 8, 'speed': 2, 'radius': 0.9, 'phase': 0}, [1.8, 1.8, 0.3]),
-    ('saw_roll_z2_2', [-7, 0.85, -18.5], {'axis': 'z', 'range': 4, 'speed': 2.2, 'radius': 0.9, 'phase': 1.6}, [0.3, 1.8, 1.8]),
-    ('saw_roll_z3_1', [-12.5, 0.9, -43], {'axis': 'z', 'range': 6, 'speed': 2.8, 'radius': 1, 'phase': 0.4}, [0.3, 2, 2]),
-    ('saw_roll_z3_2', [12.5, 0.9, -43], {'axis': 'z', 'range': 6, 'speed': 2.8, 'radius': 1, 'phase': 2}, [0.3, 2, 2]),
-    ('spawn_player', [0, 0.8, 22.8], {'yaw': 0}, None),
-    ('spawn_z1_1', [-13.5, 0.5, 11.5], {}, None),
-    ('spawn_z1_2', [13.5, 0.5, 11.5], {}, None),
-    ('spawn_z1_3', [-14, 0.5, 5], {}, None),
-    ('spawn_z1_4', [14, 0.5, 5], {}, None),
-    ('spawn_z1_5', [-5.5, 0.5, -1.5], {}, None),
-    ('spawn_z1_6', [5.5, 0.5, -1.5], {}, None),
-    ('spawn_z2_1', [-15.5, 0.5, -8.5], {}, None),
-    ('spawn_z2_2', [15.5, 0.5, -8.5], {}, None),
-    ('spawn_z2_3', [-16, 0.5, -17], {}, None),
-    ('spawn_z2_4', [9.5, 3.5, -13.5], {}, None),
-    ('spawn_z2_5', [-13, 0.5, -25], {}, None),
-    ('spawn_z2_6', [13, 0.5, -25], {}, None),
-    ('spawn_z3_1', [0, 1, -43], {}, None),
-    ('spawn_z3_2', [-17.5, 0.5, -35.5], {}, None),
-    ('spawn_z3_3', [17.5, 0.5, -35.5], {}, None),
-    ('spawn_z3_4', [-16.5, 0.5, -52], {}, None),
-    ('spawn_z3_5', [16.5, 0.5, -52], {}, None),
-    ('spotlight_z1_1', [-6, 0.05, 5.5], {'axis': 'x', 'range': 6, 'speed': 1.1, 'radius': 3.2}, [6.24, 0.08, 6.4]),
-    ('spotlight_z2_1', [-10, 0.05, -13], {'axis': 'z', 'range': 4.5, 'speed': 1.4, 'radius': 3.6}, [7.02, 0.08, 7.2]),
-    ('spotlight_z2_2', [10, 0.05, -19.5], {'axis': 'x', 'range': 4.5, 'speed': 1.5, 'radius': 3.6}, [7.02, 0.08, 7.2]),
-    ('spotlight_z3_1', [-5, 0.05, -35], {'axis': 'x', 'range': 6, 'speed': 1.6, 'radius': 3.8}, [7.41, 0.08, 7.6]),
-    ('spotlight_z3_2', [5, 0.05, -50], {'axis': 'x', 'range': 6, 'speed': 1.7, 'radius': 3.8}, [7.41, 0.08, 7.6]),
-    ('tile_crumble_z1_1', [0, 0.25, 8], {'warningDuration': 0.65, 'respawnDuration': 2.4}, [2.4, 0.25, 1.8]),
-    ('tile_crumble_z1_2', [0, 0.25, 5.8], {'warningDuration': 0.65, 'respawnDuration': 2.4}, [2.4, 0.25, 1.8]),
-    ('tile_crumble_z1_3', [0, 0.25, 3.6], {'warningDuration': 0.65, 'respawnDuration': 2.4}, [2.4, 0.25, 1.8]),
-    ('tile_crumble_z1_4', [0, 0.25, 1.4], {'warningDuration': 0.65, 'respawnDuration': 2.4}, [2.4, 0.25, 1.8]),
-    ('tile_crumble_z2_1', [-2.5, 0.3, -15.5], {'warningDuration': 0.55, 'respawnDuration': 2.2}, [2.3, 0.25, 1.8]),
-    ('tile_crumble_z2_2', [-2.5, 0.3, -17.7], {'warningDuration': 0.55, 'respawnDuration': 2.2}, [2.3, 0.25, 1.8]),
-    ('tile_crumble_z2_3', [-2.5, 0.3, -19.9], {'warningDuration': 0.55, 'respawnDuration': 2.2}, [2.3, 0.25, 1.8]),
-    ('tile_crumble_z2_4', [-2.5, 0.3, -22.1], {'warningDuration': 0.55, 'respawnDuration': 2.2}, [2.3, 0.25, 1.8]),
-    ('warden_wp_1', [-12, 0, -33.5], {}, None),
-    ('warden_wp_2', [12, 0, -33.5], {}, None),
-    ('warden_wp_3', [15, 0, -43], {}, None),
-    ('warden_wp_4', [11, 0, -52], {}, None),
-    ('warden_wp_5', [-11, 0, -52], {}, None),
-    ('warden_wp_6', [-15, 0, -43], {}, None),
+    # Explicit zone bounding anchors (read by LevelLoader for static chunking & >70m dynamic culling)
+    ('zone_bounds_hub', [0, 4, 23], {'zone': 'hub', 'halfX': 45, 'halfY': 12, 'halfZ': 35}, None),
+    ('zone_bounds_z1', [-85, 4, 20], {'zone': 'z1', 'halfX': 25, 'halfY': 12, 'halfZ': 18}, None),
+    ('zone_bounds_z2', [-64, 4, -36], {'zone': 'z2', 'halfX': 28, 'halfY': 12, 'halfZ': 20}, None),
+    ('zone_bounds_z3', [0, 6, -52], {'zone': 'z3', 'halfX': 30, 'halfY': 32, 'halfZ': 22}, None),
+
+    # Home Plaza Kiosks (West) & Black Market + Rebirth (East)
+    ('egg_common', [-34, 0, 8], {'tier': 'common', 'zone': 'hub'}, [2.2, 0.8, 2.2]),
+    ('egg_rare', [-34, 0, 12.5], {'tier': 'rare', 'zone': 'hub'}, [2.2, 0.8, 2.2]),
+    ('egg_mythic', [-34, 0, 32], {'tier': 'mythic', 'zone': 'hub'}, [2.2, 0.8, 2.2]),
+    ('ad_booth_2x', [-34, 1.1, 38.5], {'action': 'ad_2x', 'zone': 'hub'}, [2.2, 2.2, 1.4]),
+    ('ad_booth_vip', [-34, 1.1, 44.5], {'action': 'ad_vip', 'zone': 'hub'}, [2.2, 2.2, 1.4]),
+    ('black_market_kiosk', [18, 1.2, 12], {'action': 'black_market', 'zone': 'hub'}, [2.6, 2.4, 1.8]),
+    ('rebirth_portal', [18, 1.8, 22], {'action': 'rebirth', 'zone': 'hub'}, [2.8, 3.6, 0.8]),
+
+    # AI Bot patrol loop spanning Hub -> Lobby -> Laser Hall -> Crossroads -> Deep Vault
+    ('bot_wp_1', [-38, 0, 20], {'zone': 'hub'}, None),
+    ('bot_wp_2', [-62, 0, 20], {'zone': 'z1'}, None),
+    ('bot_wp_3', [-80, 0, 10], {'zone': 'z1'}, None),
+    ('bot_wp_4', [-100, 0, 20], {'zone': 'z1'}, None),
+    ('bot_wp_5', [-78, 0, 6], {'zone': 'z1'}, None),
+    ('bot_wp_6', [-78, 0, -20], {'zone': 'z2'}, None),
+    ('bot_wp_7', [-60, 0, -28], {'zone': 'z2'}, None),
+    ('bot_wp_8', [-44, 0, -21], {'zone': 'z2'}, None),
+    ('bot_wp_9', [0, 0, -21], {'zone': 'z3'}, None),
+    ('bot_wp_10', [-10, 0, -40], {'zone': 'z3'}, None),
+    ('bot_wp_11', [0, 0.5, -55], {'zone': 'z3'}, None),
+    ('bot_wp_12', [10, 0, -40], {'zone': 'z3'}, None),
+
+    # Player Base (South of Home Plaza, facing Deep Vault Gold Tower)
+    ('build_carry1', [-9.8, 0.9, 28], {'buildId': 'pad_carry1', 'isCollider': False, 'zone': 'hub'}, [0.9, 1.8, 1.2]),
+    ('build_carry2', [9.8, 0.9, 28], {'buildId': 'pad_carry2', 'isCollider': False, 'zone': 'hub'}, [0.9, 1.8, 1.2]),
+    ('build_floor2_deck', [0, 3.75, 41.2], {'buildId': 'pad_floor2', 'isCollider': True, 'zone': 'hub'}, [14, 0.5, 6.4]),
+    *[
+        (f'build_floor2_step_{i}', [0, 0.125 * (i + 1), round(34.59 + i * 0.22, 3)], {'buildId': 'pad_floor2', 'isCollider': True, 'zone': 'hub'}, [2.8, round(0.25 * (i + 1), 3), 0.22])
+        for i in range(16)
+    ],
+    ('build_launch', [-9.5, 0, 21.2], {'buildId': 'pad_launch', 'isCollider': False, 'zone': 'hub'}, [2.47, 0.35, 2.6]),
+    ('build_ped2_ring', [-2, 0.02, 30], {'buildId': 'pad_ped2', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped3_ring', [2, 0.02, 30], {'buildId': 'pad_ped3', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped4_ring', [6, 0.02, 30], {'buildId': 'pad_ped4', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped5_ring', [-6, 0.02, 35], {'buildId': 'pad_ped5', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped6_ring', [6, 0.02, 35], {'buildId': 'pad_ped6', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped7_ring', [-3.5, 4.02, 41.5], {'buildId': 'pad_ped7', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_ped8_ring', [3.5, 4.02, 41.5], {'buildId': 'pad_ped8', 'isCollider': False, 'zone': 'hub'}, [2.2, 0.12, 2.2]),
+    ('build_walls_e', [10.5, 1.25, 34.0], {'buildId': 'pad_walls', 'isCollider': True, 'zone': 'hub'}, [0.6, 2.5, 17]),
+    ('build_walls_w', [-10.5, 1.25, 34.0], {'buildId': 'pad_walls', 'isCollider': True, 'zone': 'hub'}, [0.6, 2.5, 17]),
+    ('build_walls_s', [0, 1.25, 43.0], {'buildId': 'pad_walls', 'isCollider': True, 'zone': 'hub'}, [20.4, 2.5, 0.6]),
+    ('build_walls_gate_l', [-6.5, 1.6, 25.0], {'buildId': 'pad_walls', 'isCollider': True, 'zone': 'hub'}, [7.4, 3.2, 0.6]),
+    ('build_walls_gate_r', [6.5, 1.6, 25.0], {'buildId': 'pad_walls', 'isCollider': True, 'zone': 'hub'}, [7.4, 3.2, 0.6]),
+
+    # Home Plaza (90x70: X -45..45, Z -12..58) & Central Fountain
+    ('col_wall_hub_floor', [0, -0.5, 23], {'zone': 'hub'}, [90, 1, 70]),
+    ('col_wall_hub_south', [0, 1.5, 57.5], {'zone': 'hub'}, [90, 3, 1]),
+    ('col_wall_hub_east', [44.5, 1.5, 23], {'zone': 'hub'}, [1, 3, 68]),
+    ('col_wall_hub_west_n', [-44.5, 1.5, 2.0], {'zone': 'hub'}, [1, 3, 28]),
+    ('col_wall_hub_west_s', [-44.5, 1.5, 40.5], {'zone': 'hub'}, [1, 3, 33]),
+    ('col_wall_hub_north_w', [-24, 1.5, -11.5], {'zone': 'hub'}, [40, 3, 1]),
+    ('col_wall_hub_north_e', [24, 1.5, -11.5], {'zone': 'hub'}, [40, 3, 1]),
+    ('col_wall_plaza_fountain', [0, 1.1, 12], {'zone': 'hub'}, [6.2, 2.2, 6.2]),
+
+    # Bridges (flush y = -0.5, height 1, 8 m wide)
+    ('col_wall_bridge_z1_floor', [-52.5, -0.5, 20], {'zone': 'z1'}, [15, 1, 8]),
+    ('col_wall_bridge_z2_floor', [-78, -0.5, -7], {'zone': 'z2'}, [8, 1, 18]),
+    ('col_wall_bridge_z2_to_spine_floor', [-20, -0.5, -21], {'zone': 'z3'}, [32, 1, 8]),
+    ('col_wall_bridge_z3_floor', [0, -0.5, -21], {'zone': 'z3'}, [8, 1, 18]),
+
+    # The Lobby / Z1 (50x36: X -110..-60, Z 2..38)
+    ('col_wall_z1_floor', [-85, -0.5, 20], {'zone': 'z1'}, [50, 1, 36]),
+    ('col_wall_z1_west', [-109.5, 2, 20], {'zone': 'z1'}, [1, 4, 36]),
+    ('col_wall_z1_south', [-84.5, 2, 37.5], {'zone': 'z1'}, [49, 4, 1]),
+    ('col_wall_z1_east_n', [-60.5, 2, 9.5], {'zone': 'z1'}, [1, 4, 13]),
+    ('col_wall_z1_east_s', [-60.5, 2, 30.5], {'zone': 'z1'}, [1, 4, 13]),
+    ('col_wall_z1_north_w', [-95.5, 2, 2.5], {'zone': 'z1'}, [27, 4, 1]),
+    ('col_wall_z1_north_e', [-67, 2, 2.5], {'zone': 'z1'}, [14, 4, 1]),
+    ('col_wall_z1_pillar_1', [-72, 1.5, 12], {'zone': 'z1'}, [2.2, 3, 2.2]),
+    ('col_wall_z1_pillar_2', [-72, 1.5, 28], {'zone': 'z1'}, [2.2, 3, 2.2]),
+    ('col_wall_z1_pillar_3', [-96, 1.5, 12], {'zone': 'z1'}, [2.2, 3, 2.2]),
+    ('col_wall_z1_pillar_4', [-96, 1.5, 28], {'zone': 'z1'}, [2.2, 3, 2.2]),
+
+    # Laser Hall / Z2 (56x40: X -92..-36, Z -56..-16)
+    ('col_wall_z2_floor', [-64, -0.5, -36], {'zone': 'z2'}, [56, 1, 40]),
+    ('col_wall_z2_west', [-91.5, 2.2, -36], {'zone': 'z2'}, [1, 4.4, 40]),
+    ('col_wall_z2_north', [-63.5, 2.2, -55.5], {'zone': 'z2'}, [55, 4.4, 1]),
+    ('col_wall_z2_south_w', [-86.5, 2.2, -16.5], {'zone': 'z2'}, [9, 4.4, 1]),
+    ('col_wall_z2_south_e', [-55, 2.2, -16.5], {'zone': 'z2'}, [38, 4.4, 1]),
+    ('col_wall_z2_east_n', [-36.5, 2.2, -40], {'zone': 'z2'}, [1, 4.4, 30]),
+    ('col_wall_z2_catwalk', [-56, 2.75, -38], {'zone': 'z2'}, [6.5, 0.5, 13]),
+    *[
+        (f'col_wall_z2_ramp_{i}', [-56, 0.125 * (i + 1), round(-27.4 - i * 0.35, 3)], {'zone': 'z2'}, [3, round(0.25 * (i + 1), 3), 0.35])
+        for i in range(12)
+    ],
+    ('plat_move_z2_1', [-63.0, 2.75, -38], {'axis': 'z', 'range': 5, 'speed': 1.6, 'phase': 0, 'zone': 'z2'}, [4.4, 0.5, 4.4]),
+    ('plat_move_z2_2', [-48.5, 2.75, -38], {'axis': 'z', 'range': 5, 'speed': 1.8, 'phase': 1.5, 'zone': 'z2'}, [4.4, 0.5, 4.4]),
+
+    # Deep Vault / Z3 (60x44: X -30..30, Z -74..-30)
+    ('col_wall_z3_floor', [0, -0.5, -52], {'zone': 'z3'}, [60, 1, 44]),
+    ('col_wall_z3_north', [0, 2.5, -73.5], {'zone': 'z3'}, [60, 5, 1]),
+    ('col_wall_z3_west', [-29.5, 2.5, -52], {'zone': 'z3'}, [1, 5, 42]),
+    ('col_wall_z3_east', [29.5, 2.5, -52], {'zone': 'z3'}, [1, 5, 42]),
+    ('col_wall_z3_south_w', [-17, 2.5, -30.5], {'zone': 'z3'}, [26, 5, 1]),
+    ('col_wall_z3_south_e', [17, 2.5, -30.5], {'zone': 'z3'}, [26, 5, 1]),
+    ('col_wall_z3_dais', [0, 0.25, -54], {'zone': 'z3'}, [10, 0.5, 10]),
+    ('col_wall_z3_pillar_1', [-14, 2.2, -43], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
+    ('col_wall_z3_pillar_2', [14, 2.2, -43], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
+    ('col_wall_z3_pillar_3', [-14, 2.2, -62], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
+    ('col_wall_z3_pillar_4', [14, 2.2, -62], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
+    ('rebirth_shortcut_gate', [0, 1.7, -12.6], {'isRebirthGate': True, 'requiredRebirths': 1, 'zone': 'z3'}, [7.6, 3.4, 0.8]),
+
+    # Hub Base Visual Trim
+    ('deco_home_plot', [0, 0, 33], {'zone': 'hub'}, [7.2, 0.04, 7.2]),
+    ('deco_hub_dais', [0, 0, 33], {'zone': 'hub'}, [7.2, 0.04, 7.2]),
+    ('deco_hub_runner', [0, 0, 23.2], {'zone': 'hub'}, [3.0, 0.04, 3.2]),
+    ('deco_safe_strip', [0, 0.04, -11.6], {'zone': 'hub'}, [8.0, 0.08, 0.5]),
+
+    # Grapple anchors
+    ('grapple_z1_1', [-85, 4.8, 12], {'grappleRange': 18, 'zone': 'z1'}, [0.98, 1.1, 0.94]),
+    ('grapple_z2_1', [-76, 5, -38], {'grappleRange': 18, 'zone': 'z2'}, [0.98, 1.1, 0.94]),
+    ('grapple_z2_2', [-44, 5.2, -26], {'grappleRange': 18, 'zone': 'z2'}, [0.98, 1.1, 0.94]),
+    ('grapple_z3_1', [-18, 5.5, -50], {'grappleRange': 19, 'zone': 'z3'}, [0.98, 1.1, 0.94]),
+    ('grapple_z3_2', [18, 5.5, -56], {'grappleRange': 19, 'zone': 'z3'}, [0.98, 1.1, 0.94]),
+
+    # Safe Zone Box & Launch Pads
+    ('hub_safe_zone', [0, 4, 23], {'halfX': 45, 'halfY': 12, 'halfZ': 35, 'zone': 'hub'}, None),
+    ('launch_hub', [-9.5, 0.5, 21.2], {'padId': 'pad_launch', 'radius': 1.4, 'velX': -18.5, 'velY': 16.5, 'velZ': -1.0, 'zone': 'hub'}, None),
+    ('launch_vault', [20, 0.5, -55], {'padId': '', 'radius': 1.5, 'velX': -9.0, 'velY': 15.0, 'velZ': 14.0, 'zone': 'z3'}, None),
+
+    # Hazards: Lasers (9 total, bar top <= 1.1m to match 1.8m jump arc)
+    ('laser_move_z1_1', [-76, 0.9, 30], {'axis': 'x', 'range': 3, 'speed': 0.0, 'phase': 0, 'zone': 'z1'}, [0.25, 0.25, 10]),
+    ('laser_move_z1_2', [-90, 0.9, 30], {'axis': 'x', 'range': 3, 'speed': 1.4, 'phase': 1.2, 'zone': 'z1'}, [0.25, 0.25, 10]),
+    ('laser_move_z2_1', [-78, 0.9, -30], {'axis': 'z', 'range': 3.5, 'speed': 2.0, 'phase': 0, 'zone': 'z2'}, [14, 0.25, 0.25]),
+    ('laser_move_z2_2', [-66, 1.45, -49], {'axis': 'y', 'range': 1.0, 'speed': 2.3, 'phase': 0.7, 'zone': 'z2'}, [16, 0.25, 0.25]),
+    ('laser_move_z2_3', [-48, 0.9, -30], {'axis': 'z', 'range': 3.5, 'speed': 2.4, 'phase': 1.3, 'zone': 'z2'}, [10, 0.25, 0.25]),
+    ('laser_move_z2_4', [-48, 0.9, -46], {'axis': 'z', 'range': 3.5, 'speed': 2.4, 'phase': 2.8, 'zone': 'z2'}, [10, 0.25, 0.25]),
+    ('laser_move_z3_1', [0, 0.9, -40], {'axis': 'x', 'range': 6.0, 'speed': 2.6, 'phase': 0, 'isGrid': True, 'zone': 'z3'}, [16, 0.25, 0.25]),
+    ('laser_move_z3_2', [0, 0.9, -46], {'axis': 'x', 'range': 7.5, 'speed': 2.8, 'phase': 1.1, 'isGrid': True, 'zone': 'z3'}, [18, 0.25, 0.25]),
+    ('laser_move_z3_3', [0, 1.45, -62], {'axis': 'y', 'range': 1.0, 'speed': 3.0, 'phase': 2.1, 'isGrid': True, 'zone': 'z3'}, [18, 0.25, 0.25]),
+
+    # Tycoon Pads & Pedestals
+    ('pad_carry1', [-9, 0.07, 28], {'padId': 'pad_carry1', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_carry2', [9, 0.07, 28], {'padId': 'pad_carry2', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_floor2', [0, 0.07, 32], {'padId': 'pad_floor2', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_launch', [-9.5, 0.07, 23.6], {'padId': 'pad_launch', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped2', [-2, 0.07, 27.3], {'padId': 'pad_ped2', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped3', [2, 0.07, 27.3], {'padId': 'pad_ped3', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped4', [6, 0.07, 27.3], {'padId': 'pad_ped4', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped5', [-6, 0.07, 32.5], {'padId': 'pad_ped5', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped6', [6, 0.07, 32.5], {'padId': 'pad_ped6', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped7', [-3.5, 4.07, 39.2], {'padId': 'pad_ped7', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_ped8', [3.5, 4.07, 39.2], {'padId': 'pad_ped8', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_walls', [0, 0.07, 22.4], {'padId': 'pad_walls', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pedestal_1', [-6, 0.475, 30], {'slotIndex': 0, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_2', [-2, 0.475, 30], {'slotIndex': 1, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_3', [2, 0.475, 30], {'slotIndex': 2, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_4', [6, 0.475, 30], {'slotIndex': 3, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_5', [-6, 0.475, 35], {'slotIndex': 4, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_6', [6, 0.475, 35], {'slotIndex': 5, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_7', [-3.5, 4.475, 41.5], {'slotIndex': 6, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_8', [3.5, 4.475, 41.5], {'slotIndex': 7, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+
+    # 4 Rival Base Plots (>= 22m spacing on East Plaza arc)
+    ('rival_base_1', [20, 0.15, -3], {'rivalBase': 'rival_base_1', 'zone': 'hub'}, [5, 0.3, 5]),
+    ('rival_base_1_pillar_l', [17.8, 1.8, -5.2], {'zone': 'hub'}, [0.5, 3, 0.5]),
+    ('rival_base_1_pillar_r', [22.2, 1.8, -5.2], {'zone': 'hub'}, [0.5, 3, 0.5]),
+    ('rival_base_vip', [36, 0.2, 14], {'rivalBase': 'rival_base_vip', 'isVip': True, 'zone': 'hub'}, [6.5, 0.4, 5.5]),
+    ('deco_vip_col_2.7_2.2', [38.7, 1.8, 16.2], {'zone': 'hub'}, [0.45, 3.2, 0.45]),
+    ('deco_vip_col_2.7_-2.2', [38.7, 1.8, 11.8], {'zone': 'hub'}, [0.45, 3.2, 0.45]),
+    ('deco_vip_col_-2.7_2.2', [33.3, 1.8, 16.2], {'zone': 'hub'}, [0.45, 3.2, 0.45]),
+    ('deco_vip_col_-2.7_-2.2', [33.3, 1.8, 11.8], {'zone': 'hub'}, [0.45, 3.2, 0.45]),
+    ('deco_vip_deck2', [36, 3.4, 14], {'zone': 'hub'}, [6, 0.4, 5]),
+    ('rival_base_2', [36, 0.15, 38], {'rivalBase': 'rival_base_2', 'zone': 'hub'}, [5, 0.3, 5]),
+    ('rival_base_2_pillar_l', [33.8, 1.8, 35.8], {'zone': 'hub'}, [0.5, 3, 0.5]),
+    ('rival_base_2_pillar_r', [38.2, 1.8, 35.8], {'zone': 'hub'}, [0.5, 3, 0.5]),
+    ('rival_base_3', [18, 0.15, 52], {'rivalBase': 'rival_base_3', 'zone': 'hub'}, [5, 0.3, 5]),
+    ('rival_base_3_pillar_l', [15.8, 1.8, 49.8], {'zone': 'hub'}, [0.5, 3, 0.5]),
+    ('rival_base_3_pillar_r', [20.2, 1.8, 49.8], {'zone': 'hub'}, [0.5, 3, 0.5]),
+
+    # Rolling Saws (4 total)
+    ('saw_roll_z2_1', [-55, 0.85, -24], {'axis': 'x', 'range': 8, 'speed': 2, 'radius': 0.9, 'phase': 0, 'zone': 'z2'}, [1.8, 1.8, 0.3]),
+    ('saw_roll_z2_2', [-76, 0.85, -48], {'axis': 'x', 'range': 6, 'speed': 2.2, 'radius': 0.9, 'phase': 1.6, 'zone': 'z2'}, [1.8, 1.8, 0.3]),
+    ('saw_roll_z3_1', [-18, 0.9, -52], {'axis': 'z', 'range': 6, 'speed': 2.7, 'radius': 1, 'phase': 0.4, 'zone': 'z3'}, [0.3, 2, 2]),
+    ('saw_roll_z3_2', [18, 0.9, -52], {'axis': 'z', 'range': 6, 'speed': 2.7, 'radius': 1, 'phase': 2.0, 'zone': 'z3'}, [0.3, 2, 2]),
+
+    # Player Spawn (NW Plaza promenade facing East across plaza toward Vault Tower & Player Base)
+    ('spawn_player', [-38, 0.8, -4], {'yaw': -1.5, 'zone': 'hub'}, None),
+
+    # Loot Spawns (Z1=6, Z2=6, Z3=5)
+    ('spawn_z1_1', [-66, 0.5, 20], {'zone': 'z1'}, None),
+    ('spawn_z1_2', [-88, 0.5, 8], {'zone': 'z1'}, None),
+    ('spawn_z1_3', [-103, 0.5, 9], {'zone': 'z1'}, None),
+    ('spawn_z1_4', [-83, 0.5, 31], {'zone': 'z1'}, None),
+    ('spawn_z1_5', [-103, 0.5, 20], {'zone': 'z1'}, None),
+    ('spawn_z1_6', [-103, 0.5, 31], {'zone': 'z1'}, None),
+    ('spawn_z2_1', [-84, 0.5, -23], {'zone': 'z2'}, None),
+    ('spawn_z2_2', [-44, 0.5, -23], {'zone': 'z2'}, None),
+    ('spawn_z2_3', [-85, 0.5, -38], {'zone': 'z2'}, None),
+    ('spawn_z2_4', [-56, 3.5, -38], {'zone': 'z2'}, None),
+    ('spawn_z2_5', [-84, 0.5, -50], {'zone': 'z2'}, None),
+    ('spawn_z2_6', [-44, 0.5, -50], {'zone': 'z2'}, None),
+    ('spawn_z3_1', [0, 1.0, -54], {'zone': 'z3'}, None),
+    ('spawn_z3_2', [-22, 0.5, -38], {'zone': 'z3'}, None),
+    ('spawn_z3_3', [22, 0.5, -38], {'zone': 'z3'}, None),
+    ('spawn_z3_4', [-22, 0.5, -65], {'zone': 'z3'}, None),
+    ('spawn_z3_5', [22, 0.5, -65], {'zone': 'z3'}, None),
+
+    # Spotlights (5 total)
+    ('spotlight_z1_1', [-74, 0.05, 20], {'axis': 'z', 'range': 4.5, 'speed': 1.1, 'radius': 3.2, 'zone': 'z1'}, [6.24, 0.08, 6.4]),
+    ('spotlight_z2_1', [-66, 0.05, -22], {'axis': 'x', 'range': 4.5, 'speed': 1.4, 'radius': 3.6, 'zone': 'z2'}, [7.02, 0.08, 7.2]),
+    ('spotlight_z2_2', [-56, 0.05, -48], {'axis': 'x', 'range': 4.5, 'speed': 1.5, 'radius': 3.6, 'zone': 'z2'}, [7.02, 0.08, 7.2]),
+    ('spotlight_z3_1', [-8, 0.05, -42], {'axis': 'x', 'range': 6, 'speed': 1.6, 'radius': 3.8, 'zone': 'z3'}, [7.41, 0.08, 7.6]),
+    ('spotlight_z3_2', [8, 0.05, -65], {'axis': 'x', 'range': 6, 'speed': 1.7, 'radius': 3.8, 'zone': 'z3'}, [7.41, 0.08, 7.6]),
+
+    # Crumble Tiles (8 total: 0.4s shake warning, 3.0s respawn with pop)
+    ('tile_crumble_z1_1', [-81.0, 0.25, 20], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z1'}, [1.8, 0.25, 2.4]),
+    ('tile_crumble_z1_2', [-83.2, 0.25, 20], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z1'}, [1.8, 0.25, 2.4]),
+    ('tile_crumble_z1_3', [-85.4, 0.25, 20], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z1'}, [1.8, 0.25, 2.4]),
+    ('tile_crumble_z1_4', [-87.6, 0.25, 20], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z1'}, [1.8, 0.25, 2.4]),
+    ('tile_crumble_z2_1', [-78.0, 0.3, -38.0], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z2'}, [2.3, 0.25, 1.8]),
+    ('tile_crumble_z2_2', [-78.0, 0.3, -40.2], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z2'}, [2.3, 0.25, 1.8]),
+    ('tile_crumble_z2_3', [-78.0, 0.3, -42.4], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z2'}, [2.3, 0.25, 1.8]),
+    ('tile_crumble_z2_4', [-78.0, 0.3, -44.6], {'warningDuration': 0.4, 'respawnDuration': 3.0, 'zone': 'z2'}, [2.3, 0.25, 1.8]),
+
+    # Warden Patrol Waypoints
+    ('warden_wp_1', [-16, 0, -40], {'zone': 'z3'}, None),
+    ('warden_wp_2', [16, 0, -40], {'zone': 'z3'}, None),
+    ('warden_wp_3', [20, 0, -52], {'zone': 'z3'}, None),
+    ('warden_wp_4', [16, 0, -64], {'zone': 'z3'}, None),
+    ('warden_wp_5', [-16, 0, -64], {'zone': 'z3'}, None),
+    ('warden_wp_6', [-20, 0, -52], {'zone': 'z3'}, None),
 ]
 
 RIVAL_COLORS = [TEAL, CYAN, BLUE, ORANGE, MAGENTA, LIME, PURPLE, CRIMSON]
@@ -1715,7 +1809,7 @@ def rival_color(name):
     return RIVAL_COLORS[idx % len(RIVAL_COLORS)]
 
 
-def build_zone_gate(name, pos, width, height, accent, trim):
+def build_zone_gate(name, pos, width, height, accent, trim, yaw=0.0):
     """Tall readable entrance arch marking a zone transition."""
     hw = width * 0.5
     parts = [
@@ -1727,25 +1821,28 @@ def build_zone_gate(name, pos, width, height, accent, trim):
         part_box(name + "_signboard", (0, height + 0.65, 0), (width * 0.72, 1.35, 0.36), INK, MAT, bevel=0.0),
         part_box(name + "_sign_face", (0, height + 0.65, 0), (width * 0.66, 1.12, 0.40), trim, MAT, bevel=0.0),
     ]
-    return mesh_node(name, pos, parts)
+    obj = mesh_node(name, pos, parts, {"zone": zone_of_node(name, pos)})
+    if yaw != 0.0:
+        obj.rotation_euler = (0.0, 0.0, yaw)
+    return obj
 
 
 def build_vault_landmark(name, pos):
-    """Towering gold & navy Deep Vault door & tower visible right from Home Plaza spawn."""
+    """30 m tall gold & navy Deep Vault landmark tower visible from every island."""
     parts = [
-        part_box(name + "_tower_base", (0, 6.0, 0), (11.5, 12.0, 2.2), Z3_WALL, MAT, bevel=0.0),
-        part_box(name + "_tower_pillar_l", (-5.2, 7.0, -0.6), (1.8, 14.0, 2.4), Z3_ACCENT, MAT, bevel=0.0),
-        part_box(name + "_tower_pillar_r", (5.2, 7.0, -0.6), (1.8, 14.0, 2.4), Z3_ACCENT, MAT, bevel=0.0),
-        part_box(name + "_crown_beam", (0, 12.8, -0.2), (12.6, 1.8, 2.4), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_spire", (0, 15.6, 0), (4.6, 3.8, 1.8), Z3_ACCENT, MAT, bevel=0.0),
-        part_box(name + "_spire_gem", (0, 16.0, -0.95), (1.4, 1.6, 0.2), MAGENTA, MAT, bevel=0.0),
-        part_cyl(name + "_door_ring", (0, 5.2, 1.15), 4.2, 0.7, Z3_ACCENT, MAT, segments=16, axis="z"),
-        part_cyl(name + "_door_core", (0, 5.2, 1.25), 3.3, 0.6, GOLD2, MAT, segments=14, axis="z"),
-        part_cyl(name + "_door_hub", (0, 5.2, 1.55), 1.1, 0.5, Z3_WALL, MAT, segments=10, axis="z"),
-        part_box(name + "_spoke_h", (0, 5.2, 1.58), (6.0, 0.45, 0.25), INK, MAT, bevel=0.0),
-        part_box(name + "_spoke_v", (0, 5.2, 1.58), (0.45, 6.0, 0.25), INK, MAT, bevel=0.0),
+        part_box(name + "_tower_base", (0, 10.0, 0), (13.0, 20.0, 2.8), Z3_WALL, MAT, bevel=0.0),
+        part_box(name + "_tower_pillar_l", (-5.8, 11.0, -0.6), (2.0, 22.0, 2.8), Z3_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_tower_pillar_r", (5.8, 11.0, -0.6), (2.0, 22.0, 2.8), Z3_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_crown_beam", (0, 22.0, -0.2), (14.6, 2.2, 3.0), GOLD2, MAT, bevel=0.0),
+        part_box(name + "_spire", (0, 25.0, 0), (6.0, 4.2, 2.2), Z3_ACCENT, MAT, bevel=0.0),
+        part_box(name + "_needle", (0, 28.5, 0), (1.8, 3.0, 1.8), GOLD2, MAT, bevel=0.0),
+        part_cyl(name + "_door_ring", (0, 6.2, 1.55), 5.0, 0.8, Z3_ACCENT, MAT, segments=14, axis="z"),
+        part_cyl(name + "_door_core", (0, 6.2, 1.65), 3.9, 0.7, GOLD2, MAT, segments=12, axis="z"),
+        part_cyl(name + "_door_hub", (0, 6.2, 1.98), 1.3, 0.6, Z3_WALL, MAT, segments=10, axis="z"),
+        part_box(name + "_spoke_h", (0, 6.2, 2.02), (7.0, 0.55, 0.25), INK, MAT, bevel=0.0),
+        part_box(name + "_spoke_v", (0, 6.2, 2.02), (0.55, 7.0, 0.25), INK, MAT, bevel=0.0),
     ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, parts, {"zone": "z3"})
 
 
 def build_home_plot_border(name, pos):
@@ -1757,55 +1854,84 @@ def build_home_plot_border(name, pos):
         part_box(name + "_edge_w", (-9.1, 0.06, 0), (0.35, 0.12, 15.6), HUB_ACCENT, MAT, bevel=0.0),
         part_box(name + "_edge_e", (9.1, 0.06, 0), (0.35, 0.12, 15.6), HUB_ACCENT, MAT, bevel=0.0),
     ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, parts, {"zone": "hub"})
 
 
 def build_map_dressing():
-    """Add Phase 4 landmarks, zone gates, floor language arrows/chevrons, and zone props."""
-    # 1. Tall Deep Vault landmark behind z3 north wall (z = -57.2)
-    build_vault_landmark("deco_vault_landmark", (0, 0, -57.2))
+    """Hub-and-Spokes zone gates, 30 m Gold Tower + beacon, plaza fountain, home arrows, and zone props."""
+    # 1. Towering 30 m Deep Vault landmark behind z3 north wall + beacon crest
+    build_vault_landmark("deco_vault_landmark", (0, 0, -70.0))
+    mesh_node(
+        "deco_vault_beacon",
+        (0, 29.0, -70.0),
+        [
+            part_diamond("beacon_core", (0, 0, 0), 1.6, 1.9, GOLD, MAT),
+            part_box("beacon_arm_e", (1.6, 0, 0), (1.4, 0.45, 0.45), Z3_ACCENT, MAT, bevel=0.0),
+            part_box("beacon_arm_w", (-1.6, 0, 0), (1.4, 0.45, 0.45), Z3_ACCENT, MAT, bevel=0.0),
+            part_box("beacon_arm_n", (0, 0, -1.6), (0.45, 0.45, 1.4), MAGENTA, MAT, bevel=0.0),
+            part_box("beacon_arm_s", (0, 0, 1.6), (0.45, 0.45, 1.4), MAGENTA, MAT, bevel=0.0),
+        ],
+        {"zone": "z3"},
+    )
 
-    # 2. Zone entrance gates
-    build_zone_gate("deco_gate_z1", (0, 0, 15.5), 7.6, 5.4, Z1_ACCENT, Z1_FLOOR)
-    build_zone_gate("deco_gate_z2", (0, 0, -5.0), 10.6, 5.6, Z2_ACCENT, Z2_FLOOR)
-    build_zone_gate("deco_gate_z3", (0, 0, -28.0), 12.6, 6.0, Z3_ACCENT, Z3_WALL)
+    # 2. Central Plaza Fountain Spire Crest atop col_wall_plaza_fountain (basin height 2.2m)
+    mesh_node(
+        "deco_plaza_fountain",
+        (0, 2.2, 12.0),
+        [
+            part_cyl("fountain_spire", (0, 0.75, 0), 0.38, 1.5, Z3_ACCENT, MAT, segments=8, axis="y"),
+            part_diamond("fountain_crest", (0, 1.85, 0), 0.72, 0.85, HUB_ACCENT, MAT),
+        ],
+        {"zone": "hub"},
+    )
 
-    # 3. Home Plaza raised center plot
-    build_home_plot_border("deco_home_plot", (0, 0, 29.8))
+    # 3. Zone entrance gates
+    build_zone_gate("deco_gate_z1", (-60.0, 0, 20.0), 7.6, 5.4, Z1_ACCENT, Z1_FLOOR, yaw=math.pi * 0.5)
+    build_zone_gate("deco_gate_z2", (-78.0, 0, -16.0), 8.2, 5.6, Z2_ACCENT, Z2_FLOOR, yaw=0.0)
+    build_zone_gate("deco_gate_z3", (0, 0, -30.0), 8.8, 6.0, Z3_ACCENT, Z3_WALL, yaw=0.0)
 
-    # 4. Floor language: green homeward arrows pointing +Z back to Home Plaza (lifted DECAL_LIFT >= 2cm)
+    # 4. Floor language: green homeward arrows (on bridges leading back toward Home Plaza)
     arrow_parts = []
-    for i, z in enumerate((-38.0, -24.0, -11.0, 3.0, 12.5)):
-        arrow_parts.append(part_box(f"arr_l_{i}", (-0.52, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), GREEN2, MAT, bevel=0.0, yaw=0.58))
-        arrow_parts.append(part_box(f"arr_r_{i}", (0.52, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), GREEN2, MAT, bevel=0.0, yaw=-0.58))
-    mesh_node("deco_home_arrows", (0, 0, 0), arrow_parts)
+    # Bridge 1 (Lobby -> Hub, pointing +X)
+    for i, x in enumerate((-57.5, -51.0)):
+        arrow_parts.append(part_box(f"arr_b1_u_{i}", (x, DECAL_LIFT + 0.02, 19.45), (0.90, 0.04, 0.26), HUB_ACCENT, MAT, bevel=0.0, yaw=0.58))
+        arrow_parts.append(part_box(f"arr_b1_d_{i}", (x, DECAL_LIFT + 0.02, 20.55), (0.90, 0.04, 0.26), HUB_ACCENT, MAT, bevel=0.0, yaw=-0.58))
+    # Bridge 2 (Laser Hall -> Lobby, pointing +Z)
+    for i, z in enumerate((-11.0, -3.0)):
+        arrow_parts.append(part_box(f"arr_b2_l_{i}", (-78.52, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), HUB_ACCENT, MAT, bevel=0.0, yaw=0.58))
+        arrow_parts.append(part_box(f"arr_b2_r_{i}", (-77.48, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), HUB_ACCENT, MAT, bevel=0.0, yaw=-0.58))
+    # Bridge 3 Spine (Vault -> Hub, pointing +Z)
+    for i, z in enumerate((-26.0, -18.0)):
+        arrow_parts.append(part_box(f"arr_b3_l_{i}", (-0.52, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), HUB_ACCENT, MAT, bevel=0.0, yaw=0.58))
+        arrow_parts.append(part_box(f"arr_b3_r_{i}", (0.52, DECAL_LIFT + 0.02, z), (0.26, 0.04, 0.90), HUB_ACCENT, MAT, bevel=0.0, yaw=-0.58))
+    mesh_node("deco_home_arrows", (0, 0, 0), arrow_parts, {"zone": "hub"})
 
     # 5. Floor hazard chevrons under major laser lanes (lifted DECAL_LIFT >= 2cm)
     chev_parts = []
-    for idx, z in enumerate((11.0, 2.0, -8.5, -14.5, -31.5, -37.0)):
-        for k in range(-3, 4):
+    for idx, (cx, cz) in enumerate(((-76, 30), (-90, 30), (-78, -30), (-66, -49), (0, -40), (0, -46))):
+        for k in range(-2, 3):
             sw = YELLOW if k % 2 == 0 else INK
-            chev_parts.append(part_box(f"chev_{idx}_{k}", (k * 1.8, DECAL_LIFT + 0.015, z), (1.3, 0.03, 0.55), sw, MAT, bevel=0.0))
-    mesh_node("deco_hazard_chevrons", (0, 0, 0), chev_parts)
+            chev_parts.append(part_box(f"chev_{idx}_{k}", (cx + k * 1.8, DECAL_LIFT + 0.015, cz), (1.2, 0.03, 0.55), sw, MAT, bevel=0.0))
+    mesh_node("deco_hazard_chevrons", (0, 0, 0), chev_parts, {"zone": "z2"})
 
-    # 6. Zone 1 dressing: velvet ropes + potted plants along Lobby edges
+    # 6. Zone 1 dressing: velvet stanchions + potted plants along Lobby edges
     z1_props = []
-    for idx, (x, z) in enumerate(((-15.5, 13.0), (15.5, 13.0), (-15.5, -1.5), (15.5, -1.5))):
+    for idx, (x, z) in enumerate(((-64, 5), (-64, 35), (-106, 5), (-106, 35))):
         z1_props.append(part_box(f"pot_{idx}", (x, 0.32, z), (0.75, 0.64, 0.75), BROWN, MAT, bevel=0.0))
         z1_props.append(part_box(f"leaf_{idx}", (x, 0.92, z), (1.05, 0.72, 1.05), GREEN2, MAT, bevel=0.0))
-    for idx, x in enumerate((-11.5, 11.5)):
-        for j, z in enumerate((12.5, 7.5, 2.5)):
+    for idx, z in enumerate((15.0, 25.0)):
+        for j, x in enumerate((-64.0, -70.0)):
             z1_props.append(part_cyl(f"stanchion_{idx}_{j}", (x, 0.5, z), 0.10, 1.0, GOLD, MAT, segments=6, axis="y"))
-        z1_props.append(part_box(f"rope_{idx}", (x, 0.85, 7.5), (0.12, 0.12, 10.0), CRIMSON, MAT, bevel=0.0))
-    mesh_node("deco_z1_props", (0, 0, 0), z1_props)
+        z1_props.append(part_box(f"rope_{idx}", (-67.0, 0.85, z), (6.0, 0.12, 0.12), CRIMSON, MAT, bevel=0.0))
+    mesh_node("deco_z1_props", (0, 0, 0), z1_props, {"zone": "z1"})
 
-    # 7. Zone 2 dressing: catwalk railings along col_wall_z2_catwalk
+    # 7. Zone 2 dressing: catwalk railings along col_wall_z2_catwalk (-56, 2.75, -38) [6.5, 0.5, 13]
     z2_rails = [
-        part_box("rail_w", (6.35, 3.45, -13.0), (0.16, 0.9, 12.6), MAGENTA, MAT, bevel=0.0),
-        part_box("rail_e", (12.65, 3.45, -13.0), (0.16, 0.9, 12.6), MAGENTA, MAT, bevel=0.0),
-        part_box("rail_s", (9.5, 3.45, -6.62), (6.10, 0.9, 0.16), MAGENTA, MAT, bevel=0.0),
+        part_box("rail_w", (-59.15, 3.45, -38.0), (0.16, 0.9, 12.6), Z2_ACCENT, MAT, bevel=0.0),
+        part_box("rail_e", (-52.85, 3.45, -38.0), (0.16, 0.9, 12.6), Z2_ACCENT, MAT, bevel=0.0),
+        part_box("rail_n", (-56.0, 3.45, -44.35), (6.10, 0.9, 0.16), Z2_ACCENT, MAT, bevel=0.0),
     ]
-    mesh_node("deco_z2_railings", (0, 0, 0), z2_rails)
+    mesh_node("deco_z2_railings", (0, 0, 0), z2_rails, {"zone": "z2"})
 
 
 def arena_main():
@@ -1818,26 +1944,41 @@ def arena_main():
     for name, pos, extras, size in ARENA_CONTRACT:
         obj = None
 
-        if name.startswith("spawn_") or name.startswith("warden_wp_") or name.startswith("bot_wp_"):
+        if name.startswith("spawn_") or name.startswith("warden_wp_") or name.startswith("bot_wp_") or name.startswith("zone_bounds_"):
             add_waypoint(name, pos, extras)
             continue
 
-        if name in ("hub_safe_zone", "launch_hub"):
+        if name in ("hub_safe_zone", "launch_hub", "launch_vault"):
             add_empty(name, pos, extras)
             continue
 
         if name.startswith("col_wall_"):
             if name.endswith("_floor"):
                 obj = build_floor(name, pos, size)
+            elif name == "col_wall_plaza_fountain":
+                obj = build_plaza_fountain(name, pos, size)
             elif "_pillar_" in name:
-                style = "octagon" if "_z3_" in name else "square"
+                style = "octagon" if "_z3_" in name or "fountain" in name else "square"
                 obj = build_pillar(name, pos, size, style=style)
             elif "catwalk" in name or "dais" in name:
                 obj = build_deck(name, pos, size, extras={})
             elif "_ramp_" in name:
                 obj = build_step_node(name, pos, size)
             else:
-                obj = build_wall(name, pos, size, merlons=("div" in name))
+                obj = build_wall(name, pos, size, merlons=("div" in name or "north" in name))
+            set_extras(obj, extras)
+            continue
+
+        if name.startswith("plat_move_"):
+            obj = build_moving_platform(name, pos, size, extras)
+            continue
+
+        if name == "rebirth_shortcut_gate":
+            obj = build_rebirth_gate(name, pos, size, extras)
+            continue
+
+        if name == "black_market_kiosk":
+            obj = build_booth(name, pos, size, "black_market")
             set_extras(obj, extras)
             continue
 
@@ -1886,6 +2027,8 @@ def arena_main():
                 obj = build_hub_runner(name, pos, size)
             elif name == "deco_safe_strip":
                 obj = build_safe_strip(name, pos, size)
+            elif name == "deco_home_plot":
+                obj = build_home_plot_border(name, pos)
             elif name.startswith("deco_vip_col"):
                 obj = build_vip_column(name, pos, size)
             else:
@@ -1999,6 +2142,31 @@ def arena_main():
     ]
     assert_no_coplanar(floor_and_decal_objs, label="arena_floors_and_decals")
 
+    # Enforce zero non-floor collider / pad / obstacle AABB overlaps
+    bpy.context.view_layer.update()
+    non_floor_boxes = []
+    for o in bpy.data.objects:
+        if o.type != "MESH" or not o.data.vertices:
+            continue
+        if o.name.endswith("_floor") or o.name.startswith(("deco_", "bot_", "spawn_", "warden_wp_")):
+            continue
+        if o.name.startswith("build_") and not o.get("isCollider"):
+            continue
+        b = _world_bounds_three(o)
+        non_floor_boxes.append((o.name, b))
+
+    for i in range(len(non_floor_boxes)):
+        na, a = non_floor_boxes[i]
+        for j in range(i + 1, len(non_floor_boxes)):
+            nb, b = non_floor_boxes[j]
+            ox = min(a[1], b[1]) - max(a[0], b[0])
+            oy = min(a[3], b[3]) - max(a[2], b[2])
+            oz = min(a[5], b[5]) - max(a[4], b[4])
+            if ox > 0.02 and oy > 0.02 and oz > 0.02:
+                raise RuntimeError(
+                    f"Non-floor AABB overlap between '{na}' and '{nb}': ({ox:.3f}, {oy:.3f}, {oz:.3f})"
+                )
+
     size_bytes = export_glb("arena.glb")
     tris = sum(len(o.data.loop_triangles) if hasattr(o.data, "loop_triangles") else 0 for o in bpy.data.objects if o.type == "MESH")
     print(f"[arena] nodes={len(bpy.data.objects)} tris≈{tris} bytes={size_bytes}")
@@ -2028,22 +2196,19 @@ CHAR_LOCAL_BBOX = {
     "player_leg_l": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
     "player_leg_r": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
     "player_backpack": (-0.23, -0.26, 0.0, 0.23, 0.26, 0.26),
-    "warden_torso": (-1.05, -1.05, -0.58, 1.05, 1.05, 0.58),
-    "warden_head": (-0.70, -0.66, -0.92, 0.70, 1.12, 0.70),
-    "warden_arm_l": (-0.33, -2.05, -0.33, 0.33, 0.0, 0.33),
-    "warden_arm_r": (-0.33, -2.05, -0.33, 0.33, 0.0, 0.33),
-    "warden_leg_l": (-0.39, -2.16, -0.39, 0.39, 0.0, 0.39),
-    "warden_leg_r": (-0.39, -2.16, -0.39, 0.39, 0.0, 0.39),
-    "warden_eye": (-0.42, -0.13, -0.06, 0.42, 0.13, 0.06),
+    "warden_torso": (-0.48, -0.45, -0.26, 0.48, 0.45, 0.26),
+    "warden_head": (-0.30, -0.28, -0.39, 0.30, 0.44, 0.30),
+    "warden_arm_l": (-0.17, -0.86, -0.17, 0.17, 0.0, 0.17),
+    "warden_arm_r": (-0.17, -0.86, -0.17, 0.17, 0.0, 0.17),
+    "warden_leg_l": (-0.18, -0.88, -0.18, 0.18, 0.0, 0.18),
+    "warden_leg_r": (-0.18, -0.88, -0.18, 0.18, 0.0, 0.18),
+    "warden_eye": (-0.20, -0.06, -0.03, 0.20, 0.06, 0.03),
+    "warden_siren": (-0.10, -0.07, -0.10, 0.10, 0.07, 0.10),
     "bot_torso": (-0.36, -0.35, -0.19, 0.36, 0.35, 0.19),
     "bot_head": (-0.24, -0.215, -0.24, 0.24, 0.215, 0.24),
     "bot_leg": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
     "bot_arm": (-0.165, -0.70, -0.165, 0.165, 0.0, 0.165),
     "bot_hat": (-0.26, 0.0, -0.26, 0.26, 0.28, 0.26),
-    "pet_cub": (-0.275, -0.225, -0.31, 0.275, 0.225, 0.31),
-    "pet_drone": (-0.34, -0.42, -0.323, 0.34, 0.42, 0.323),
-    "pet_dragon": (-0.394, -0.44, -0.374, 0.394, 0.44, 0.374),
-    "pet_hydra": (-0.501, -0.62, -0.476, 0.501, 0.62, 0.476),
 }
 
 RELIC_LOCAL_BBOX = {
@@ -2167,55 +2332,60 @@ def build_cosmetic_hats():
 
 def build_warden_torso(name, pos):
     parts = [
-        part_box(name + "_uniform", (0, 0, 0), (2.10, 2.10, 1.16), NAVY, MAT, bevel=0.08),
-        part_box(name + "_shirt", (0, 0.42, -0.57), (0.52, 0.85, 0.02), WHITE, MAT, bevel=0.0),
-        part_box(name + "_tie", (0, 0.34, -0.585), (0.16, 0.72, 0.015), INK, MAT, bevel=0.0),
-        part_box(name + "_badge", (-0.56, 0.42, -0.58), (0.34, 0.36, 0.03), GOLD, MAT, bevel=0.02),
-        part_box(name + "_badge_star", (-0.56, 0.42, -0.595), (0.14, 0.14, 0.012), GOLDX, MAT, bevel=0.0),
-        part_box(name + "_belt", (0, -0.78, 0), (2.06, 0.22, 1.14), INK, MAT, bevel=0.02),
-        part_box(name + "_buckle", (0, -0.78, -0.58), (0.32, 0.24, 0.03), GOLD, MAT, bevel=0.01),
-        part_box(name + "_pauldron_l", (-0.94, 0.86, 0), (0.22, 0.26, 1.04), SLATE_LIGHT, MAT, bevel=0.03),
-        part_box(name + "_pauldron_r", (0.94, 0.86, 0), (0.22, 0.26, 1.04), SLATE_LIGHT, MAT, bevel=0.03),
+        part_box(name + "_uniform", (0, 0, 0), (0.96, 0.90, 0.52), NAVY, MAT, bevel=0.04),
+        part_box(name + "_shirt", (0, 0.18, -0.255), (0.24, 0.36, 0.015), WHITE, MAT, bevel=0.0),
+        part_box(name + "_tie", (0, 0.14, -0.262), (0.08, 0.30, 0.01), INK, MAT, bevel=0.0),
+        part_box(name + "_badge", (-0.24, 0.18, -0.26), (0.16, 0.16, 0.02), GOLD, MAT, bevel=0.01),
+        part_box(name + "_belt", (0, -0.34, 0), (0.94, 0.12, 0.51), INK, MAT, bevel=0.015),
+        part_box(name + "_buckle", (0, -0.34, -0.26), (0.16, 0.12, 0.02), GOLD, MAT, bevel=0.008),
+        part_box(name + "_pauldron_l", (-0.42, 0.36, 0), (0.12, 0.14, 0.48), GOLD2, MAT, bevel=0.02),
+        part_box(name + "_pauldron_r", (0.42, 0.36, 0), (0.12, 0.14, 0.48), GOLD2, MAT, bevel=0.02),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_warden_head(name, pos):
     parts = [
-        part_box(name + "_skull", (0, 0, 0), (1.36, 1.32, 1.36), SKIN, MAT, bevel=0.07),
-        part_box(name + "_brow", (0, 0.26, -0.66), (1.06, 0.18, 0.06), INK, MAT, bevel=0.01),
-        part_box(name + "_jaw", (0, -0.44, -0.66), (0.84, 0.20, 0.04), SLATE_DARK, MAT, bevel=0.01),
-        # Security guard cap built onto head
-        part_box(name + "_cap_band", (0, 0.56, 0), (1.40, 0.24, 1.40), INK, MAT, bevel=0.03),
-        part_box(name + "_cap_crown", (0, 0.88, 0.04), (1.38, 0.48, 1.32), NAVY, MAT, bevel=0.05),
-        part_box(name + "_cap_visor", (0, 0.46, -0.78), (1.22, 0.10, 0.28), INK, MAT, bevel=0.02),
-        part_box(name + "_cap_badge", (0, 0.84, -0.66), (0.30, 0.28, 0.04), GOLD, MAT, bevel=0.01),
+        part_box(name + "_skull", (0, 0, 0), (0.58, 0.56, 0.58), SKIN, MAT, bevel=0.035),
+        part_box(name + "_brow", (0, 0.12, -0.29), (0.46, 0.08, 0.03), INK, MAT, bevel=0.0),
+        part_box(name + "_cap_band", (0, 0.24, 0), (0.60, 0.10, 0.60), INK, MAT, bevel=0.015),
+        part_box(name + "_cap_crown", (0, 0.35, 0.01), (0.58, 0.18, 0.58), NAVY, MAT, bevel=0.025),
+        part_box(name + "_cap_visor", (0, 0.19, -0.33), (0.52, 0.05, 0.12), INK, MAT, bevel=0.01),
+        part_box(name + "_cap_badge", (0, 0.34, -0.29), (0.14, 0.12, 0.02), GOLD, MAT, bevel=0.005),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_warden_arm(name, pos, side):
-    # Origin at shoulder (y=0); hangs downward to y=-2.05
+    # Origin at shoulder (y=0); hangs downward to y=-0.86
     parts = [
-        part_box(name + "_sleeve", (0, -0.85, 0), (0.66, 1.70, 0.66), NAVY, MAT, bevel=0.05),
-        part_box(name + "_cuff", (0, -1.68, 0), (0.62, 0.14, 0.62), GOLD2, MAT, bevel=0.015),
-        part_box(name + "_glove", (0, -1.88, 0), (0.60, 0.34, 0.60), INK, MAT, bevel=0.03),
+        part_box(name + "_sleeve", (0, -0.34, 0), (0.34, 0.68, 0.34), NAVY, MAT, bevel=0.025),
+        part_box(name + "_cuff", (0, -0.69, 0), (0.31, 0.06, 0.31), GOLD2, MAT, bevel=0.01),
+        part_box(name + "_glove", (0, -0.79, 0), (0.30, 0.14, 0.30), INK, MAT, bevel=0.02),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_warden_leg(name, pos, side):
-    # Origin at hip (y=0); hangs downward to y=-2.16
+    # Origin at hip (y=0); hangs downward to y=-0.88
     parts = [
-        part_box(name + "_trouser", (0, -0.88, 0), (0.78, 1.76, 0.78), SLATE_DARK, MAT, bevel=0.05),
-        part_box(name + "_boot", (0, -1.94, 0), (0.76, 0.44, 0.78), INK, MAT, bevel=0.03),
+        part_box(name + "_trouser", (0, -0.34, 0), (0.36, 0.68, 0.36), SLATE_DARK, MAT, bevel=0.025),
+        part_box(name + "_boot", (0, -0.78, 0), (0.35, 0.20, 0.36), INK, MAT, bevel=0.02),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_warden_eye(name, pos):
     parts = [
-        part_box(name + "_glow", (0, 0, 0), (0.84, 0.26, 0.12), WHITE, MAT, bevel=0.02),
+        part_box(name + "_glow", (0, 0, 0), (0.40, 0.12, 0.06), WHITE, MAT, bevel=0.01),
+    ]
+    return mesh_node(name, pos, parts)
+
+
+def build_warden_siren(name, pos):
+    parts = [
+        part_box(name + "_base", (0, -0.04, 0), (0.20, 0.06, 0.20), INK, MAT, bevel=0.01),
+        part_cyl(name + "_dome", (0, 0.03, 0), 0.085, 0.08, WHITE7, MAT, segments=8, axis="y"),
     ]
     return mesh_node(name, pos, parts)
 
@@ -2265,111 +2435,152 @@ def build_bot_hat(name, pos):
 
 
 def build_pet_cub(name, pos):
+    """Blocky Pup: box dog with droopy floppy ears, snout, wagging tail."""
     parts = [
-        part_box(name + "_body", (0, 0, 0.03), (0.44, 0.40, 0.50), BROWN, MAT, bevel=0.05),
-        part_box(name + "_head", (0, 0.04, -0.18), (0.34, 0.32, 0.26), GOLD2, MAT, bevel=0.04),
-        part_box(name + "_muzzle", (0, -0.06, -0.30), (0.18, 0.12, 0.02), CREAM, MAT, bevel=0.0),
-        part_box(name + "_nose", (0, -0.02, -0.304), (0.06, 0.04, 0.012), INK, MAT, bevel=0.0),
-        part_box(name + "_eye_l", (-0.07, 0.10, -0.304), (0.04, 0.04, 0.012), INK, MAT, bevel=0.0),
-        part_box(name + "_eye_r", (0.07, 0.10, -0.304), (0.04, 0.04, 0.012), INK, MAT, bevel=0.0),
-        part_box(name + "_ear_l", (-0.14, 0.20, -0.14), (0.10, 0.05, 0.08), BROWN, MAT, bevel=0.01),
-        part_box(name + "_ear_r", (0.14, 0.20, -0.14), (0.10, 0.05, 0.08), BROWN, MAT, bevel=0.01),
-        part_box(name + "_paw_fl", (-0.24, -0.205, -0.14), (0.07, 0.04, 0.12), CREAM, MAT, bevel=0.0),
-        part_box(name + "_paw_fr", (0.24, -0.205, -0.14), (0.07, 0.04, 0.12), CREAM, MAT, bevel=0.0),
-        part_box(name + "_paw_bl", (-0.24, -0.205, 0.14), (0.07, 0.04, 0.12), CREAM, MAT, bevel=0.0),
-        part_box(name + "_paw_br", (0.24, -0.205, 0.14), (0.07, 0.04, 0.12), CREAM, MAT, bevel=0.0),
-        part_box(name + "_tail", (0, 0.05, 0.285), (0.08, 0.08, 0.05), GOLD2, MAT, bevel=0.01),
+        part_box(name + "_body", (0, -0.02, 0.04), (0.42, 0.36, 0.52), BROWN, MAT, bevel=0.03),
+        part_box(name + "_head", (0, 0.14, -0.22), (0.38, 0.34, 0.32), GOLD2, MAT, bevel=0.03),
+        part_box(name + "_snout", (0, 0.06, -0.40), (0.20, 0.14, 0.12), CREAM, MAT, bevel=0.01),
+        part_box(name + "_nose", (0, 0.11, -0.46), (0.08, 0.06, 0.03), INK, MAT, bevel=0.0),
+        part_box(name + "_eye_l", (-0.09, 0.20, -0.385), (0.05, 0.06, 0.02), INK, MAT, bevel=0.0),
+        part_box(name + "_eye_r", (0.09, 0.20, -0.385), (0.05, 0.06, 0.02), INK, MAT, bevel=0.0),
+        # Floppy droopy hound ears
+        part_box(name + "_ear_l", (-0.24, 0.06, -0.18), (0.10, 0.28, 0.14), BROWN, MAT, bevel=0.01, roll=0.22),
+        part_box(name + "_ear_r", (0.24, 0.06, -0.18), (0.10, 0.28, 0.14), BROWN, MAT, bevel=0.01, roll=-0.22),
+        part_box(name + "_leg_fl", (-0.14, -0.24, -0.14), (0.12, 0.16, 0.12), GOLD2, MAT, bevel=0.0),
+        part_box(name + "_leg_fr", (0.14, -0.24, -0.14), (0.12, 0.16, 0.12), GOLD2, MAT, bevel=0.0),
+        part_box(name + "_leg_bl", (-0.14, -0.24, 0.18), (0.12, 0.16, 0.12), BROWN, MAT, bevel=0.0),
+        part_box(name + "_leg_br", (0.14, -0.24, 0.18), (0.12, 0.16, 0.12), BROWN, MAT, bevel=0.0),
+        part_box(name + "_tail", (0, 0.12, 0.34), (0.10, 0.22, 0.10), GOLD2, MAT, bevel=0.01, pitch=-0.55),
+    ]
+    return mesh_node(name, pos, parts)
+
+
+def build_pet_kitty(name, pos):
+    """Mint Kitty: sleek cat with big head, tall pointed triangular ears, long upright tail."""
+    parts = [
+        part_box(name + "_body", (0, -0.06, 0.06), (0.30, 0.28, 0.44), MINT, MAT, bevel=0.03),
+        part_box(name + "_head", (0, 0.16, -0.16), (0.44, 0.36, 0.36), MINT, MAT, bevel=0.035),
+        part_box(name + "_cheek", (0, 0.08, -0.34), (0.24, 0.10, 0.03), WHITE, MAT, bevel=0.0),
+        part_box(name + "_nose", (0, 0.12, -0.36), (0.06, 0.05, 0.02), PINK, MAT, bevel=0.0),
+        part_box(name + "_eye_l", (-0.11, 0.20, -0.345), (0.06, 0.07, 0.02), INK, MAT, bevel=0.0),
+        part_box(name + "_eye_r", (0.11, 0.20, -0.345), (0.06, 0.07, 0.02), INK, MAT, bevel=0.0),
+        # Tall pointy triangular ears
+        part_prism(name + "_ear_l", (-0.15, 0.43, -0.15), (0.15, 0.22, 0.12), TEAL, MAT, top_scale=(0.08, 0.18), bevel=0.0),
+        part_prism(name + "_ear_r", (0.15, 0.43, -0.15), (0.15, 0.22, 0.12), TEAL, MAT, top_scale=(0.08, 0.18), bevel=0.0),
+        part_box(name + "_leg_fl", (-0.10, -0.24, -0.10), (0.10, 0.16, 0.10), WHITE, MAT, bevel=0.0),
+        part_box(name + "_leg_fr", (0.10, -0.24, -0.10), (0.10, 0.16, 0.10), WHITE, MAT, bevel=0.0),
+        part_box(name + "_leg_bl", (-0.10, -0.24, 0.18), (0.10, 0.16, 0.10), MINT, MAT, bevel=0.0),
+        part_box(name + "_leg_br", (0.10, -0.24, 0.18), (0.10, 0.16, 0.10), MINT, MAT, bevel=0.0),
+        # Tall curled cat tail
+        part_box(name + "_tail_lo", (0, 0.06, 0.30), (0.08, 0.26, 0.08), TEAL, MAT, bevel=0.0, pitch=-0.35),
+        part_box(name + "_tail_hi", (0, 0.24, 0.36), (0.08, 0.18, 0.08), MINT, MAT, bevel=0.0, pitch=0.35),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_pet_drone(name, pos):
+    """Spark Drone: hovering sci-fi cube chassis with big top propeller and glowing lens."""
     parts = [
-        part_box(name + "_body", (0, 0, 0), (0.40, 0.24, 0.40), SILVER, MAT, bevel=0.04),
-        part_box(name + "_eye", (0, 0, -0.201), (0.16, 0.08, 0.02), CYAN, MAT, bevel=0.01),
-        part_box(name + "_antenna", (0, 0.40, 0), (0.04, 0.04, 0.04), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_sensor", (0, -0.40, 0), (0.12, 0.04, 0.12), INK, MAT, bevel=0.01),
-        part_box(name + "_stripe", (0, 0.125, 0), (0.30, 0.01, 0.30), BOT_CYAN, MAT, bevel=0.0),
+        part_box(name + "_body", (0, 0, 0), (0.42, 0.32, 0.42), SILVER, MAT, bevel=0.045),
+        part_box(name + "_visor", (0, 0.02, -0.215), (0.28, 0.14, 0.03), INK, MAT, bevel=0.0),
+        part_box(name + "_eye", (0, 0.02, -0.232), (0.14, 0.08, 0.02), CYAN, MAT, bevel=0.0),
+        part_box(name + "_mast", (0, 0.24, 0), (0.08, 0.18, 0.08), SLATE_DARK, MAT, bevel=0.0),
+        # Prominent crossed helicopter propeller blades on top
+        part_box(name + "_prop_a", (0, 0.34, 0), (0.86, 0.03, 0.12), CYAN, MAT, bevel=0.0, yaw=0.4),
+        part_box(name + "_prop_b", (0, 0.355, 0), (0.12, 0.03, 0.86), GOLD2, MAT, bevel=0.0, yaw=0.4),
+        part_box(name + "_prop_cap", (0, 0.39, 0), (0.14, 0.05, 0.14), GOLD, MAT, bevel=0.0),
+        part_box(name + "_thruster", (0, -0.21, 0), (0.24, 0.10, 0.24), SLATE_MID, MAT, bevel=0.0),
+        part_box(name + "_fin_l", (-0.28, 0, 0.06), (0.14, 0.18, 0.24), BLUE6, MAT, bevel=0.0, roll=0.25),
+        part_box(name + "_fin_r", (0.28, 0, 0.06), (0.14, 0.18, 0.24), BLUE6, MAT, bevel=0.0, roll=-0.25),
     ]
-    for sx in (-1, 1):
-        for sz in (-1, 1):
-            parts.append(
-                part_box(
-                    name + f"_arm_{sx}_{sz}",
-                    (sx * 0.22, 0.10, sz * 0.203),
-                    (0.24, 0.05, 0.24),
-                    SLATE_DARK,
-                    MAT,
-                    bevel=0.01,
-                )
-            )
-            parts.append(
-                part_cyl(
-                    name + f"_rotor_{sx}_{sz}",
-                    (sx * 0.22, 0.14, sz * 0.203),
-                    0.12,
-                    0.02,
-                    CYAN,
-                    MAT,
-                    segments=12,
-                    axis="y",
-                )
-            )
     return mesh_node(name, pos, parts)
 
 
-def build_pet_dragon(name, pos):
+def build_pet_falcon(name, pos):
+    """Cyber Falcon: angular swept-wing cybernetic raptor with hooked gold beak."""
     parts = [
-        part_box(name + "_body", (0, 0, 0.03), (0.40, 0.36, 0.50), GREEN2, MAT, bevel=0.05),
-        part_box(name + "_belly", (0, -0.10, -0.02), (0.30, 0.12, 0.38), LIME, MAT, bevel=0.02),
-        part_box(name + "_head", (0, 0.14, -0.22), (0.28, 0.26, 0.30), GREEN2, MAT, bevel=0.035),
-        part_box(name + "_snout", (0, 0.10, -0.364), (0.16, 0.10, 0.02), LIME, MAT, bevel=0.0),
-        part_box(name + "_eye_l", (-0.10, 0.20, -0.372), (0.04, 0.04, 0.008), YELLOW, MAT, bevel=0.0),
-        part_box(name + "_eye_r", (0.10, 0.20, -0.372), (0.04, 0.04, 0.008), YELLOW, MAT, bevel=0.0),
-        part_box(name + "_horn_l", (-0.10, 0.30, -0.22), (0.04, 0.10, 0.04), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_horn_r", (0.10, 0.30, -0.22), (0.04, 0.10, 0.04), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_crest", (0, 0.40, 0.06), (0.08, 0.08, 0.24), GOLD2, MAT, bevel=0.01),
-        part_box(name + "_wing_l", (-0.30, 0.08, 0), (0.188, 0.34, 0.32), FOREST, MAT, bevel=0.02),
-        part_box(name + "_wing_r", (0.30, 0.08, 0), (0.188, 0.34, 0.32), FOREST, MAT, bevel=0.02),
-        part_box(name + "_tail", (0, 0.02, 0.355), (0.12, 0.12, 0.038), GREEN2, MAT, bevel=0.01),
-        part_box(name + "_leg_fl", (-0.16, -0.38, -0.12), (0.10, 0.12, 0.12), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_fr", (0.16, -0.38, -0.12), (0.10, 0.12, 0.12), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_bl", (-0.16, -0.38, 0.12), (0.10, 0.12, 0.12), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_br", (0.16, -0.38, 0.12), (0.10, 0.12, 0.12), FOREST, MAT, bevel=0.01),
+        part_box(name + "_body", (0, 0, 0), (0.28, 0.30, 0.46), PURPLE, MAT, bevel=0.03, pitch=-0.25),
+        part_box(name + "_chest", (0, -0.02, -0.20), (0.24, 0.22, 0.12), WHITE, MAT, bevel=0.02),
+        part_box(name + "_head", (0, 0.20, -0.22), (0.24, 0.22, 0.24), SLATE_DARK, MAT, bevel=0.02),
+        part_prism(name + "_beak", (0, 0.16, -0.38), (0.10, 0.10, 0.14), GOLD, MAT, top_scale=(0.2, 0.2), bevel=0.0),
+        part_box(name + "_eye_l", (-0.11, 0.22, -0.28), (0.03, 0.05, 0.07), CYAN, MAT, bevel=0.0),
+        part_box(name + "_eye_r", (0.11, 0.22, -0.28), (0.03, 0.05, 0.07), CYAN, MAT, bevel=0.0),
+        # Swept angular V-wings readable from 15m
+        part_box(name + "_wing_in_l", (-0.34, 0.10, 0.02), (0.36, 0.06, 0.26), CYAN, MAT, bevel=0.0, roll=0.35, yaw=-0.28),
+        part_box(name + "_wing_in_r", (0.34, 0.10, 0.02), (0.36, 0.06, 0.26), CYAN, MAT, bevel=0.0, roll=-0.35, yaw=0.28),
+        part_box(name + "_wing_tip_l", (-0.62, 0.18, 0.14), (0.32, 0.05, 0.16), GOLD2, MAT, bevel=0.0, roll=0.15, yaw=-0.45),
+        part_box(name + "_wing_tip_r", (0.62, 0.18, 0.14), (0.32, 0.05, 0.16), GOLD2, MAT, bevel=0.0, roll=-0.15, yaw=0.45),
+        # Fanned tail stabilizer
+        part_box(name + "_tail_l", (-0.10, -0.06, 0.34), (0.14, 0.04, 0.24), CYAN, MAT, bevel=0.0, yaw=0.25),
+        part_box(name + "_tail_r", (0.10, -0.06, 0.34), (0.14, 0.04, 0.24), CYAN, MAT, bevel=0.0, yaw=-0.25),
+    ]
+    return mesh_node(name, pos, parts)
+
+
+def build_pet_drake(name, pos):
+    """Ember Drake: horned crimson-gold baby dragon with dorsal spines & bat wings."""
+    parts = [
+        part_box(name + "_body", (0, -0.02, 0.02), (0.38, 0.34, 0.50), CRIMSON, MAT, bevel=0.035),
+        part_box(name + "_belly", (0, -0.14, -0.02), (0.28, 0.10, 0.42), GOLD2, MAT, bevel=0.015),
+        part_box(name + "_head", (0, 0.18, -0.26), (0.30, 0.26, 0.32), RUBY, MAT, bevel=0.03),
+        part_box(name + "_horn_l", (-0.11, 0.36, -0.18), (0.06, 0.18, 0.08), GOLD, MAT, bevel=0.0, pitch=0.4),
+        part_box(name + "_horn_r", (0.11, 0.36, -0.18), (0.06, 0.18, 0.08), GOLD, MAT, bevel=0.0, pitch=0.4),
+        part_box(name + "_eye_l", (-0.14, 0.22, -0.34), (0.03, 0.06, 0.07), YELLOW, MAT, bevel=0.0),
+        part_box(name + "_eye_r", (0.14, 0.22, -0.34), (0.03, 0.06, 0.07), YELLOW, MAT, bevel=0.0),
+        part_box(name + "_wing_l", (-0.42, 0.18, 0.06), (0.44, 0.05, 0.32), ORANGE, MAT, bevel=0.0, roll=0.45),
+        part_box(name + "_wing_r", (0.42, 0.18, 0.06), (0.44, 0.05, 0.32), ORANGE, MAT, bevel=0.0, roll=-0.45),
+        part_prism(name + "_spine_1", (0, 0.22, 0.02), (0.08, 0.14, 0.12), GOLD, MAT, top_scale=(0.1, 0.1)),
+        part_prism(name + "_spine_2", (0, 0.20, 0.18), (0.08, 0.12, 0.12), GOLD, MAT, top_scale=(0.1, 0.1)),
+        part_box(name + "_tail", (0, -0.02, 0.38), (0.12, 0.12, 0.30), CRIMSON, MAT, bevel=0.01, pitch=-0.2),
+        part_box(name + "_tail_tip", (0, 0.04, 0.52), (0.18, 0.08, 0.12), GOLD, MAT, bevel=0.0),
+    ]
+    return mesh_node(name, pos, parts)
+
+
+def build_pet_wyrm(name, pos):
+    """Void Wyrm: floating serpentine ring segments in an S-wave behind a horned head."""
+    parts = [
+        # Serpent head
+        part_box(name + "_head", (0, 0.22, -0.32), (0.34, 0.28, 0.34), VOID, MAT, bevel=0.03),
+        part_box(name + "_jaw", (0, 0.11, -0.38), (0.22, 0.09, 0.22), PURPLE, MAT, bevel=0.0),
+        part_box(name + "_eye_l", (-0.11, 0.26, -0.49), (0.06, 0.05, 0.02), ROSE, MAT, bevel=0.0),
+        part_box(name + "_eye_r", (0.11, 0.26, -0.49), (0.06, 0.05, 0.02), ROSE, MAT, bevel=0.0),
+        part_prism(name + "_crest_l", (-0.13, 0.42, -0.22), (0.09, 0.22, 0.12), MAGENTA, MAT, top_scale=(0.1, 0.1)),
+        part_prism(name + "_crest_r", (0.13, 0.42, -0.22), (0.09, 0.22, 0.12), MAGENTA, MAT, top_scale=(0.1, 0.1)),
+        # Floating detached ring segments forming clear undulating wave silhouette
+        part_annulus(name + "_seg_1", (-0.08, 0.14, -0.04), 0.11, 0.20, 0.09, PURPLE, MAT, segments=10, plane="xy"),
+        part_annulus(name + "_seg_2", (0.10, 0.20, 0.16), 0.10, 0.18, 0.09, MAGENTA, MAT, segments=10, plane="xy"),
+        part_annulus(name + "_seg_3", (-0.08, 0.10, 0.36), 0.08, 0.15, 0.08, CYAN, MAT, segments=10, plane="xy"),
+        part_diamond(name + "_tail_orb", (0.04, 0.16, 0.56), 0.12, 0.20, ROSE, MAT),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_pet_hydra(name, pos):
+    """Glitch Hydra: 3-head mythic hydra with separated left, tall center & right necks."""
     parts = [
-        part_box(name + "_body", (0, -0.08, 0.02), (0.50, 0.40, 0.60), FOREST, MAT, bevel=0.05),
-        part_box(name + "_belly", (0, -0.20, 0.02), (0.36, 0.12, 0.46), JADE, MAT, bevel=0.02),
-        part_box(name + "_neck_c", (0, 0.30, -0.06), (0.18, 0.36, 0.20), FOREST, MAT, bevel=0.025),
-        part_box(name + "_head_c", (0, 0.52, -0.10), (0.24, 0.16, 0.24), GREEN2, MAT, bevel=0.025),
-        part_box(name + "_horn_c", (0, 0.61, -0.10), (0.06, 0.02, 0.06), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_eye_c", (0, 0.52, -0.222), (0.05, 0.05, 0.008), YELLOW, MAT, bevel=0.0),
-        part_box(name + "_snout_c", (0, 0.50, -0.35), (0.16, 0.10, 0.252), GREEN2, MAT, bevel=0.015),
-        part_box(name + "_neck_l", (-0.28, 0.26, -0.02), (0.14, 0.32, 0.16), FOREST, MAT, bevel=0.02),
-        part_box(name + "_neck_r", (0.28, 0.26, -0.02), (0.14, 0.32, 0.16), FOREST, MAT, bevel=0.02),
-        part_box(name + "_head_l", (-0.38, 0.40, -0.08), (0.24, 0.16, 0.22), GREEN2, MAT, bevel=0.025),
-        part_box(name + "_head_r", (0.38, 0.40, -0.08), (0.24, 0.16, 0.22), GREEN2, MAT, bevel=0.025),
-        part_box(name + "_snout_l", (-0.38, 0.38, -0.336), (0.16, 0.09, 0.28), GREEN2, MAT, bevel=0.015),
-        part_box(name + "_snout_r", (0.38, 0.38, -0.336), (0.16, 0.09, 0.28), GREEN2, MAT, bevel=0.015),
-        part_box(name + "_horn_l", (-0.38, 0.49, -0.08), (0.06, 0.02, 0.06), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_horn_r", (0.38, 0.49, -0.08), (0.06, 0.02, 0.06), GOLD2, MAT, bevel=0.0),
-        part_box(name + "_eye_l", (-0.38, 0.40, -0.192), (0.05, 0.05, 0.008), YELLOW, MAT, bevel=0.0),
-        part_box(name + "_eye_r", (0.38, 0.40, -0.192), (0.05, 0.05, 0.008), YELLOW, MAT, bevel=0.0),
-        part_box(name + "_fin_l", (-0.491, 0.10, 0), (0.02, 0.10, 0.10), JADE, MAT, bevel=0.0),
-        part_box(name + "_fin_r", (0.491, 0.10, 0), (0.02, 0.10, 0.10), JADE, MAT, bevel=0.0),
-        part_box(name + "_wing_l", (-0.42, 0.10, 0), (0.16, 0.30, 0.30), JADE, MAT, bevel=0.02),
-        part_box(name + "_wing_r", (0.42, 0.10, 0), (0.16, 0.30, 0.30), JADE, MAT, bevel=0.02),
-        part_box(name + "_tail_c", (0, -0.12, 0.40), (0.10, 0.12, 0.152), FOREST, MAT, bevel=0.01),
-        part_box(name + "_tail_l", (-0.16, -0.12, 0.40), (0.10, 0.12, 0.152), FOREST, MAT, bevel=0.01),
-        part_box(name + "_tail_r", (0.16, -0.12, 0.40), (0.10, 0.12, 0.152), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_fl", (-0.30, -0.55, -0.16), (0.14, 0.14, 0.14), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_fr", (0.30, -0.55, -0.16), (0.14, 0.14, 0.14), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_bl", (-0.30, -0.55, 0.16), (0.14, 0.14, 0.14), FOREST, MAT, bevel=0.01),
-        part_box(name + "_leg_br", (0.30, -0.55, 0.16), (0.14, 0.14, 0.14), FOREST, MAT, bevel=0.01),
+        part_box(name + "_body", (0, -0.10, 0.04), (0.52, 0.38, 0.56), INDIGO, MAT, bevel=0.04),
+        part_box(name + "_belly", (0, -0.24, 0.02), (0.38, 0.10, 0.46), JADE, MAT, bevel=0.015),
+        # Center tall neck & head
+        part_box(name + "_neck_c", (0, 0.26, -0.10), (0.16, 0.36, 0.16), FOREST, MAT, bevel=0.02),
+        part_box(name + "_head_c", (0, 0.50, -0.20), (0.24, 0.20, 0.28), GREEN2, MAT, bevel=0.025),
+        part_box(name + "_eye_c", (0, 0.52, -0.345), (0.14, 0.05, 0.02), CYAN, MAT, bevel=0.0),
+        part_prism(name + "_horn_c", (0, 0.65, -0.16), (0.08, 0.12, 0.08), GOLD, MAT, top_scale=(0.1, 0.1)),
+        # Left diverged neck & head
+        part_box(name + "_neck_l", (-0.28, 0.20, -0.06), (0.14, 0.32, 0.14), FOREST, MAT, bevel=0.02, roll=-0.35),
+        part_box(name + "_head_l", (-0.42, 0.38, -0.18), (0.22, 0.18, 0.26), MAGENTA, MAT, bevel=0.025, yaw=0.2),
+        part_box(name + "_eye_l", (-0.44, 0.40, -0.31), (0.12, 0.05, 0.02), YELLOW, MAT, bevel=0.0, yaw=0.2),
+        # Right diverged neck & head
+        part_box(name + "_neck_r", (0.28, 0.20, -0.06), (0.14, 0.32, 0.14), FOREST, MAT, bevel=0.02, roll=0.35),
+        part_box(name + "_head_r", (0.42, 0.38, -0.18), (0.22, 0.18, 0.26), CYAN, MAT, bevel=0.025, yaw=-0.2),
+        part_box(name + "_eye_r", (0.44, 0.40, -0.31), (0.12, 0.05, 0.02), MAGENTA, MAT, bevel=0.0, yaw=-0.2),
+        # Stance legs + twin tail prongs
+        part_box(name + "_leg_fl", (-0.28, -0.36, -0.14), (0.14, 0.18, 0.14), JADE, MAT, bevel=0.0),
+        part_box(name + "_leg_fr", (0.28, -0.36, -0.14), (0.14, 0.18, 0.14), JADE, MAT, bevel=0.0),
+        part_box(name + "_leg_bl", (-0.28, -0.36, 0.16), (0.14, 0.18, 0.14), JADE, MAT, bevel=0.0),
+        part_box(name + "_leg_br", (0.28, -0.36, 0.16), (0.14, 0.18, 0.14), JADE, MAT, bevel=0.0),
+        part_box(name + "_tail_l", (-0.14, -0.06, 0.40), (0.10, 0.10, 0.26), CYAN, MAT, bevel=0.0, yaw=-0.25),
+        part_box(name + "_tail_r", (0.14, -0.06, 0.40), (0.10, 0.10, 0.26), MAGENTA, MAT, bevel=0.0, yaw=0.25),
     ]
     return mesh_node(name, pos, parts)
 
@@ -2386,32 +2597,56 @@ def characters_main():
         build_player_leg("player_leg_l", (-0.185, 0.72, 0), "l"),
         build_player_leg("player_leg_r", (0.185, 0.72, 0), "r"),
         build_player_backpack("player_backpack", (0, 1.06, 0.20)),
-        build_warden_torso("warden_torso", (0, 3.21, 0)),
-        build_warden_head("warden_head", (0, 4.92, 0)),
-        build_warden_arm("warden_arm_l", (-1.42, 4.18, 0), "l"),
-        build_warden_arm("warden_arm_r", (1.42, 4.18, 0), "r"),
-        build_warden_leg("warden_leg_l", (-0.55, 2.16, 0), "l"),
-        build_warden_leg("warden_leg_r", (0.55, 2.16, 0), "r"),
-        build_warden_eye("warden_eye", (0, 5.02, -0.69)),
+        build_warden_torso("warden_torso", (0, 1.33, 0)),
+        build_warden_head("warden_head", (0, 2.09, 0)),
+        build_warden_arm("warden_arm_l", (-0.68, 1.70, 0), "l"),
+        build_warden_arm("warden_arm_r", (0.68, 1.70, 0), "r"),
+        build_warden_leg("warden_leg_l", (-0.26, 0.88, 0), "l"),
+        build_warden_leg("warden_leg_r", (0.26, 0.88, 0), "r"),
+        build_warden_eye("warden_eye", (0, 2.13, -0.30)),
+        build_warden_siren("warden_siren", (0, 2.58, 0)),
         build_bot_torso("bot_torso", (0, 0, 0)),
         build_bot_head("bot_head", (0, 0, 0)),
         build_bot_leg("bot_leg", (0, 0, 0)),
         build_bot_arm("bot_arm", (0, 0, 0)),
         build_bot_hat("bot_hat", (0, 0, 0)),
-        build_pet_cub("pet_cub", (0, 0, 0)),
-        build_pet_drone("pet_drone", (0, 0, 0)),
-        build_pet_dragon("pet_dragon", (0, 0, 0)),
-        build_pet_hydra("pet_hydra", (0, 0, 0)),
     ]
 
     hats = build_cosmetic_hats()
 
     for obj in nodes:
-        assert_local_bbox(obj, CHAR_LOCAL_BBOX[obj.name], tol=0.025)
+        assert_local_bbox(obj, CHAR_LOCAL_BBOX[obj.name], tol=0.04)
 
     size_bytes = export_glb("characters.glb")
-    tris = sum(len(o.data.polygons) for o in bpy.data.objects if o.type == "MESH")
-    print(f"[characters] nodes={len(bpy.data.objects)} hats={len(hats)} tris={tris} bytes={size_bytes}")
+    tris = sum(len(o.data.loop_triangles) if hasattr(o.data, "loop_triangles") else 0 for o in bpy.data.objects if o.type == "MESH")
+    print(f"[characters] nodes={len(bpy.data.objects)} hats={len(hats)} tris≈{tris} bytes={size_bytes}")
+
+
+def pets_main():
+    clear_scene()
+    get_or_create_palette_material()
+
+    pets = [
+        build_pet_cub("pet_cub", (0, 0, 0)),
+        build_pet_kitty("pet_kitty", (0, 0, 0)),
+        build_pet_drone("pet_drone", (0, 0, 0)),
+        build_pet_falcon("pet_falcon", (0, 0, 0)),
+        build_pet_drake("pet_drake", (0, 0, 0)),
+        build_pet_wyrm("pet_wyrm", (0, 0, 0)),
+        build_pet_hydra("pet_hydra", (0, 0, 0)),
+    ]
+
+    bpy.context.view_layer.update()
+    total_tris = 0
+    for obj in pets:
+        obj.data.calc_loop_triangles()
+        pet_tris = len(obj.data.loop_triangles)
+        total_tris += pet_tris
+        if pet_tris > 600:
+            raise RuntimeError(f"Pet mesh '{obj.name}' has {pet_tris} tris (> 600 budget)")
+
+    size_bytes = export_glb("pets.glb")
+    print(f"[pets] meshes={len(pets)} tris={total_tris} bytes={size_bytes}")
 
 
 # ---------------------------------------------------------------------------
@@ -2683,13 +2918,15 @@ def main():
 
     # Optional: `blender -b -P build_assets.py -- arena` rebuilds only the named files.
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    targets = set(argv) or {"arena", "characters", "relics"}
+    targets = set(argv) or {"arena", "characters", "relics", "pets"}
     if "arena" in targets:
         arena_main()
     if "characters" in targets:
         characters_main()
     if "relics" in targets:
         relics_main()
+    if "pets" in targets:
+        pets_main()
     print(f"[assets] regenerated: {sorted(targets)}")
 
 

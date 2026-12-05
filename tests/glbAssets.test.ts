@@ -67,7 +67,7 @@ describe('Blender Draco GLB Exports & Node Contract', () => {
     expect(names.has('rival_base_vip')).toBe(true);
   });
 
-  it('characters.glb and relics.glb use Draco and match all entity/loot mesh names', () => {
+  it('characters.glb, pets.glb and relics.glb use Draco and match all entity/loot/pet mesh names', () => {
     const chars = parseGlbJson('public/assets/models/characters.glb');
     expect(chars.extensionsUsed).toContain('KHR_draco_mesh_compression');
     const charNames = new Set((chars.nodes ?? []).map((n) => n.name));
@@ -80,15 +80,27 @@ describe('Blender Draco GLB Exports & Node Contract', () => {
       'player_leg_r',
       'warden_torso',
       'warden_head',
+      'warden_siren',
       'bot_torso',
       'bot_head',
       'bot_leg',
-      'pet_cub',
-      'pet_drone',
-      'pet_dragon',
-      'pet_hydra',
     ]) {
       expect(charNames.has(req)).toBe(true);
+    }
+
+    const pets = parseGlbJson('public/assets/models/pets.glb');
+    expect(pets.extensionsUsed).toContain('KHR_draco_mesh_compression');
+    const petNames = new Set((pets.nodes ?? []).map((n) => n.name));
+    for (const req of [
+      'pet_cub',
+      'pet_kitty',
+      'pet_drone',
+      'pet_falcon',
+      'pet_drake',
+      'pet_wyrm',
+      'pet_hydra',
+    ]) {
+      expect(petNames.has(req)).toBe(true);
     }
 
     const relics = parseGlbJson('public/assets/models/relics.glb');
@@ -99,12 +111,18 @@ describe('Blender Draco GLB Exports & Node Contract', () => {
     }
   });
 
-  it('stays well under the 50,000 visible triangle performance budget', () => {
+  it('stays well under the per-GLB and arena triangle performance budgets', () => {
     const arenaTris = countTriangles(parseGlbJson('public/assets/models/arena.glb'));
     const charTris = countTriangles(parseGlbJson('public/assets/models/characters.glb'));
+    const petTris = countTriangles(parseGlbJson('public/assets/models/pets.glb'));
     const relicTris = countTriangles(parseGlbJson('public/assets/models/relics.glb'));
-    const totalTris = arenaTris + charTris + relicTris;
-    expect(totalTris).toBeGreaterThan(0);
-    expect(totalTris).toBeLessThan(50_000);
+    expect(arenaTris).toBeGreaterThan(0);
+    expect(charTris).toBeGreaterThan(0);
+    expect(petTris).toBeGreaterThan(0);
+    expect(relicTris).toBeGreaterThan(0);
+    expect(arenaTris).toBeLessThan(45_000);
+    expect(charTris).toBeLessThan(15_000);
+    expect(petTris).toBeLessThan(15_000);
+    expect(relicTris).toBeLessThan(50_000);
   });
 });

@@ -18,7 +18,7 @@ export interface CloudStorageAdapter {
 const SAVE_STORAGE_KEY = 'steal_dash_vault_tycoon_save_v1';
 const AUTO_SAVE_INTERVAL_MS = 30_000;
 
-export const CURRENT_SAVE_VERSION = 4;
+export const CURRENT_SAVE_VERSION = 5;
 
 function migrateQuests(rawQuests: unknown): QuestSaveState {
   const defaults = createDefaultSaveData().quests;
@@ -134,18 +134,36 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
       typeof obj.totalCashEarned === 'number' && Number.isFinite(obj.totalCashEarned)
         ? Math.max(0, obj.totalCashEarned)
         : 0,
+    coins: typeof obj.coins === 'number' && Number.isFinite(obj.coins) ? Math.max(0, Math.floor(obj.coins)) : 0,
+    diamonds:
+      typeof obj.diamonds === 'number' && Number.isFinite(obj.diamonds)
+        ? Math.max(0, Math.floor(obj.diamonds))
+        : 0,
+    vaultCapLevel:
+      typeof obj.vaultCapLevel === 'number' && Number.isFinite(obj.vaultCapLevel)
+        ? Math.max(0, Math.floor(obj.vaultCapLevel))
+        : 0,
     rebirths: typeof obj.rebirths === 'number' ? Math.max(0, Math.floor(obj.rebirths)) : 0,
     unlockedPads: cleanPads,
     pedestals: cleanPedestals,
     pets: Array.isArray(obj.pets)
       ? obj.pets
           .filter((p): p is NonNullable<typeof p> => Boolean(p && typeof p.uid === 'string' && typeof p.petId === 'string'))
-          .map((p) => ({
-            uid: p.uid,
-            petId: p.petId,
-            isGolden: Boolean(p.isGolden),
-            equipped: Boolean(p.equipped),
-          }))
+          .map((p) => {
+            const v =
+              p.variant === 'golden' || p.variant === 'diamond' || p.variant === 'rainbow'
+                ? p.variant
+                : p.isGolden
+                  ? ('golden' as const)
+                  : ('normal' as const);
+            return {
+              uid: p.uid,
+              petId: p.petId,
+              isGolden: Boolean(p.isGolden) || v !== 'normal',
+              variant: v,
+              equipped: Boolean(p.equipped),
+            };
+          })
       : [],
     unlockedGadgets: Array.isArray(obj.unlockedGadgets)
       ? obj.unlockedGadgets.filter((g): g is string => typeof g === 'string')
@@ -156,8 +174,30 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
     quests: migrateQuests(obj.quests),
     dailyChest: migrateDailyChest(obj.dailyChest),
     discoveredRelics: Array.from(discoveredSet),
+    blackMarket:
+      obj.blackMarket && typeof obj.blackMarket === 'object' && Array.isArray(obj.blackMarket.slots)
+        ? {
+            rotationIndex: Math.max(0, Math.floor(Number(obj.blackMarket.rotationIndex ?? 0))),
+            nextRefreshAt: Number(obj.blackMarket.nextRefreshAt ?? defaults.blackMarket.nextRefreshAt),
+            purchasedIndices: Array.isArray(obj.blackMarket.purchasedIndices)
+              ? obj.blackMarket.purchasedIndices.filter((n): n is number => typeof n === 'number')
+              : [],
+            slots: obj.blackMarket.slots.filter((s) => Boolean(s && typeof s.label === 'string')),
+          }
+        : defaults.blackMarket,
+    incubators: Array.isArray(obj.incubators)
+      ? obj.incubators.filter((i) => Boolean(i && typeof i.uid === 'string' && typeof i.readyAt === 'number'))
+      : [],
     settings: {
       muted: Boolean(obj.settings?.muted),
+      sfxVolume:
+        typeof obj.settings?.sfxVolume === 'number' && Number.isFinite(obj.settings.sfxVolume)
+          ? Math.max(0, Math.min(1, obj.settings.sfxVolume))
+          : 1.0,
+      musicVolume:
+        typeof obj.settings?.musicVolume === 'number' && Number.isFinite(obj.settings.musicVolume)
+          ? Math.max(0, Math.min(1, obj.settings.musicVolume))
+          : 0.75,
       quality: obj.settings?.quality === 'low' || obj.settings?.quality === 'high' ? obj.settings.quality : defaults.settings.quality,
       reduceFlashing: Boolean(obj.settings?.reduceFlashing),
     },

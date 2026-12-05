@@ -44,6 +44,9 @@ export interface GameEventMap {
   GADGET_USED: { gadgetId: GadgetId; position: WorldPoint };
   WARDEN_STATE_CHANGED: { state: 'PATROL' | 'ALERT' | 'CHASE' | 'RETURN'; position: WorldPoint };
   OFFLINE_EARNINGS_READY: { amount: number; elapsedSeconds: number };
+  COIN_COLLECTED: { amount: number; totalCoins: number; streak: number; isDiamond: boolean };
+  RAID_STARTED: { raiderName: string; relicName: string; slotIndex: number };
+  RAID_RESOLVED: { defended: boolean; raiderName: string; stolenBack: boolean; coinBonus: number };
   FLOATING_TEXT_REQUEST: {
     text: string;
     color: string;

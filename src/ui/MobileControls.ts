@@ -20,6 +20,8 @@ export class MobileControls {
   private activeLookPointer: number | null = null;
   private lastLookX = 0;
   private lastLookY = 0;
+  private pinchPointers = new Map<number, { x: number; y: number }>();
+  private prevPinchDist: number | null = null;
   private visible = false;
 
   constructor(root: HTMLElement, private input: InputManager) {
@@ -164,15 +166,34 @@ export class MobileControls {
 
   private bindLook(zone: HTMLElement): void {
     zone.addEventListener('pointerdown', (e) => {
-      if (this.activeLookPointer !== null) return;
       this.input.markTouchActive();
-      this.activeLookPointer = e.pointerId;
-      zone.setPointerCapture(e.pointerId);
-      this.lastLookX = e.clientX;
-      this.lastLookY = e.clientY;
+      this.pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pinchPointers.size === 2) {
+        const pts = Array.from(this.pinchPointers.values());
+        this.prevPinchDist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+      }
+      if (this.activeLookPointer === null) {
+        this.activeLookPointer = e.pointerId;
+        zone.setPointerCapture?.(e.pointerId);
+        this.lastLookX = e.clientX;
+        this.lastLookY = e.clientY;
+      }
     });
 
     zone.addEventListener('pointermove', (e) => {
+      if (this.pinchPointers.has(e.pointerId)) {
+        this.pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (this.pinchPointers.size >= 2 && this.prevPinchDist !== null) {
+        const pts = Array.from(this.pinchPointers.values());
+        const dist = Math.hypot(pts[0]!.x - pts[1]!.x, pts[0]!.y - pts[1]!.y);
+        const delta = (this.prevPinchDist - dist) * 0.035;
+        this.prevPinchDist = dist;
+        if (Math.abs(delta) > 0.001) {
+          this.input.addTouchZoomDelta(delta);
+        }
+        return;
+      }
       if (e.pointerId !== this.activeLookPointer) return;
       const dx = e.clientX - this.lastLookX;
       const dy = e.clientY - this.lastLookY;
@@ -182,8 +203,13 @@ export class MobileControls {
     });
 
     const resetLook = (e: PointerEvent) => {
-      if (e.pointerId !== this.activeLookPointer) return;
-      this.activeLookPointer = null;
+      this.pinchPointers.delete(e.pointerId);
+      if (this.pinchPointers.size < 2) {
+        this.prevPinchDist = null;
+      }
+      if (e.pointerId === this.activeLookPointer) {
+        this.activeLookPointer = null;
+      }
     };
 
     zone.addEventListener('pointerup', resetLook);

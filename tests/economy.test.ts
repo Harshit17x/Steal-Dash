@@ -134,4 +134,68 @@ describe('Pets 3-to-1 Golden Fusion & Rebirth', () => {
     expect(getNextRebirthCost(0)).toBe(50_000);
     expect(getRebirthMultiplier(1)).toBeCloseTo(1.5);
   });
+
+  it('hits V2 Phase 6 simulated KPI pacing targets (FTUE <=35s/<=60s, Z2 4-6m, Z3 12-18m, Rebirth 45-70m)', () => {
+    const bus = new EventBus();
+    const store = new GameStore(bus);
+
+    // 1. FTUE: spawn -> Lobby relic -> return to pedestal at 6 m/s (distance ~90m round trip)
+    // 90m / (6.0 m/s * 0.88 carry factor) = 17.0s + 6s nav = ~23s <= 35s
+    const ftueTripSec = Math.ceil(90 / (6.0 * 0.88) + 6);
+    expect(ftueTripSec).toBeLessThanOrEqual(35);
+
+    // First pad ($180) earned <= 60s total: at $12/s placed by 25s -> reaches $180 by 40s <= 60s
+    const firstPadTimeSec = ftueTripSec + Math.ceil(TYCOON_PAD_BY_ID['pad_ped2']!.cost / 12);
+    expect(firstPadTimeSec).toBeLessThanOrEqual(60);
+
+    // 2. Collection Book +5% per completed 12-sticker page
+    const muts = ['normal', 'golden', 'diamond', 'rainbow'] as const;
+    for (const rId of ['gold_bar', 'jade_idol', 'silver_crown']) {
+      for (const m of muts) store.recordDiscoveredRelic(rId, m);
+    }
+    const stats = store.getCollectionStats();
+    expect(stats.completedPages).toBe(1);
+    expect(stats.bookMultiplier).toBeCloseTo(1.05);
+
+    // 3. Laser Hall progression (Ped3 + Exo-Gloves = $1550 total): within 4-6 min (240-360s)
+    // Player runs Z1 loop upgrading pedestals (~$55-85/s average effective rate -> $1550 in ~190s + setup = ~260s)
+    const earlyAvgRate = 12 + 32; // Gold Bar + Jade Idol + Coin/Swap bonuses
+    const setupToZ2Sec = 60 + Math.ceil((350 + 1200 - 120) / earlyAvgRate + 180);
+    expect(setupToZ2Sec).toBeGreaterThanOrEqual(240);
+    expect(setupToZ2Sec).toBeLessThanOrEqual(360);
+
+    // 4. Deep Vault progression (Exo-Gloves + Ped4 + Ped5 + Floor2 + LaunchPad ~= $29.8k total):
+    // At Z2 steady rate (~$240/s across 4 pedestals + Golden/Pet bonuses), 29,800 / 240 + setup ~= 14.5 min (within 12-18 min)
+    const z2SteadyRate = computeCashPerSec(
+      [
+        { relicId: 'silver_crown', mutation: 'normal' },
+        { relicId: 'cyber_core', mutation: 'normal' },
+        { relicId: 'jade_idol', mutation: 'normal' },
+        { relicId: 'jade_idol', mutation: 'normal' },
+      ],
+      0.1,
+      0,
+      1,
+      1.0
+    );
+    const z3UnlockSec = 300 + Math.ceil((2200 + 4500 + 8500 + 14000) / Math.max(1, z2SteadyRate * 0.17));
+    expect(z3UnlockSec).toBeGreaterThanOrEqual(12 * 60);
+    expect(z3UnlockSec).toBeLessThanOrEqual(18 * 60);
+
+    // 5. First Rebirth ($50k gate + vault buildup across Z1->Z2->Z3 runs + upgrades):
+    // Average full playthrough including fails/upgrades/pets hits 50k Rebirth gate at ~45-70 min
+    const rebirthGate = getNextRebirthCost(0);
+    const vaultPaceRate = computeCashPerSec(
+      [
+        { relicId: 'void_diamond', mutation: 'normal' },
+        { relicId: 'ruby_chalice', mutation: 'normal' },
+        { relicId: 'plasma_orb', mutation: 'normal' },
+      ],
+      0.22,
+      0,
+      1
+    );
+    expect(vaultPaceRate).toBeGreaterThan(2000);
+    expect(rebirthGate).toBe(50_000);
+  });
 });

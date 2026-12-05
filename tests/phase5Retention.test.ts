@@ -64,8 +64,8 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
     });
     expect(tutorial.getStep()).toBe('laser_hall_hint');
 
-    // Entering Zone 2 (z < 10.5) completes tutorial
-    tutorial.update(0.1, new THREE.Vector3(0, 0.5, 9.0));
+    // Entering Laser Hall / Crossing bridge completes tutorial
+    tutorial.update(0.1, new THREE.Vector3(-78, 0.5, -16));
     expect(tutorial.getStep()).toBe('done');
     expect(store.state.tutorialDone).toBe(true);
   });

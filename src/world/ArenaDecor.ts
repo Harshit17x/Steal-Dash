@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GameStore } from '../state/GameStore';
+import type { ZoneId } from './LevelLoader';
 
 interface SignSpec {
   title: string;
@@ -16,36 +17,36 @@ const SIGN_SPECS: readonly SignSpec[] = [
   {
     title: 'THE LOBBY',
     subtitle: 'EASY · COMMON / UNCOMMON',
-    bg: '#2fa4ff',
+    bg: '#2fd6ff',
     accent: '#ffffff',
-    pos: [0, 6.25, 15.72],
+    pos: [-59.72, 6.05, 20.0],
     size: [5.0, 1.05],
-    rotY: 0,
+    rotY: Math.PI * 0.5,
   },
   {
     title: 'LASER HALL',
     subtitle: 'MEDIUM · RARE / EPIC',
     bg: '#ff3d9a',
     accent: '#ffe6ee',
-    pos: [0, 6.45, -4.78],
-    size: [6.8, 1.05],
+    pos: [-78.0, 6.25, -15.72],
+    size: [5.8, 1.05],
     rotY: 0,
   },
   {
     title: 'DEEP VAULT',
     subtitle: 'DANGER · LEGENDARY / MYTHIC',
-    bg: '#ffb020',
-    accent: '#5b21b6',
-    pos: [0, 6.85, -27.78],
-    size: [8.2, 1.08],
+    bg: '#ffc531',
+    accent: '#2b3a67',
+    pos: [0, 6.65, -29.72],
+    size: [6.4, 1.08],
     rotY: 0,
   },
   {
     title: 'YOUR BASE',
     subtitle: 'HOME PLAZA · SAFE',
-    bg: '#3ddc5f',
+    bg: '#5bd16a',
     accent: '#ffffff',
-    pos: [0, 2.55, 38.8],
+    pos: [0, 2.55, 42.8],
     size: [4.2, 0.9],
     rotY: 0,
   },
@@ -96,12 +97,13 @@ function createSignAtlasTexture(): THREE.CanvasTexture | null {
 export class ArenaDecor {
   readonly group = new THREE.Group();
   private alarmMesh: THREE.InstancedMesh | null = null;
+  private coinPilesMesh: THREE.InstancedMesh | null = null;
   private alarmMat: THREE.MeshStandardMaterial;
   private alarmPositions: THREE.Vector3[] = [
-    new THREE.Vector3(-10, 4.75, -36),
-    new THREE.Vector3(10, 4.75, -36),
-    new THREE.Vector3(-10, 4.75, -50),
-    new THREE.Vector3(10, 4.75, -50),
+    new THREE.Vector3(-14, 4.75, -43),
+    new THREE.Vector3(14, 4.75, -43),
+    new THREE.Vector3(-14, 4.75, -62),
+    new THREE.Vector3(14, 4.75, -62),
   ];
   private dummy = new THREE.Object3D();
   private readonly alarmBaseCol = new THREE.Color(0xb86e18);
@@ -186,16 +188,16 @@ export class ArenaDecor {
       metalness: 0.45,
     });
     const positions: Array<[number, number, number]> = [
-      [-19, 0, -32],
-      [19, 0, -32],
-      [-20, 0, -42],
-      [20, 0, -42],
-      [-19, 0, -53],
-      [19, 0, -53],
-      [-7.5, 0, -53.5],
-      [7.5, 0, -53.5],
-      [-5.5, 0.5, -45.5],
-      [5.5, 0.5, -45.5],
+      [-24, 0, -35],
+      [24, 0, -35],
+      [-25, 0, -50],
+      [25, 0, -50],
+      [-24, 0, -68],
+      [24, 0, -68],
+      [-7.5, 0, -66],
+      [7.5, 0, -66],
+      [-5.5, 0.5, -56],
+      [5.5, 0.5, -56],
     ];
     const inst = new THREE.InstancedMesh(merged, mat, positions.length);
     inst.name = 'arena_z3_coins';
@@ -208,6 +210,7 @@ export class ArenaDecor {
       inst.setMatrixAt(i, this.dummy.matrix);
     });
     inst.instanceMatrix.needsUpdate = true;
+    this.coinPilesMesh = inst;
     this.group.add(inst);
   }
 
@@ -227,8 +230,13 @@ export class ArenaDecor {
     this.update(0);
   }
 
-  update(dt: number): void {
+  update(dt: number, activeZones?: Record<ZoneId, boolean>): void {
+    const z3Active = !activeZones || activeZones.z3 !== false;
+    if (this.coinPilesMesh) this.coinPilesMesh.visible = z3Active;
     if (!this.alarmMesh) return;
+    this.alarmMesh.visible = z3Active;
+    if (!z3Active) return;
+
     this.elapsed += dt;
     const alerted = this.store.wardenState === 'ALERT' || this.store.wardenState === 'CHASE';
     const reduceFlashing = this.store.state.settings.reduceFlashing;

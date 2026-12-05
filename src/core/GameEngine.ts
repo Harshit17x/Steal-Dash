@@ -3,6 +3,80 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { EventBus } from './EventBus';
 import type { InputManager, InputSnapshot } from './InputManager';
+import type { AABB } from './Physics';
+
+export function raycastCollidersDistance(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  maxDist: number,
+  colliders: readonly AABB[]
+): number {
+  let closest = maxDist;
+  for (let i = 0; i < colliders.length; i++) {
+    const c = colliders[i]!;
+    if (c.enabled === false) continue;
+
+    let tmin = 0;
+    let tmax = closest;
+
+    if (Math.abs(dx) < 1e-8) {
+      if (ox < c.minX || ox > c.maxX) continue;
+    } else {
+      const inv = 1 / dx;
+      let t1 = (c.minX - ox) * inv;
+      let t2 = (c.maxX - ox) * inv;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+
+    if (Math.abs(dy) < 1e-8) {
+      if (oy < c.minY || oy > c.maxY) continue;
+    } else {
+      const inv = 1 / dy;
+      let t1 = (c.minY - oy) * inv;
+      let t2 = (c.maxY - oy) * inv;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+
+    if (Math.abs(dz) < 1e-8) {
+      if (oz < c.minZ || oz > c.maxZ) continue;
+    } else {
+      const inv = 1 / dz;
+      let t1 = (c.minZ - oz) * inv;
+      let t2 = (c.maxZ - oz) * inv;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) continue;
+    }
+
+    if (tmin > 0.05 && tmin < closest) {
+      closest = tmin;
+    }
+  }
+  return closest;
+}
 
 const IDLE_INPUT_SNAPSHOT: InputSnapshot = {
   moveX: 0,
@@ -76,6 +150,54 @@ export function computeTexelSnappedShadowTarget(
   return out;
 }
 
+export type AdaptiveQualityTier = 0 | 1 | 2 | 3 | 4;
+
+/**
+ * Automatic silent quality scaler:
+ * - If avg FPS < 50 for 3s -> step down: shadows off (1) -> DPR 1 (2) -> particles 0.5x (3) -> decor hidden (4).
+ * - If avg FPS > 58 for 20s -> step back up one tier cleanly.
+ */
+export class AdaptiveQualityController {
+  private tier: AdaptiveQualityTier = 0;
+  private lowFpsSec = 0;
+  private highFpsSec = 0;
+
+  getTier(): AdaptiveQualityTier {
+    return this.tier;
+  }
+
+  reset(): void {
+    this.tier = 0;
+    this.lowFpsSec = 0;
+    this.highFpsSec = 0;
+  }
+
+  update(avgFps: number, dt: number): { changed: boolean; tier: AdaptiveQualityTier } {
+    if (dt <= 0) return { changed: false, tier: this.tier };
+    if (avgFps < 50) {
+      this.highFpsSec = 0;
+      this.lowFpsSec += dt;
+      if (this.lowFpsSec >= 3.0 && this.tier < 4) {
+        this.lowFpsSec = 0;
+        this.tier = (this.tier + 1) as AdaptiveQualityTier;
+        return { changed: true, tier: this.tier };
+      }
+    } else if (avgFps > 58 && this.tier > 0) {
+      this.lowFpsSec = 0;
+      this.highFpsSec += dt;
+      if (this.highFpsSec >= 20.0) {
+        this.highFpsSec = 0;
+        this.tier = (this.tier - 1) as AdaptiveQualityTier;
+        return { changed: true, tier: this.tier };
+      }
+    } else {
+      this.lowFpsSec = Math.max(0, this.lowFpsSec - dt * 0.5);
+      this.highFpsSec = Math.max(0, this.highFpsSec - dt * 0.5);
+    }
+    return { changed: false, tier: this.tier };
+  }
+}
+
 export interface EngineMetrics {
   fps: number;
   drawCalls: number;
@@ -122,23 +244,34 @@ export class GameEngine {
   private fpsAccum = 0;
   private fpsFrames = 0;
   private currentFps = 60;
+  private readonly adaptiveQuality = new AdaptiveQualityController();
+  private onAdaptiveParticleScale?: (scale: number) => void;
+  private onAdaptiveDecorVisible?: (visible: boolean) => void;
 
   // Third-person camera orbit
-  private camYaw = 0;
-  private camPitch = 0.36;
-  private camDistance = 8.6;
-  private camTarget = new THREE.Vector3(0, 1.5, 22.8);
-  private camLookSmooth = new THREE.Vector3(0, 1.5, 22.8);
+  private camYaw = -1.5;
+  private camPitch = 0.45;
+  private camDistance = 11.0;
+  private currentCamDistance = 11.0;
+  private camTarget = new THREE.Vector3(-38, 1.4, -4);
+  private camLookSmooth = new THREE.Vector3(-38, 1.4, -4);
+  private camLookAheadTarget = new THREE.Vector3();
+  private camLookAheadSmooth = new THREE.Vector3();
+  private staticColliders: readonly AABB[] = [];
+  private manualCamIdleTimer = 0;
+  private autoFollowEnabled = false;
+  private playerYawTarget = -1.5;
+  private playerMoving = false;
 
   private introSwoopActive = false;
   private introSwoopElapsed = 0;
   private introSwoopDuration = 2.0;
-  private introSwoopFrom = new THREE.Vector3(0, 9.5, -44);
+  private introSwoopFrom = new THREE.Vector3(0, 22, -64);
 
   private shakeIntensity = 0;
   private shakeTimer = 0;
   private shakeDuration = 0.28;
-  private baseFov = 56;
+  private baseFov = 62;
   private fovOffset = 0;
   private dashFovTimer = 0;
   private slowMoScale = 1.0;
@@ -185,7 +318,7 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoft was removed in r187 (it silently fell back to PCF)
 
     // Sky dome: bright daytime gradient with warm sun glow.
     const skyGeo = new THREE.SphereGeometry(140, 24, 12);
@@ -297,29 +430,75 @@ export class GameEngine {
 
   applyQualitySettings(quality: 'low' | 'high'): void {
     this.quality = quality;
+    this.adaptiveQuality.reset();
+    this.applyEffectiveQualityState();
+  }
+
+  setAdaptiveCallbacks(opts: {
+    onParticleScale?: (scale: number) => void;
+    onDecorVisible?: (visible: boolean) => void;
+  }): void {
+    this.onAdaptiveParticleScale = opts.onParticleScale;
+    this.onAdaptiveDecorVisible = opts.onDecorVisible;
+    this.applyEffectiveQualityState();
+  }
+
+  getAdaptiveQualityTier(): AdaptiveQualityTier {
+    return this.adaptiveQuality.getTier();
+  }
+
+  private applyEffectiveQualityState(): void {
+    const tier = this.adaptiveQuality.getTier();
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     const rawDpr = window.devicePixelRatio || 1;
-    const dpr = quality === 'low' || isMobile ? 1 : Math.min(rawDpr, 1.75);
-    this.renderer.setPixelRatio(dpr);
+    const baseDpr = this.quality === 'low' || isMobile ? 1 : Math.min(rawDpr, 1.75);
+    const effectiveDpr = tier >= 2 ? 1 : baseDpr;
+    this.renderer.setPixelRatio(effectiveDpr);
 
-    const shadowsEnabled = quality === 'high' && !isMobile;
+    const shadowsEnabled = this.quality === 'high' && !isMobile && tier < 1;
     this.renderer.shadowMap.enabled = shadowsEnabled;
     this.dirLight.castShadow = shadowsEnabled;
     this.scene.environmentIntensity = 0.12;
+
+    this.onAdaptiveParticleScale?.(tier >= 3 ? 0.5 : 1.0);
+    this.onAdaptiveDecorVisible?.(tier < 4);
   }
 
   setTitleMode(enabled: boolean): void {
     this.titleMode = enabled;
     if (enabled) {
       this.camDistance = 15.2;
+      this.currentCamDistance = 15.2;
       this.camPitch = 0.42;
       this.camYaw = 0.45;
-      this.setCameraTarget(0, 1.2, 20.0, true);
+      this.setCameraTarget(0, 2.0, 12.0, true);
     } else {
-      this.camDistance = 8.6;
-      this.camPitch = 0.36;
-      this.camYaw = 0;
+      this.camDistance = 11.0;
+      this.currentCamDistance = 11.0;
+      this.camPitch = 0.45;
+      this.camYaw = -1.5;
     }
+  }
+
+  setStaticColliders(colliders: readonly AABB[]): void {
+    this.staticColliders = colliders;
+  }
+
+  setAutoFollow(enabled: boolean): void {
+    this.autoFollowEnabled = enabled;
+  }
+
+  setPlayerMoveContext(yaw: number, isMoving: boolean): void {
+    this.playerYawTarget = yaw;
+    this.playerMoving = isMoving;
+  }
+
+  getCameraPosition(out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(this.camera.position);
+  }
+
+  setCameraYaw(yaw: number): void {
+    this.camYaw = yaw;
   }
 
   isTitleMode(): boolean {
@@ -456,10 +635,24 @@ export class GameEngine {
     return this.camYaw;
   }
 
-  setCameraTarget(x: number, y: number, z: number, snap = false): void {
-    this.camTarget.set(x, y + 1.45, z);
+  setCameraTarget(
+    x: number,
+    y: number,
+    z: number,
+    snap = false,
+    moveVelX = 0,
+    moveVelZ = 0
+  ): void {
+    this.camTarget.set(x, y + 1.4, z);
+    const speed = Math.hypot(moveVelX, moveVelZ);
+    if (speed > 0.35) {
+      this.camLookAheadTarget.set((moveVelX / speed) * 1.5, 0, (moveVelZ / speed) * 1.5);
+    } else {
+      this.camLookAheadTarget.set(0, 0, 0);
+    }
     if (snap) {
       this.camLookSmooth.copy(this.camTarget);
+      this.camLookAheadSmooth.copy(this.camLookAheadTarget);
     }
   }
 
@@ -596,6 +789,13 @@ export class GameEngine {
       this.fpsFrames = 0;
     }
 
+    if (!this.isSimulationPaused() && !this.titleMode) {
+      const res = this.adaptiveQuality.update(this.currentFps, clampedDt);
+      if (res.changed) {
+        this.applyEffectiveQualityState();
+      }
+    }
+
     if (this.adPaused) {
       return;
     }
@@ -615,7 +815,7 @@ export class GameEngine {
         const rawSnapshot = this.input.poll();
         const snapshot = this.titleMode ? IDLE_INPUT_SNAPSHOT : rawSnapshot;
         if (!this.titleMode) {
-          this.updateCameraAngles(snapshot);
+          this.updateCameraAngles(snapshot, FIXED_DT);
         }
         this.simTime += FIXED_DT;
         this.callbacks.onFixedTick(FIXED_DT, snapshot, this.simTime);
@@ -744,27 +944,82 @@ export class GameEngine {
     }
   }
 
-  private updateCameraAngles(input: InputSnapshot): void {
+  private updateCameraAngles(input: InputSnapshot, dt: number): void {
+    const manualMoved =
+      Math.abs(input.cameraYawDelta) > 1e-4 ||
+      Math.abs(input.cameraPitchDelta) > 1e-4 ||
+      Math.abs(input.cameraZoomDelta) > 1e-4;
+    if (manualMoved) {
+      this.manualCamIdleTimer = 0;
+    } else {
+      this.manualCamIdleTimer += dt;
+    }
+
     this.camYaw += input.cameraYawDelta;
-    this.camPitch = Math.max(0.16, Math.min(1.12, this.camPitch + input.cameraPitchDelta));
-    this.camDistance = Math.max(6.5, Math.min(15.5, this.camDistance + input.cameraZoomDelta));
+    this.camPitch = Math.max(0.15, Math.min(1.2, this.camPitch + input.cameraPitchDelta));
+    this.camDistance = Math.max(7.0, Math.min(18.0, this.camDistance + input.cameraZoomDelta));
+
+    if (
+      (this.autoFollowEnabled || this.input.isTouchMode()) &&
+      this.manualCamIdleTimer >= 1.5 &&
+      this.playerMoving &&
+      !manualMoved
+    ) {
+      let diff = this.playerYawTarget - this.camYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const maxStep = 3.0 * dt;
+      if (Math.abs(diff) <= maxStep) {
+        this.camYaw = this.playerYawTarget;
+      } else {
+        this.camYaw += Math.sign(diff) * maxStep;
+      }
+    }
   }
 
   private updateCameraTransform(dt: number): void {
     if (this.titleMode) {
       this.camYaw += dt * 0.14;
       this.camTarget.set(0, 1.8, 19.5);
+      this.camLookAheadTarget.set(0, 0, 0);
     }
     const lerpAlpha = 1 - Math.exp(-12 * dt);
     this.camLookSmooth.lerp(this.camTarget, lerpAlpha);
+    this.camLookAheadSmooth.lerp(this.camLookAheadTarget, 1 - Math.exp(-6 * dt));
 
-    const horiz = Math.cos(this.camPitch) * this.camDistance;
-    const vert = Math.sin(this.camPitch) * this.camDistance;
+    const lookPos = this.lookPosTmp.copy(this.camLookSmooth).add(this.camLookAheadSmooth);
 
-    let camX = this.camLookSmooth.x + Math.sin(this.camYaw) * horiz;
-    let camY = Math.max(1.0, this.camLookSmooth.y + vert);
-    let camZ = this.camLookSmooth.z + Math.cos(this.camYaw) * horiz;
-    const lookPos = this.lookPosTmp.copy(this.camLookSmooth);
+    const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
+    const dirY = Math.sin(this.camPitch);
+    const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
+
+    let safeDistance = this.camDistance;
+    if (!this.titleMode && this.staticColliders.length > 0) {
+      const hitDist = raycastCollidersDistance(
+        lookPos.x,
+        lookPos.y,
+        lookPos.z,
+        dirX,
+        dirY,
+        dirZ,
+        this.camDistance,
+        this.staticColliders
+      );
+      if (hitDist < this.camDistance) {
+        safeDistance = Math.max(2.0, hitDist - 0.3);
+      }
+    }
+
+    if (safeDistance < this.currentCamDistance) {
+      this.currentCamDistance = safeDistance;
+    } else if (safeDistance > this.currentCamDistance) {
+      const recoverRate = Math.max(4.0, (this.camDistance - 2.0) / 0.25);
+      this.currentCamDistance = Math.min(safeDistance, this.currentCamDistance + recoverRate * dt);
+    }
+
+    let camX = lookPos.x + dirX * this.currentCamDistance;
+    let camY = Math.max(0.65, lookPos.y + dirY * this.currentCamDistance);
+    let camZ = lookPos.z + dirZ * this.currentCamDistance;
 
     if (this.introSwoopActive && !this.titleMode) {
       this.introSwoopElapsed += dt;

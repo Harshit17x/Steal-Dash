@@ -68,6 +68,8 @@ export class TycoonSystem {
   constructor(private store: GameStore, private bus: EventBus) {
     this.group.name = 'tycoon_root';
     this.bus.on('REBIRTH_TRIGGERED', () => this.syncStateToWorld(false));
+    this.bus.on('RAID_STARTED', () => this.syncStateToWorld(false));
+    this.bus.on('RAID_RESOLVED', () => this.syncStateToWorld(false));
   }
 
   init(

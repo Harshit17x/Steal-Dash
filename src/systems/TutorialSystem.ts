@@ -137,14 +137,14 @@ export class TutorialSystem {
     if (this.step === 'done') return null;
     if (this.step === 'swoop' || this.step === 'grab_gold_bar') {
       return {
-        label: 'TUTORIAL 1/4 · GRAB THE GOLD BAR!',
+        label: 'Grab the glowing relic!',
         progress: 0.15,
         text: 'ZONE 1',
       };
     }
     if (this.step === 'return_home') {
       return {
-        label: 'TUTORIAL 2/4 · BRING IT HOME!',
+        label: 'Carry relic home!',
         progress: 0.45,
         text: 'PEDESTAL 1',
       };
@@ -152,13 +152,13 @@ export class TutorialSystem {
     if (this.step === 'buy_pad_2') {
       const cost = TYCOON_PAD_BY_ID['pad_ped2']?.cost ?? 180;
       return {
-        label: `TUTORIAL 3/4 · BUY PEDESTAL #2 ($${cost})`,
+        label: `Buy Pedestal #2 ($${cost})!`,
         progress: Math.max(0, Math.min(1, this.store.state.cash / cost)),
         text: `$${Math.min(cost, Math.floor(this.store.state.cash))}/$${cost}`,
       };
     }
     return {
-      label: 'TUTORIAL 4/4 · GO DEEPER → LASER HALL!',
+      label: 'Enter Laser Hall!',
       progress: 0.9,
       text: 'ZONE 2',
     };
@@ -179,7 +179,7 @@ export class TutorialSystem {
       }
     } else if (this.step === 'laser_hall_hint') {
       this.hintTimer += dt;
-      if (this.hintTimer >= 6.5 || playerPos.z < 10.5) {
+      if (this.hintTimer >= 6.5 || playerPos.z < -12 || playerPos.x < -74) {
         this.completeTutorial();
         return;
       }

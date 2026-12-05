@@ -1,6 +1,7 @@
 import type { Rarity } from './lootConfig';
 
 export type EggTierId = 'common' | 'rare' | 'mythic';
+export type PetVariant = 'normal' | 'golden' | 'diamond' | 'rainbow';
 
 export interface PetConfig {
   id: string;
@@ -9,6 +10,12 @@ export interface PetConfig {
   meshName: string;
   incomeBonus: number; // e.g. 0.08 = +8%
   speedBonus: number;  // e.g. 0.04 = +4%
+  perkLabel: string;
+  magnetBonus?: number;
+  jumpBonus?: number;
+  carryBonus?: number;
+  wardenStealth?: number;
+  relicRadar?: boolean;
   accentColor: string;
 }
 
@@ -24,6 +31,21 @@ export const MAX_EQUIPPED_PETS = 3;
 export const GOLDEN_FUSION_COST_COUNT = 3;
 export const GOLDEN_PET_MULTIPLIER = 2;
 
+export const VARIANT_MULTIPLIER: Record<PetVariant, number> = {
+  normal: 1,
+  golden: 2,
+  diamond: 2.5,
+  rainbow: 3.5,
+};
+
+export function rollPetVariant(rng: () => number = Math.random): PetVariant {
+  const r = rng();
+  if (r < 0.015) return 'rainbow';
+  if (r < 0.055) return 'diamond';
+  if (r < 0.14) return 'golden';
+  return 'normal';
+}
+
 export const PETS: readonly PetConfig[] = [
   {
     id: 'blocky_pup',
@@ -32,15 +54,18 @@ export const PETS: readonly PetConfig[] = [
     meshName: 'pet_cub',
     incomeBonus: 0.08,
     speedBonus: 0.04,
+    perkLabel: '+Coin Magnet Radius',
+    magnetBonus: 2.0,
     accentColor: '#fb923c',
   },
   {
     id: 'mint_kitty',
     name: 'Mint Kitty',
     rarity: 'uncommon',
-    meshName: 'pet_cub',
+    meshName: 'pet_kitty',
     incomeBonus: 0.14,
-    speedBonus: 0.06,
+    speedBonus: 0.05,
+    perkLabel: '+5% Walk Speed',
     accentColor: '#34d399',
   },
   {
@@ -50,33 +75,41 @@ export const PETS: readonly PetConfig[] = [
     meshName: 'pet_drone',
     incomeBonus: 0.22,
     speedBonus: 0.08,
+    perkLabel: 'Relic Finder Arrow',
+    relicRadar: true,
     accentColor: '#06b6d4',
   },
   {
     id: 'cyber_falcon',
     name: 'Cyber Falcon',
     rarity: 'epic',
-    meshName: 'pet_drone',
+    meshName: 'pet_falcon',
     incomeBonus: 0.35,
     speedBonus: 0.11,
+    perkLabel: '+12% Jump Reach',
+    jumpBonus: 0.12,
     accentColor: '#a855f7',
   },
   {
     id: 'ember_drake',
     name: 'Ember Drake',
     rarity: 'legendary',
-    meshName: 'pet_dragon',
+    meshName: 'pet_drake',
     incomeBonus: 0.55,
     speedBonus: 0.14,
+    perkLabel: '+20% Carry Strength',
+    carryBonus: 0.20,
     accentColor: '#ef4444',
   },
   {
     id: 'void_wyrm',
     name: 'Void Wyrm',
     rarity: 'legendary',
-    meshName: 'pet_dragon',
+    meshName: 'pet_wyrm',
     incomeBonus: 0.75,
     speedBonus: 0.16,
+    perkLabel: '-25% Warden Range',
+    wardenStealth: 0.25,
     accentColor: '#f43f5e',
   },
   {
@@ -86,6 +119,7 @@ export const PETS: readonly PetConfig[] = [
     meshName: 'pet_hydra',
     incomeBonus: 1.30,
     speedBonus: 0.22,
+    perkLabel: '+130% Cash/s Boost',
     accentColor: '#c026d3',
   },
 ];

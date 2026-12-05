@@ -1,8 +1,8 @@
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
-import type { MutationType } from '../data/lootConfig';
+import { RELICS, type MutationType } from '../data/lootConfig';
 import type { GadgetId } from '../data/gadgetConfig';
-import { MAX_EQUIPPED_PETS } from '../data/petConfig';
+import { MAX_EQUIPPED_PETS, type EggTierId, type PetVariant } from '../data/petConfig';
 
 export interface CosmeticSaveState {
   shirtId: string;
@@ -23,11 +23,55 @@ export interface DailyChestSaveState {
   streak: number;
 }
 
+export interface BlackMarketSlot {
+  slotIndex: number;
+  kind: 'egg' | 'cosmetic' | 'voucher' | 'mystery';
+  label: string;
+  currency: 'coins' | 'cash' | 'diamonds';
+  cost: number;
+  payloadId: string;
+  isLegendary: boolean;
+}
+
+export interface BlackMarketSaveState {
+  rotationIndex: number;
+  nextRefreshAt: number;
+  purchasedIndices: number[];
+  slots: BlackMarketSlot[];
+}
+
+export interface IncubatorEggState {
+  uid: string;
+  tier: EggTierId;
+  startedAt: number;
+  readyAt: number;
+  durationMs: number;
+}
+
+export interface CollectionPageStats {
+  id: string;
+  title: string;
+  found: number;
+  total: number;
+  complete: boolean;
+}
+
+export interface CollectionBookStats {
+  totalFound: number;
+  totalCombos: number;
+  completedPages: number;
+  bookMultiplier: number;
+  pages: CollectionPageStats[];
+}
+
 export interface PlayerSaveData {
   version: number;
   lastSavedTimestamp: number;
   cash: number;
   totalCashEarned: number;
+  coins: number;
+  diamonds: number;
+  vaultCapLevel: number;
   rebirths: number;
   unlockedPads: string[];
   pedestals: Array<{
@@ -39,6 +83,7 @@ export interface PlayerSaveData {
     uid: string;
     petId: string;
     isGolden: boolean;
+    variant?: PetVariant;
     equipped: boolean;
   }>;
   unlockedGadgets: string[];
@@ -48,8 +93,12 @@ export interface PlayerSaveData {
   quests: QuestSaveState;
   dailyChest: DailyChestSaveState;
   discoveredRelics: string[];
+  blackMarket: BlackMarketSaveState;
+  incubators: IncubatorEggState[];
   settings: {
     muted: boolean;
+    sfxVolume: number;
+    musicVolume: number;
     quality: 'low' | 'high';
     reduceFlashing: boolean;
   };
@@ -70,10 +119,13 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4);
 
   return {
-    version: 4,
+    version: 5,
     lastSavedTimestamp: now,
     cash: 0,
     totalCashEarned: 0,
+    coins: 0,
+    diamonds: 0,
+    vaultCapLevel: 0,
     rebirths: 0,
     unlockedPads: [],
     pedestals: [],
@@ -98,8 +150,17 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       streak: 0,
     },
     discoveredRelics: [],
+    blackMarket: {
+      rotationIndex: 0,
+      nextRefreshAt: now + 300_000,
+      purchasedIndices: [],
+      slots: [],
+    },
+    incubators: [],
     settings: {
       muted: false,
+      sfxVolume: 1.0,
+      musicVolume: 0.75,
       quality: isMobile ? 'low' : 'high',
       reduceFlashing: false,
     },
@@ -167,6 +228,103 @@ export class GameStore {
     return true;
   }
 
+  addCoins(amount: number): void {
+    if (amount <= 0) return;
+    this.data.coins += Math.round(amount);
+    this.notify();
+  }
+
+  spendCoins(amount: number): boolean {
+    if (amount < 0 || this.data.coins < amount) return false;
+    this.data.coins -= Math.round(amount);
+    this.notify();
+    return true;
+  }
+
+  addDiamonds(amount: number): void {
+    if (amount <= 0) return;
+    this.data.diamonds += Math.round(amount);
+    this.notify();
+  }
+
+  spendDiamonds(amount: number): boolean {
+    if (amount < 0 || this.data.diamonds < amount) return false;
+    this.data.diamonds -= Math.round(amount);
+    this.notify();
+    return true;
+  }
+
+  getVaultCapHours(): number {
+    return 8 + Math.max(0, this.data.vaultCapLevel) * 2;
+  }
+
+  upgradeVaultCap(diamondCost = 5): boolean {
+    if (!this.spendDiamonds(diamondCost)) return false;
+    this.data.vaultCapLevel += 1;
+    this.notify();
+    return true;
+  }
+
+  removePedestalRelic(slotIndex: number): { slotIndex: number; relicId: string; mutation: MutationType } | null {
+    const idx = this.data.pedestals.findIndex((p) => p.slotIndex === slotIndex);
+    if (idx === -1) return null;
+    const [removed] = this.data.pedestals.splice(idx, 1);
+    this.notify();
+    return removed ?? null;
+  }
+
+  setBlackMarketState(next: BlackMarketSaveState): void {
+    this.data.blackMarket = {
+      ...next,
+      purchasedIndices: [...next.purchasedIndices],
+      slots: next.slots.map((s) => ({ ...s })),
+    };
+    this.notify();
+  }
+
+  addIncubatorEgg(egg: IncubatorEggState): void {
+    this.data.incubators.push({ ...egg });
+    this.notify();
+  }
+
+  removeIncubatorEgg(uid: string): IncubatorEggState | null {
+    const idx = this.data.incubators.findIndex((i) => i.uid === uid);
+    if (idx === -1) return null;
+    const [removed] = this.data.incubators.splice(idx, 1);
+    this.notify();
+    return removed ?? null;
+  }
+
+  getCollectionStats(): CollectionBookStats {
+    const muts: MutationType[] = ['normal', 'golden', 'diamond', 'rainbow'];
+    const discovered = new Set(this.data.discoveredRelics);
+    const groups = [
+      { id: 'page_1', title: 'The Lobby Relics', relics: RELICS.slice(0, 3) },
+      { id: 'page_2', title: 'Laser Hall Relics', relics: RELICS.slice(3, 6) },
+      { id: 'page_3', title: 'Deep Vault Relics', relics: RELICS.slice(6, 9) },
+    ];
+    let completedPages = 0;
+    const pages: CollectionPageStats[] = groups.map((g) => {
+      let found = 0;
+      const total = g.relics.length * muts.length;
+      for (const r of g.relics) {
+        for (const m of muts) {
+          if (discovered.has(`${r.id}:${m}`)) found += 1;
+        }
+      }
+      const complete = found >= total && total > 0;
+      if (complete) completedPages += 1;
+      return { id: g.id, title: g.title, found, total, complete };
+    });
+    return {
+      totalFound: discovered.size,
+      totalCombos: RELICS.length * muts.length,
+      completedPages,
+      bookMultiplier: 1 + completedPages * 0.05,
+      pages,
+    };
+  }
+
   unlockPad(padId: string): void {
     if (!this.data.unlockedPads.includes(padId)) {
       this.data.unlockedPads.push(padId);
@@ -209,11 +367,14 @@ export class GameStore {
     this.notify();
   }
 
-  addPet(petId: string, isGolden = false): { uid: string; equipped: boolean } {
+  addPet(petId: string, variantOrGolden: boolean | PetVariant = false): { uid: string; equipped: boolean } {
     const equippedCount = this.data.pets.filter((p) => p.equipped).length;
     const equipped = equippedCount < MAX_EQUIPPED_PETS;
+    const variant: PetVariant =
+      typeof variantOrGolden === 'string' ? variantOrGolden : variantOrGolden ? 'golden' : 'normal';
+    const isGolden = variant !== 'normal';
     const uid = `pet_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-    this.data.pets.push({ uid, petId, isGolden, equipped });
+    this.data.pets.push({ uid, petId, isGolden, variant, equipped });
     this.notify();
     return { uid, equipped };
   }
@@ -246,6 +407,7 @@ export class GameStore {
       uid: `pet_gold_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       petId,
       isGolden: true,
+      variant: 'golden',
       equipped: shouldEquip,
     });
     this.bus?.emit('PET_FUSED', { petId });
@@ -300,15 +462,29 @@ export class GameStore {
 
   applyRebirth(): void {
     this.data.rebirths += 1;
+    this.data.diamonds += 5;
     this.data.cash = 0;
     this.data.unlockedPads = [];
     this.data.pedestals = [];
     this.heldLoot = null;
+    if (!this.data.cosmetics.unlockedIds.includes('hat_crown')) {
+      this.data.cosmetics.unlockedIds.push('hat_crown');
+    }
     this.notify();
   }
 
   setMuted(muted: boolean): void {
     this.data.settings.muted = muted;
+    this.notify();
+  }
+
+  setSfxVolume(volume: number): void {
+    this.data.settings.sfxVolume = Math.max(0, Math.min(1, volume));
+    this.notify();
+  }
+
+  setMusicVolume(volume: number): void {
+    this.data.settings.musicVolume = Math.max(0, Math.min(1, volume));
     this.notify();
   }
 
@@ -343,6 +519,12 @@ export class GameStore {
       },
       dailyChest: { ...this.data.dailyChest },
       discoveredRelics: [...this.data.discoveredRelics],
+      blackMarket: {
+        ...this.data.blackMarket,
+        purchasedIndices: [...this.data.blackMarket.purchasedIndices],
+        slots: this.data.blackMarket.slots.map((s) => ({ ...s })),
+      },
+      incubators: this.data.incubators.map((i) => ({ ...i })),
       settings: { ...this.data.settings },
     };
   }

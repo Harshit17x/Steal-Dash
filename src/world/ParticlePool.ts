@@ -18,6 +18,7 @@ export class ParticlePool {
   readonly mesh: THREE.InstancedMesh;
   private particles: Particle[] = [];
   private dummy = new THREE.Object3D();
+  private densityScale = 1.0;
 
   constructor(bus: EventBus) {
     const geo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
@@ -54,25 +55,35 @@ export class ParticlePool {
     });
   }
 
+  setDensityScale(scale: number): void {
+    this.densityScale = Math.max(0.25, Math.min(1.0, scale));
+  }
+
+  getDensityScale(): number {
+    return this.densityScale;
+  }
+
   spawnCoinArc(x: number, y: number, z: number, count = 10): void {
+    const target = Math.max(1, Math.round(count * this.densityScale));
     let spawned = 0;
     for (const p of this.particles) {
       if (p.active) continue;
       p.active = true;
       p.homing = true;
       p.pos.set(x, y, z);
-      const angle = (spawned / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.4;
+      const angle = (spawned / Math.max(1, target)) * Math.PI * 2 + Math.random() * 0.4;
       const spread = 1.8 + Math.random() * 2.2;
       p.vel.set(Math.cos(angle) * spread, 5.2 + Math.random() * 2.6, Math.sin(angle) * spread);
       p.maxLife = 0.65 + Math.random() * 0.18;
       p.life = p.maxLife;
       p.color.setHex(COIN_GOLD_HEX);
       spawned += 1;
-      if (spawned >= count) break;
+      if (spawned >= target) break;
     }
   }
 
   spawnBurst(x: number, y: number, z: number, colorHex: number, count: number): void {
+    const target = Math.max(1, Math.round(count * this.densityScale));
     let spawned = 0;
     for (const p of this.particles) {
       if (p.active) continue;
@@ -86,7 +97,7 @@ export class ParticlePool {
       p.life = p.maxLife;
       p.color.setHex(colorHex);
       spawned += 1;
-      if (spawned >= count) break;
+      if (spawned >= target) break;
     }
   }
 

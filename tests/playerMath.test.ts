@@ -1,10 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import { capsuleIntersectsAABB, resolveCapsuleAABBs, type AABB } from '../src/core/Physics';
-import { computeEffectiveSpeed, PLAYER_BASE_SPEED } from '../src/entities/PlayerController';
+import {
+  computeEffectiveSpeed,
+  PLAYER_BASE_SPEED,
+  simulateJumpArc,
+  stepHorizontalVelocity,
+} from '../src/entities/PlayerController';
 
-describe('Player carry-weight speed math', () => {
-  it('returns full base speed when carrying nothing', () => {
+describe('Player carry-weight speed math & jump tuning (Phase 5)', () => {
+  it('returns full base speed (6.0 m/s) when carrying nothing', () => {
+    expect(PLAYER_BASE_SPEED).toBe(6.0);
     expect(computeEffectiveSpeed(PLAYER_BASE_SPEED, 0, 0, 0)).toBeCloseTo(PLAYER_BASE_SPEED);
+  });
+
+  it('hits tuned 1.8m peak, ~0.58s air time (held), and ~1.0m tap hop', () => {
+    const held = simulateJumpArc(true, 1 / 60);
+    expect(held.peakHeight).toBeGreaterThanOrEqual(1.7);
+    expect(held.peakHeight).toBeLessThanOrEqual(1.9);
+    expect(held.airTime).toBeGreaterThanOrEqual(0.53);
+    expect(held.airTime).toBeLessThanOrEqual(0.63);
+
+    const tap = simulateJumpArc(false, 1 / 60);
+    expect(tap.peakHeight).toBeGreaterThanOrEqual(0.85);
+    expect(tap.peakHeight).toBeLessThanOrEqual(1.15);
+  });
+
+  it('accelerates to full speed within ~0.12s and stops within ~0.08s with zero ice slide', () => {
+    let vx = 0;
+    let vz = 0;
+    const dt = 1 / 60;
+    for (let i = 0; i < 8; i++) {
+      [vx, vz] = stepHorizontalVelocity(vx, vz, PLAYER_BASE_SPEED, 0, PLAYER_BASE_SPEED, true, true, dt);
+    }
+    expect(vx).toBeCloseTo(PLAYER_BASE_SPEED, 4);
+
+    for (let i = 0; i < 5; i++) {
+      [vx, vz] = stepHorizontalVelocity(vx, vz, 0, 0, PLAYER_BASE_SPEED, false, true, dt);
+    }
+    expect(vx).toBe(0);
+    expect(vz).toBe(0);
   });
 
   it('clamps carry slowdown at 0.45x floor for very heavy loot', () => {
