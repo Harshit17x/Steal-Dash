@@ -33,3 +33,14 @@ export function buildAdvancedAvoidPoints(level: LoadedLevel): AvoidPoint[] {
   level.wardenWaypoints?.forEach((p) => add(p, 1.2));
   return out;
 }
+
+/** Hazard danger circles only (guide arrows route around these when they can). */
+export function buildHazardAvoidPoints(level: LoadedLevel): AvoidPoint[] {
+  const out: AvoidPoint[] = [];
+  level.hazards?.forEach((h) => {
+    if (h.kind === 'platform' || h.kind === 'crumble') return;
+    const reach = Math.max(h.size.x, h.size.z) / 2 + (h.axis === 'y' ? 0 : h.range ?? 0) + 0.8;
+    out.push({ x: h.basePosition.x, z: h.basePosition.z, r: Math.min(reach, 6) });
+  });
+  return out;
+}

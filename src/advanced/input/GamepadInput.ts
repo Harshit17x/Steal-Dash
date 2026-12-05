@@ -11,6 +11,8 @@ export interface VirtualInputTarget {
   setVirtualJump(held: boolean): void;
   triggerGadget(): void;
   triggerInteract(): void;
+  /** Optional hold-style interact (hold-to-steal). */
+  setVirtualInteract?(held: boolean): void;
   triggerEmote(): void;
   addTouchLookDelta(dx: number, dy: number): void;
 }
@@ -30,6 +32,7 @@ export class GamepadInput {
   private prevButtons: boolean[] = [];
   private stickActive = false;
   private jumpHeld = false;
+  private interactHeld = false;
   private announced = new Set<number>();
   connected = false;
 
@@ -83,7 +86,13 @@ export class GamepadInput {
       this.jumpHeld = jump;
     }
     if (pressedEdge(2) || pressedEdge(5)) this.target.triggerGadget();
-    if (pressedEdge(1)) this.target.triggerInteract();
+    if (this.target.setVirtualInteract) {
+      const bHeld = Boolean(pad.buttons[1]?.pressed);
+      if (bHeld !== this.interactHeld) {
+        this.interactHeld = bHeld;
+        this.target.setVirtualInteract(bHeld);
+      }
+    } else if (pressedEdge(1)) this.target.triggerInteract();
     if (pressedEdge(3)) this.target.triggerEmote();
 
     const [lx, ly] = applyDeadzone(pad.axes[2] ?? 0, pad.axes[3] ?? 0);
@@ -118,6 +127,10 @@ export class GamepadInput {
     if (this.jumpHeld) {
       this.target.setVirtualJump(false);
       this.jumpHeld = false;
+    }
+    if (this.interactHeld) {
+      this.target.setVirtualInteract?.(false);
+      this.interactHeld = false;
     }
   }
 }

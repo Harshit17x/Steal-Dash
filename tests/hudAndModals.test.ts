@@ -43,8 +43,10 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     });
 
     const railBtns = host.querySelectorAll('.hud-rail-btn');
-    expect(railBtns.length).toBe(5);
+    expect(railBtns.length).toBe(2);
+    hud.setObjectiveOverride({ label: 'Grab a relic in The Lobby', progress: 0.12, text: '0/1' });
     expect(host.querySelector('.hud-objective-chip')?.textContent).toContain('Grab a relic in The Lobby');
+    hud.setObjectiveOverride(null);
 
     // Holding a relic displays speed penalty & income preview
     store.heldLoot = {
@@ -64,11 +66,11 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     expect(host.querySelector('.hud-warden-vignette')?.classList.contains('hidden')).toBe(false);
     expect(host.querySelector('.hud-warden-alert')?.classList.contains('hidden')).toBe(false);
 
-    // Affordability lights up Shop dot and Quest dot can be toggled
+    // Affordability & claimable quests light up the consolidated More bag dot
     store.addCash(1000);
-    expect(host.querySelector('.hud-rail-btn--shop .hud-rail-dot')?.classList.contains('hidden')).toBe(false);
+    expect(host.querySelector('.hud-rail-btn--more .hud-rail-dot')?.classList.contains('hidden')).toBe(false);
     hud.setQuestDot(true);
-    expect(host.querySelector('.hud-rail-btn--quests .hud-rail-dot')?.classList.contains('hidden')).toBe(false);
+    expect(host.querySelector('.hud-rail-btn--more .hud-rail-dot')?.classList.contains('hidden')).toBe(false);
 
     (host.querySelector('.hud-settings-btn') as HTMLButtonElement).click();
     expect(onOpenSettings).toHaveBeenCalledTimes(1);

@@ -157,8 +157,9 @@ export class TutorialSystem {
         text: `$${Math.min(cost, Math.floor(this.store.state.cash))}/$${cost}`,
       };
     }
+    // V3 balance: Zone 2 is gated (data/zoneAccessConfig) — point at the goal, not a locked door.
     return {
-      label: 'Enter Laser Hall!',
+      label: 'Laser Hall opens at Pedestal #4!',
       progress: 0.9,
       text: 'ZONE 2',
     };
@@ -210,6 +211,16 @@ export class TutorialSystem {
       this.trailMesh.setMatrixAt(i, this.dummy.matrix);
     }
     this.trailMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Current tutorial objective (the world-space guide arrows path to it). */
+  getActiveTarget(): THREE.Vector3 | null {
+    return this.step === 'done' ? null : this.activeTarget;
+  }
+
+  /** The straight-line dot trail cut through walls; hidden when path-following arrows are active. */
+  setTrailVisible(visible: boolean): void {
+    this.trailMesh.visible = visible;
   }
 
   completeTutorial(): void {

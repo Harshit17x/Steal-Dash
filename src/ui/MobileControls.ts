@@ -1,4 +1,5 @@
 import type { InputManager } from '../core/InputManager';
+import { createIcon } from './icons';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RING_RADIUS = 30;
@@ -13,6 +14,8 @@ export class MobileControls {
   private gadgetLabel: HTMLSpanElement;
   private gadgetRingProg: SVGCircleElement;
   private interactBtn: HTMLButtonElement;
+  private interactLabel: HTMLSpanElement;
+  private interactRingProg: SVGCircleElement;
 
   private activeStickPointer: number | null = null;
   private stickOriginX = 0;
@@ -50,7 +53,31 @@ export class MobileControls {
     this.interactBtn = document.createElement('button');
     this.interactBtn.type = 'button';
     this.interactBtn.className = 'mobile-btn mobile-btn-interact hidden';
-    this.interactBtn.textContent = 'USE';
+
+    const interactRingSvg = document.createElementNS(SVG_NS, 'svg');
+    interactRingSvg.setAttribute('class', 'mobile-interact-ring');
+    interactRingSvg.setAttribute('viewBox', '0 0 68 68');
+    interactRingSvg.setAttribute('aria-hidden', 'true');
+
+    const interactTrack = document.createElementNS(SVG_NS, 'circle');
+    interactTrack.setAttribute('class', 'mobile-gadget-ring-track');
+    interactTrack.setAttribute('cx', '34');
+    interactTrack.setAttribute('cy', '34');
+    interactTrack.setAttribute('r', String(RING_RADIUS));
+
+    this.interactRingProg = document.createElementNS(SVG_NS, 'circle');
+    this.interactRingProg.setAttribute('class', 'mobile-interact-ring-prog');
+    this.interactRingProg.setAttribute('cx', '34');
+    this.interactRingProg.setAttribute('cy', '34');
+    this.interactRingProg.setAttribute('r', String(RING_RADIUS));
+    this.interactRingProg.style.strokeDasharray = `${RING_CIRCUMFERENCE}`;
+    this.interactRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE}`;
+    interactRingSvg.append(interactTrack, this.interactRingProg);
+
+    this.interactLabel = document.createElement('span');
+    this.interactLabel.className = 'mobile-btn-label';
+    this.interactLabel.textContent = 'USE';
+    this.interactBtn.append(interactRingSvg, createIcon('art-hand', 'mobile-btn-icon'), this.interactLabel);
 
     this.gadgetBtn = document.createElement('button');
     this.gadgetBtn.type = 'button';
@@ -78,13 +105,17 @@ export class MobileControls {
     ringSvg.append(track, this.gadgetRingProg);
 
     this.gadgetLabel = document.createElement('span');
+    this.gadgetLabel.className = 'mobile-btn-label';
     this.gadgetLabel.textContent = 'GADGET';
-    this.gadgetBtn.append(ringSvg, this.gadgetLabel);
+    this.gadgetBtn.append(ringSvg, createIcon('art-dash', 'mobile-btn-icon'), this.gadgetLabel);
 
     this.jumpBtn = document.createElement('button');
     this.jumpBtn.type = 'button';
     this.jumpBtn.className = 'mobile-btn mobile-btn-jump';
-    this.jumpBtn.textContent = 'JUMP';
+    const jumpLabel = document.createElement('span');
+    jumpLabel.className = 'mobile-btn-label';
+    jumpLabel.textContent = 'JUMP';
+    this.jumpBtn.append(createIcon('art-jump', 'mobile-btn-icon'), jumpLabel);
 
     actions.append(this.interactBtn, this.gadgetBtn, this.jumpBtn);
     this.container.append(leftZone, lookZone, actions);
@@ -101,9 +132,11 @@ export class MobileControls {
     this.container.classList.remove('hidden');
   }
 
-  setInteractVisible(show: boolean, label = 'USE'): void {
-    this.interactBtn.textContent = label;
+  setInteractVisible(show: boolean, label = 'USE', progress = 0): void {
+    this.interactLabel.textContent = label;
     this.interactBtn.classList.toggle('hidden', !show);
+    const p = Math.max(0, Math.min(1, progress));
+    this.interactRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - p)}`;
   }
 
   setGadgetState(
@@ -229,9 +262,14 @@ export class MobileControls {
       e.preventDefault();
       this.input.triggerGadget();
     });
+    // Hold-to-steal: the button reports held state, not just a tap.
     this.interactBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      this.input.triggerInteract();
+      this.input.setVirtualInteract(true);
     });
+    const endInteract = () => this.input.setVirtualInteract(false);
+    this.interactBtn.addEventListener('pointerup', endInteract);
+    this.interactBtn.addEventListener('pointercancel', endInteract);
+    this.interactBtn.addEventListener('pointerleave', endInteract);
   }
 }

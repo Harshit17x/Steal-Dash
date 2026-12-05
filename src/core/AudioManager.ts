@@ -231,6 +231,30 @@ export class AudioManager {
     this.playTone(340, 880, 0.15, 'sine', 0.12);
   }
 
+  playSpeedWhoosh(): void {
+    this.playTone(220, 780, 0.22, 'sine', 0.14);
+    setTimeout(() => this.playTone(360, 1040, 0.16, 'triangle', 0.09), 35);
+  }
+
+  playStealPop(): void {
+    this.playTone(460, 920, 0.1, 'sine', 0.14);
+    setTimeout(() => this.playTone(880, 1320, 0.08, 'triangle', 0.1), 45);
+  }
+
+  playGuardAlert(): void {
+    if (this.alarmCooldown > 0) return;
+    this.alarmCooldown = 0.6;
+    this.playTone(520, 780, 0.11, 'sawtooth', 0.12);
+    setTimeout(() => this.playTone(660, 920, 0.14, 'triangle', 0.11), 65);
+  }
+
+  playNightChime(isNight: boolean): void {
+    const notes = isNight ? [659.25, 523.25, 392] : [392, 523.25, 659.25];
+    notes.forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, f * 1.01, 0.24, 'sine', 0.11), idx * 90);
+    });
+  }
+
   playFanfare(): void {
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((n, idx) => {
@@ -241,7 +265,10 @@ export class AudioManager {
   private wireEvents(): void {
     if (!this.bus) return;
     this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
-      this.playPickup(loot.rarity === 'legendary' || loot.rarity === 'mythic');
+      this.playStealPop();
+      if (loot.rarity === 'legendary' || loot.rarity === 'mythic') {
+        this.playPickup(true);
+      }
     });
     this.bus.on('LOOT_PLACED', ({ isFirstMythic }) => {
       if (isFirstMythic) this.playFanfare();
@@ -254,6 +281,9 @@ export class AudioManager {
       this.wardenState = state;
       if (state === 'ALERT') this.playAlertHorn();
     });
+    this.bus.on('GUARD_ALERT', () => this.playGuardAlert());
+    this.bus.on('NIGHT_STARTED', () => this.playNightChime(true));
+    this.bus.on('NIGHT_ENDED', () => this.playNightChime(false));
     this.bus.on('EGG_HATCHED', ({ isFirstHighRarity }) => {
       if (isFirstHighRarity) this.playFanfare();
       else this.playPadBuy();

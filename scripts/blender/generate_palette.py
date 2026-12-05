@@ -11,16 +11,16 @@ PALETTE = [
     ["#2ee6b8", "#334663", "#fffdf7", "#40c4ff", "#2f80ff", "#ffc531", "#a65e2e", "#7a235a"],
     # Row 1: Zone 3, Hazards & Hub Accent (#5bd16a at (7,1))
     ["#d9264e", "#ff3366", "#e2e8f0", "#ff9438", "#ffe047", "#14d2f0", "#8de62e", "#5bd16a"],
-    # Row 2: Tycoon Pads, Pedestals & Hub Floor/Wall (#f4efe6 at (5,2), #e8d8b8 at (7,2))
-    ["#3ddc5f", "#f1f5f9", "#ffc531", "#fff28a", "#e85bff", "#f4efe6", "#f7be16", "#e8d8b8"],
+    # Row 2: Tycoon Pads, Pedestals & Hub Floor/Wall (#f4efe6 at (5,2), #e8d8b8 at (7,2)); (6,2) = WOOD oak/leather
+    ["#3ddc5f", "#f1f5f9", "#ffc531", "#fff28a", "#e85bff", "#f4efe6", "#c68a4f", "#e8d8b8"],
     # Row 3: Relic Rarity & Z1 Accent (#2fd6ff at (2,3))
     ["#ffd036", "#4cd964", "#2fd6ff", "#b05bff", "#ff4757", "#36e3ff", "#e8f8ff", "#ff5ca8"],
     # Row 4: Player, Warden & Z3 Floor (#f6e7c1 at (7,4))
     ["#26b4ff", "#2549a8", "#ffd9b3", "#1d2433", "#5b21b6", "#ff2e4c", "#ffb020", "#f6e7c1"],
     # Row 5: Bots & Pets
     ["#20d4be", "#9b6bff", "#99e632", "#ff983d", "#1cd6f2", "#ef3e4a", "#d946ef", "#ffe652"],
-    # Row 6: Architectural Accents & Zone Accents/Walls (Z2 Accent #ff3d9a at (5,6), Z3 Wall #2b3a67 at (6,6))
-    ["#4d607d", "#7488a6", "#c6d3e3", "#2fa4ff", "#ea6a28", "#ff3d9a", "#2b3a67", "#3ddc5f"],
+    # Row 6: Architectural Accents & Zone Accents/Walls (Z2 Accent #ff3d9a at (5,6), Z3 Wall #2b3a67 at (6,6)); (7,6) = WOOD_DARK walnut
+    ["#4d607d", "#7488a6", "#c6d3e3", "#2fa4ff", "#ea6a28", "#ff3d9a", "#2b3a67", "#5c3a22"],
     # Row 7: Toy Zone Surfaces (Keep WHITE7=(0,7) #ffffff for shirt/pants vertex tinting!)
     ["#ffffff", "#fff9d6", "#dff1ff", "#9fd2ff", "#fbe6f0", "#b9a2ff", "#fff4c2", "#221c4a"],
 ]

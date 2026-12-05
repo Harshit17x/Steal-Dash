@@ -1,7 +1,10 @@
+import { ART_SYMBOLS, DECOR_CSS_VARS, type ArtName } from './art';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SPRITE_ID = 'sd-svg-sprite';
 
-export type IconName =
+/** Legacy mono glyphs (24-unit, main fill = currentColor). */
+type GlyphName =
   | 'coin'
   | 'paw'
   | 'gear'
@@ -23,9 +26,16 @@ export type IconName =
   | 'close'
   | 'hat'
   | 'palette'
-  | 'sparkles';
+  | 'sparkles'
+  | 'shoe'
+  | 'moon'
+  | 'bag'
+  | 'more';
 
-const SYMBOLS: Record<IconName, string> = {
+/** Any sprite symbol: legacy glyphs plus the full-colour art set in `src/ui/art/`. */
+export type IconName = GlyphName | ArtName;
+
+const SYMBOLS: Record<GlyphName, string> = {
   coin: `
     <circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="#1d2433" stroke-width="2.2"/>
     <circle cx="12" cy="12" r="6" fill="none" stroke="#1d2433" stroke-width="1.6" opacity="0.45"/>
@@ -128,6 +138,22 @@ const SYMBOLS: Record<IconName, string> = {
     <path d="M12 2.5l2 5.5 5.5 2-5.5 2-2 5.5-2-5.5-5.5-2 5.5-2 2-5.5Z" fill="currentColor" stroke="#1d2433" stroke-width="1.8" stroke-linejoin="round"/>
     <path d="M19 15l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1 1-2.5Z" fill="currentColor" stroke="#1d2433" stroke-width="1.4" stroke-linejoin="round"/>
   `,
+  shoe: `
+    <path d="M4.5 14.5l3-6.5 3.8 2.2 2.7-1.6 3.5 3.6c1.6.5 2.5 1.4 2.5 2.8v2.5H4.5v-3Z" fill="currentColor" stroke="#1d2433" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M4 17.5h16.5v2.2H4z" fill="#ffffff" stroke="#1d2433" stroke-width="1.8" stroke-linejoin="round"/>
+  `,
+  moon: `
+    <path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" fill="currentColor" stroke="#1d2433" stroke-width="2" stroke-linejoin="round"/>
+  `,
+  bag: `
+    <path d="M6 8.5h12l1.2 11a1.5 1.5 0 0 1-1.5 1.5H6.3a1.5 1.5 0 0 1-1.5-1.5L6 8.5Z" fill="currentColor" stroke="#1d2433" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M9 8.5V6.5a3 3 0 0 1 6 0v2" fill="none" stroke="#1d2433" stroke-width="2.2" stroke-linecap="round"/>
+  `,
+  more: `
+    <circle cx="6" cy="12" r="2.2" fill="currentColor" stroke="#1d2433" stroke-width="1.8"/>
+    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="#1d2433" stroke-width="1.8"/>
+    <circle cx="18" cy="12" r="2.2" fill="currentColor" stroke="#1d2433" stroke-width="1.8"/>
+  `,
 };
 
 export function injectIconSprite(): void {
@@ -145,12 +171,24 @@ export function injectIconSprite(): void {
   svg.style.overflow = 'hidden';
 
   const defs = document.createElementNS(SVG_NS, 'defs');
-  const symbolMarkup = Object.entries(SYMBOLS)
+  const glyphMarkup = Object.entries(SYMBOLS)
     .map(([name, body]) => `<symbol id="sd-icon-${name}" viewBox="0 0 24 24">${body}</symbol>`)
     .join('');
-  defs.innerHTML = symbolMarkup;
+  const artMarkup = Object.entries(ART_SYMBOLS)
+    .map(([name, art]) => {
+      const par = 'par' in art && art.par ? ` preserveAspectRatio="${art.par}"` : '';
+      return `<symbol id="sd-icon-${name}" viewBox="${art.viewBox}"${par}>${art.body}</symbol>`;
+    })
+    .join('');
+  defs.innerHTML = glyphMarkup + artMarkup;
   svg.appendChild(defs);
   document.body.prepend(svg);
+
+  // Decorative data-URI art for stylesheets (button gloss, header stripes, rivets…).
+  const rootStyle = document.documentElement.style;
+  for (const [prop, value] of Object.entries(DECOR_CSS_VARS)) {
+    rootStyle.setProperty(prop, value);
+  }
 }
 
 export function createIcon(name: IconName, className = ''): SVGSVGElement {

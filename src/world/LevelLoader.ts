@@ -104,7 +104,7 @@ export interface PedestalNode {
 
 export interface InteractiveHubNode {
   id: string;
-  kind: 'egg' | 'rebirth' | 'ad_2x' | 'ad_vip' | 'black_market';
+  kind: 'egg' | 'rebirth' | 'ad_2x' | 'ad_vip' | 'black_market' | 'shoe_shop' | 'aura_shop';
   tier?: EggTierId;
   position: THREE.Vector3;
   radius: number;
@@ -129,6 +129,7 @@ export interface LoadedAssets {
   hatParts: Map<string, THREE.BufferGeometry>;
   wardenParts: Map<string, THREE.Mesh>;
   botParts: Map<string, THREE.BufferGeometry>;
+  guardParts: Map<string, THREE.Mesh>;
   petGeometries: Map<string, THREE.BufferGeometry>;
   relicGeometries: Map<string, THREE.BufferGeometry>;
   level: LoadedLevel;
@@ -267,8 +268,13 @@ export class LevelLoader {
     paletteTex.flipY = false;
 
     facesTexture.colorSpace = THREE.SRGBColorSpace;
-    facesTexture.magFilter = THREE.NearestFilter;
-    facesTexture.minFilter = THREE.NearestFilter;
+    // Faces are drawn ~20-40 px tall from a 128 px atlas cell. Nearest filtering
+    // without mipmaps made thin strokes (brows, mouth, eye rims) pop in and out
+    // every frame as the character moved — the "face flashing" glitch.
+    facesTexture.magFilter = THREE.LinearFilter;
+    facesTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    facesTexture.generateMipmaps = true;
+    facesTexture.anisotropy = 4;
     facesTexture.flipY = false;
 
     const paletteMaterial = new THREE.MeshStandardMaterial({
@@ -279,11 +285,12 @@ export class LevelLoader {
     });
     onProgress?.(20);
 
-    const [arenaGltf, charsGltf, relicsGltf, petsGltf] = await Promise.all([
+    const [arenaGltf, charsGltf, relicsGltf, petsGltf, guardsGltf] = await Promise.all([
       this.loadGLB('./assets/models/arena.glb'),
       this.loadGLB('./assets/models/characters.glb'),
       this.loadGLB('./assets/models/relics.glb'),
       this.loadGLB('./assets/models/pets.glb'),
+      this.loadGLB('./assets/models/guards.glb'),
     ]);
     onProgress?.(75);
 
@@ -292,6 +299,7 @@ export class LevelLoader {
       charsGltf,
       paletteMaterial
     );
+    const guardParts = this.parseGuards(guardsGltf, paletteMaterial);
     this.parsePetsInto(petsGltf, petGeometries);
     const relicGeometries = this.parseRelics(relicsGltf);
     onProgress?.(100);
@@ -303,6 +311,7 @@ export class LevelLoader {
       hatParts,
       wardenParts,
       botParts,
+      guardParts,
       petGeometries,
       relicGeometries,
       level,
@@ -540,6 +549,7 @@ export class LevelLoader {
 
       if (
         name.startsWith('egg_') ||
+        name.startsWith('stall_') ||
         name === 'rebirth_portal' ||
         name === 'ad_booth_2x' ||
         name === 'ad_booth_vip' ||
@@ -554,6 +564,15 @@ export class LevelLoader {
             tier,
             position: worldPos.clone(),
             radius: 2.2,
+          });
+        } else if (name.startsWith('stall_')) {
+          const action = String(ud.action ?? '');
+          const kind = action === 'aura_shop' || name === 'stall_aura_shop' ? 'aura_shop' : 'shoe_shop';
+          hubInteractables.push({
+            id: name,
+            kind,
+            position: worldPos.clone(),
+            radius: 2.8,
           });
         } else if (name === 'rebirth_portal') {
           hubInteractables.push({
@@ -769,6 +788,21 @@ export class LevelLoader {
         out.set(obj.name, obj.geometry.clone());
       }
     });
+  }
+
+  private parseGuards(gltf: GLTF, paletteMaterial: THREE.MeshStandardMaterial): Map<string, THREE.Mesh> {
+    const map = new Map<string, THREE.Mesh>();
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (!obj.name.startsWith('guard_')) return;
+      const clone = new THREE.Mesh(obj.geometry.clone(), paletteMaterial);
+      clone.position.copy(obj.position);
+      clone.castShadow = true;
+      clone.name = obj.name;
+      map.set(obj.name, clone);
+    });
+    return map;
   }
 
   private parseRelics(gltf: GLTF): Map<string, THREE.BufferGeometry> {

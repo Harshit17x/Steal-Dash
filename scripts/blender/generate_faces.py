@@ -18,6 +18,12 @@ SWEAT = (54, 227, 255, 235)
 TONGUE = (255, 92, 138, 255)
 GOLD = (255, 197, 49, 255)
 
+# The V3 avatar head is narrower (0.40 m vs 0.48 m) while the runtime decal quad keeps
+# its 0.38 x 0.34 m size, so features are drawn at full size and then shrunk about the
+# face centre to keep eyes/mouth inside the flat front of the head.
+FEATURE_SCALE = 0.84
+FEATURE_PIVOT = (64.0, 66.0)
+
 
 def make_png(width: int, height: int, pixels: bytearray) -> bytes:
     def chunk(tag: bytes, data: bytes) -> bytes:
@@ -154,6 +160,29 @@ def draw_cheer(buf: bytearray, ox: int, oy: int) -> None:
     fill_rect(buf, ox + 50, oy + 92, 28, 12, TONGUE)
 
 
+def shrink_features(src: bytearray) -> bytearray:
+    """Nearest-neighbour rescale of every cell's artwork about FEATURE_PIVOT."""
+    if FEATURE_SCALE == 1.0:
+        return src
+    out = bytearray(WIDTH * HEIGHT * 4)
+    px, py = FEATURE_PIVOT
+    for cy in range(HEIGHT // CELL):
+        for cx in range(WIDTH // CELL):
+            ox, oy = cx * CELL, cy * CELL
+            for y in range(CELL):
+                sy = int(round(py + (y + 0.5 - py) / FEATURE_SCALE - 0.5))
+                if not 0 <= sy < CELL:
+                    continue
+                for x in range(CELL):
+                    sx = int(round(px + (x + 0.5 - px) / FEATURE_SCALE - 0.5))
+                    if not 0 <= sx < CELL:
+                        continue
+                    si = ((oy + sy) * WIDTH + ox + sx) * 4
+                    di = ((oy + y) * WIDTH + ox + x) * 4
+                    out[di : di + 4] = src[si : si + 4]
+    return out
+
+
 def main() -> None:
     pixels = bytearray(WIDTH * HEIGHT * 4)
     draw_happy(pixels, 0 * CELL, 0 * CELL)
@@ -164,6 +193,7 @@ def main() -> None:
     draw_shocked(pixels, 1 * CELL, 1 * CELL)
     draw_sleepy(pixels, 2 * CELL, 1 * CELL)
     draw_cheer(pixels, 3 * CELL, 1 * CELL)
+    pixels = shrink_features(pixels)
 
     out_path = Path(__file__).resolve().parents[2] / "public/assets/textures/faces.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)

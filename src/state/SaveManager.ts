@@ -10,6 +10,8 @@ import {
   type QuestSaveState,
 } from './GameStore';
 
+import { MAX_SPEED_LEVEL } from '../data/speedConfig';
+
 export interface CloudStorageAdapter {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
@@ -18,7 +20,7 @@ export interface CloudStorageAdapter {
 const SAVE_STORAGE_KEY = 'steal_dash_vault_tycoon_save_v1';
 const AUTO_SAVE_INTERVAL_MS = 30_000;
 
-export const CURRENT_SAVE_VERSION = 5;
+export const CURRENT_SAVE_VERSION = 6;
 
 function migrateQuests(rawQuests: unknown): QuestSaveState {
   const defaults = createDefaultSaveData().quests;
@@ -72,7 +74,7 @@ function migrateCosmetics(rawCosmetics: unknown): CosmeticSaveState {
     }
   }
 
-  const pickValid = (id: unknown, category: 'shirt' | 'pants' | 'hat' | 'trail', fallback: string): string =>
+  const pickValid = (id: unknown, category: 'shirt' | 'pants' | 'hat' | 'trail' | 'aura', fallback: string): string =>
     typeof id === 'string' && COSMETIC_BY_ID[id]?.category === category && unlockedSet.has(id)
       ? id
       : fallback;
@@ -82,6 +84,7 @@ function migrateCosmetics(rawCosmetics: unknown): CosmeticSaveState {
     pantsId: pickValid(c.pantsId, 'pants', defaults.pantsId),
     hatId: pickValid(c.hatId, 'hat', defaults.hatId),
     trailId: pickValid(c.trailId, 'trail', defaults.trailId),
+    auraId: pickValid(c.auraId, 'aura', defaults.auraId ?? 'aura_none'),
     unlockedIds: Array.from(unlockedSet),
   };
 }
@@ -143,6 +146,14 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
       typeof obj.vaultCapLevel === 'number' && Number.isFinite(obj.vaultCapLevel)
         ? Math.max(0, Math.floor(obj.vaultCapLevel))
         : 0,
+    speedLevel:
+      typeof obj.speedLevel === 'number' && Number.isFinite(obj.speedLevel)
+        ? Math.max(0, Math.min(MAX_SPEED_LEVEL, Math.floor(obj.speedLevel)))
+        : 0,
+    plotStage:
+      typeof obj.plotStage === 'number' && Number.isFinite(obj.plotStage)
+        ? Math.max(0, Math.min(3, Math.floor(obj.plotStage)))
+        : 0,
     rebirths: typeof obj.rebirths === 'number' ? Math.max(0, Math.floor(obj.rebirths)) : 0,
     unlockedPads: cleanPads,
     pedestals: cleanPedestals,
@@ -200,6 +211,12 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
           : 0.75,
       quality: obj.settings?.quality === 'low' || obj.settings?.quality === 'high' ? obj.settings.quality : defaults.settings.quality,
       reduceFlashing: Boolean(obj.settings?.reduceFlashing),
+      cameraSensitivity:
+        typeof obj.settings?.cameraSensitivity === 'number' && Number.isFinite(obj.settings.cameraSensitivity)
+          ? Math.max(0.5, Math.min(2.0, obj.settings.cameraSensitivity))
+          : 1.0,
+      invertX: Boolean(obj.settings?.invertX),
+      invertY: Boolean(obj.settings?.invertY),
     },
   };
 }

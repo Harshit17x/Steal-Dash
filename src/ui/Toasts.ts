@@ -19,6 +19,25 @@ const VARIANT_ICON_COLOR: Record<ToastVariant, string> = {
   purple: 'var(--c-purple)',
 };
 
+/** Upgrade legacy mono glyph names to their full-colour art equivalents. */
+const ART_FOR_ICON: Partial<Record<IconName, IconName>> = {
+  check: 'art-check',
+  star: 'art-star',
+  coin: 'art-coin',
+  lock: 'art-lock',
+  crown: 'art-crown',
+  paw: 'art-paw',
+  rebirth: 'art-rebirth',
+  shoe: 'art-shoe',
+  bolt: 'art-dash',
+  moon: 'art-moon',
+  sparkles: 'art-aura',
+  bag: 'art-bag',
+  gear: 'art-cog',
+  settings: 'art-cog',
+  close: 'art-close',
+};
+
 interface PooledToastSlot {
   el: HTMLDivElement;
   iconHost: HTMLSpanElement;
@@ -85,8 +104,9 @@ export class Toasts {
 
     slot.iconHost.innerHTML = '';
     if (opts.icon) {
-      const iconEl = createIcon(opts.icon);
-      iconEl.style.color = VARIANT_ICON_COLOR[variant];
+      const art = ART_FOR_ICON[opts.icon];
+      const iconEl = createIcon(art ?? opts.icon);
+      if (!art) iconEl.style.color = VARIANT_ICON_COLOR[variant];
       slot.iconHost.appendChild(iconEl);
       slot.iconHost.classList.remove('hidden');
     } else {

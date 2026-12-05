@@ -424,3 +424,71 @@
     transition: none !important;
   }
 }
+
+/* Title art accents (src/ui/art) */
+.title-hero .sd-logo {
+  position: relative;
+}
+
+.title-logo-gem,
+.title-logo-shoe {
+  position: absolute;
+  width: clamp(40px, 7vw, 60px);
+  height: clamp(40px, 7vw, 60px);
+  filter: drop-shadow(0 4px 0 rgba(29, 36, 51, 0.35));
+  pointer-events: none;
+}
+
+.title-logo-gem {
+  top: -4px;
+  left: -12%;
+  transform: rotate(-14deg);
+  animation: sd-title-float 3.2s ease-in-out infinite;
+}
+
+.title-logo-shoe {
+  bottom: -14px;
+  right: -30%;
+  transform: rotate(8deg);
+  animation: sd-title-float 3.2s ease-in-out -1.6s infinite;
+}
+
+@keyframes sd-title-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -6px;
+  }
+}
+
+.title-play-card {
+  background: var(--sd-art-rivet, none) left 9px top 9px / 12px 12px no-repeat,
+    var(--sd-art-rivet, none) right 9px top 9px / 12px 12px no-repeat,
+    var(--sd-art-rivet, none) left 9px bottom 9px / 12px 12px no-repeat,
+    var(--sd-art-rivet, none) right 9px bottom 9px / 12px 12px no-repeat,
+    rgba(255, 255, 255, 0.96);
+}
+
+.title-play-btn .sd-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.title-welcome-text .sd-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.title-sub-actions .sd-icon {
+  width: 22px;
+  height: 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-logo-gem,
+  .title-logo-shoe {
+    animation: none;
+  }
+}

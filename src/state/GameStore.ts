@@ -3,12 +3,15 @@ import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConf
 import { RELICS, type MutationType } from '../data/lootConfig';
 import type { GadgetId } from '../data/gadgetConfig';
 import { MAX_EQUIPPED_PETS, type EggTierId, type PetVariant } from '../data/petConfig';
+import { getSpeedUpgradeCost, MAX_SPEED_LEVEL } from '../data/speedConfig';
+import { getNextPlotExpansion } from '../data/tycoonConfig';
 
 export interface CosmeticSaveState {
   shirtId: string;
   pantsId: string;
   hatId: string;
   trailId: string;
+  auraId?: string;
   unlockedIds: string[];
 }
 
@@ -72,6 +75,8 @@ export interface PlayerSaveData {
   coins: number;
   diamonds: number;
   vaultCapLevel: number;
+  speedLevel: number;
+  plotStage: number;
   rebirths: number;
   unlockedPads: string[];
   pedestals: Array<{
@@ -101,6 +106,9 @@ export interface PlayerSaveData {
     musicVolume: number;
     quality: 'low' | 'high';
     reduceFlashing: boolean;
+    cameraSensitivity: number;
+    invertX: boolean;
+    invertY: boolean;
   };
 }
 
@@ -119,13 +127,15 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4);
 
   return {
-    version: 5,
+    version: 6,
     lastSavedTimestamp: now,
     cash: 0,
     totalCashEarned: 0,
     coins: 0,
     diamonds: 0,
     vaultCapLevel: 0,
+    speedLevel: 0,
+    plotStage: 0,
     rebirths: 0,
     unlockedPads: [],
     pedestals: [],
@@ -137,6 +147,7 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       pantsId: 'pants_navy',
       hatId: 'hat_beanie',
       trailId: 'trail_none',
+      auraId: 'aura_none',
       unlockedIds: [...DEFAULT_UNLOCKED_COSMETICS],
     },
     tutorialDone: false,
@@ -163,6 +174,9 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       musicVolume: 0.75,
       quality: isMobile ? 'low' : 'high',
       reduceFlashing: false,
+      cameraSensitivity: 1.0,
+      invertX: false,
+      invertY: false,
     },
   };
 }
@@ -173,6 +187,43 @@ export class GameStore {
 
   // Ephemeral gameplay state
   heldLoot: HeldLoot | null = null;
+  /**
+   * C5 multi-carry: relics carried *under* `heldLoot` (bottom → top). Session-only,
+   * like heldLoot. `heldLoot` stays the top relic so every existing caller still works.
+   */
+  carryStack: HeldLoot[] = [];
+  /** How many relics can be carried at once (1 + carry upgrades). */
+  carryCapacity = 1;
+
+  /** Room for another relic? */
+  canCarryMore(): boolean {
+    return this.heldLoot === null || 1 + this.carryStack.length < this.carryCapacity;
+  }
+
+  /** Put a newly stolen relic on top of the stack. */
+  takeHeld(loot: HeldLoot): void {
+    if (this.heldLoot) this.carryStack.push(this.heldLoot);
+    this.heldLoot = loot;
+  }
+
+  /** Top relic was placed / lost: the next one moves up (or hands become empty). */
+  popHeld(): void {
+    this.heldLoot = this.carryStack.pop() ?? null;
+  }
+
+  /** Remove and return every relic under the top one (scatter on hit). */
+  takeStack(): HeldLoot[] {
+    const s = this.carryStack;
+    this.carryStack = [];
+    return s;
+  }
+
+  /** Total carried weight (slows the player). */
+  carryWeight(): number {
+    let w = this.heldLoot?.weight ?? 0;
+    for (const l of this.carryStack) w += l.weight;
+    return w;
+  }
   cashPerSec = 0;
   gadgetCooldownRemaining = 0;
   gadgetCooldownDuration = 0;
@@ -263,6 +314,32 @@ export class GameStore {
     this.data.vaultCapLevel += 1;
     this.notify();
     return true;
+  }
+
+  buySpeedUpgrade(): { ok: boolean; newLevel: number; cost: number } {
+    if (this.data.speedLevel >= MAX_SPEED_LEVEL) {
+      return { ok: false, newLevel: this.data.speedLevel, cost: 0 };
+    }
+    const cost = getSpeedUpgradeCost(this.data.speedLevel);
+    if (!this.spendCash(cost)) {
+      return { ok: false, newLevel: this.data.speedLevel, cost };
+    }
+    this.data.speedLevel += 1;
+    this.notify();
+    return { ok: true, newLevel: this.data.speedLevel, cost };
+  }
+
+  buyPlotExpansion(): { ok: boolean; newStage: number; cost: number } {
+    const next = getNextPlotExpansion(this.data.plotStage ?? 0);
+    if (!next) {
+      return { ok: false, newStage: this.data.plotStage ?? 0, cost: 0 };
+    }
+    if (!this.spendCash(next.cost)) {
+      return { ok: false, newStage: this.data.plotStage ?? 0, cost: next.cost };
+    }
+    this.data.plotStage = next.stage;
+    this.notify();
+    return { ok: true, newStage: this.data.plotStage, cost: next.cost };
   }
 
   removePedestalRelic(slotIndex: number): { slotIndex: number; relicId: string; mutation: MutationType } | null {
@@ -448,6 +525,17 @@ export class GameStore {
     this.equipCosmetic(cosmeticId);
   }
 
+  buyCosmeticWithCoins(cosmeticId: string): boolean {
+    const cfg = COSMETIC_BY_ID[cosmeticId];
+    if (!cfg) return false;
+    const cost = cfg.coinsCost ?? 0;
+    if (!this.data.cosmetics.unlockedIds.includes(cosmeticId)) {
+      if (!this.spendCoins(cost)) return false;
+      this.data.cosmetics.unlockedIds.push(cosmeticId);
+    }
+    return this.equipCosmetic(cosmeticId);
+  }
+
   equipCosmetic(cosmeticId: string): boolean {
     const cfg = COSMETIC_BY_ID[cosmeticId];
     if (!cfg) return false;
@@ -455,6 +543,7 @@ export class GameStore {
     if (cfg.category === 'shirt') this.data.cosmetics.shirtId = cosmeticId;
     else if (cfg.category === 'pants') this.data.cosmetics.pantsId = cosmeticId;
     else if (cfg.category === 'hat') this.data.cosmetics.hatId = cosmeticId;
+    else if (cfg.category === 'aura') this.data.cosmetics.auraId = cosmeticId;
     else this.data.cosmetics.trailId = cosmeticId;
     this.notify();
     return true;
@@ -464,9 +553,11 @@ export class GameStore {
     this.data.rebirths += 1;
     this.data.diamonds += 5;
     this.data.cash = 0;
+    this.data.plotStage = 0;
     this.data.unlockedPads = [];
     this.data.pedestals = [];
     this.heldLoot = null;
+    this.carryStack = [];
     if (!this.data.cosmetics.unlockedIds.includes('hat_crown')) {
       this.data.cosmetics.unlockedIds.push('hat_crown');
     }
@@ -497,6 +588,22 @@ export class GameStore {
   setReduceFlashing(enabled: boolean): void {
     this.data.settings.reduceFlashing = enabled;
     this.bus?.emit('REDUCE_FLASHING_CHANGED', { enabled });
+    this.notify();
+  }
+
+  setCameraSensitivity(sensitivity: number): void {
+    const clamped = Number.isFinite(sensitivity) ? Math.max(0.5, Math.min(2.0, sensitivity)) : 1.0;
+    this.data.settings.cameraSensitivity = Math.round(clamped * 100) / 100;
+    this.notify();
+  }
+
+  setInvertX(enabled: boolean): void {
+    this.data.settings.invertX = Boolean(enabled);
+    this.notify();
+  }
+
+  setInvertY(enabled: boolean): void {
+    this.data.settings.invertY = Boolean(enabled);
     this.notify();
   }
 

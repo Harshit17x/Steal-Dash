@@ -19,6 +19,33 @@ import { BirdFlock } from './ambient/BirdFlock';
 import { GamepadInput, type VirtualInputTarget } from './input/GamepadInput';
 import { Haptics } from './feedback/Haptics';
 import { PhysicsDebugOverlay } from './debug/PhysicsDebugOverlay';
+import { NavGrid } from './guide/NavGrid';
+import { GuideArrows, type GuideTarget } from './guide/GuideArrows';
+import { GuideDirector } from './guide/GuideDirector';
+import { GuardSystem, type Guard, type GuardPlayerView, type GuardSlot } from './guards/GuardSystem';
+import { GuardVisuals } from './guards/GuardVisuals';
+import { DayNightCycle, type CyclePhase } from './cycle/DayNightCycle';
+import { RivalPlanner, type RivalSlot } from './bots/RivalPlanner';
+import { CarryStackVisual } from './carry/CarryStack';
+import { forceSinglePassTransparent } from './perf/SinglePass';
+import { LodProxy } from './perf/LodProxy';
+import type { HeldLoot } from '../core/EventBus';
+
+/** C1 relic guards wiring (all optional; omit `guards` to disable). */
+export interface GuardDeps {
+  /** Relic slot positions; guard posts are clustered from these. */
+  slots: GuardSlot[];
+  /** Parts from guards.glb (LevelLoader.guardParts). Box stand-ins if missing. */
+  parts?: Map<string, THREE.Mesh>;
+  material: THREE.Material;
+  getPlayerView: () => GuardPlayerView;
+  /** False during title screen / tutorial. */
+  isEnabled: () => boolean;
+  getDecoy?: () => { x: number; y: number; z: number } | null;
+  /** A guard tagged the player (game applies stun + relic drop). */
+  onCatch: (guard: Guard) => void;
+  reduceFlashing?: () => boolean;
+}
 
 export interface AdvancedDeps {
   scene: THREE.Scene;
@@ -33,6 +60,32 @@ export interface AdvancedDeps {
   highQuality: boolean;
   getPlayer: () => { position: THREE.Vector3; velocity: THREE.Vector3 };
   getBotPositions?: () => readonly THREE.Vector3[];
+  /** Current objective for the ground guide arrows (null hides them). Polled ~4×/s. */
+  getGuideTarget?: () => GuideTarget | null;
+  /** Hazard circles the guide path should avoid. */
+  guideAvoid?: AvoidPoint[];
+  guards?: GuardDeps;
+  /** C3: receives the smooth night factor (0 day … 1 night) every frame it changes. */
+  onNightFactor?: (f: number) => void;
+  /** C5: draw the relics carried under the held one. */
+  carry?: {
+    getStack: () => readonly HeldLoot[];
+    getGeometry: (meshName: string) => THREE.BufferGeometry | undefined;
+    material: THREE.Material;
+    getYaw: () => number;
+    /** Respawning / title screen. */
+    isHidden: () => boolean;
+  };
+  /** C7: multi-part characters to swap for a merged 1-draw proxy when far from the camera. */
+  lod?: { root: THREE.Object3D; material: THREE.Material; farDist?: number }[];
+  /** C2: relic slots rival bots may target (live view). Omit to keep waypoint bots. */
+  getRivalSlots?: () => readonly RivalSlot[];
+  /** C8: safe points for the chased route (home plot, hub). */
+  getSafePoints?: () => readonly { x: number; y: number; z: number }[];
+  /** C8: a non-guard chaser (the Warden), or null. */
+  getExtraChaser?: () => { x: number; z: number } | null;
+  /** C3: hold the clock (title screen, tutorial). */
+  cyclePaused?: () => boolean;
 }
 
 export interface AdvancedHandle {
@@ -54,6 +107,18 @@ export interface AdvancedHandle {
     ttl: number;
     from: { x: number; y: number; z: number };
   }) => void;
+  guide: GuideArrows;
+  /** C8 policy (chased mode, expert retire). */
+  guideDirector: GuideDirector;
+  nav: NavGrid;
+  /** C1 relic guards (null when not configured). */
+  guards: GuardSystem | null;
+  /** C2 rival-thief planner (pass to LobbyBotManager.setPlanner), or null. */
+  rivals: RivalPlanner | null;
+  /** C3 day/night clock. */
+  cycle: DayNightCycle;
+  /** For the HUD night chip (A6). */
+  getCycle: () => { phase: CyclePhase; remaining: number };
   setVisible: (visible: boolean) => void;
   dispose: () => void;
 }
@@ -101,6 +166,43 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   ];
   flocks.forEach((f) => root.add(f.mesh));
 
+  // --- Guide arrows ------------------------------------------------------
+  const nav = new NavGrid(deps.colliders, { avoid: deps.guideAvoid });
+  const guide = new GuideArrows(nav);
+  guide.enabled = localStorage.getItem('sd_guide') !== '0';
+  root.add(guide.group);
+  let guideTarget: GuideTarget | null = null;
+  let guidePoll = 0;
+  const director = new GuideDirector(Number(localStorage.getItem('sd_playtime') ?? 0) || 0, (x, y, z) => new THREE.Vector3(x, y, z));
+  let playtimeSave = 10;
+
+  // --- Relic guards (C1) -------------------------------------------------
+  const gd = deps.guards;
+  const guards = gd ? new GuardSystem(nav, gd.slots, { bus, onCatch: gd.onCatch }) : null;
+  const guardVisuals = guards && gd ? new GuardVisuals(guards, gd.parts, gd.material) : null;
+  if (guardVisuals) root.add(guardVisuals.group);
+  const guardPushers: Pusher[] = (guards?.guards ?? []).map((g) => ({
+    x: g.x, y: g.y, z: g.z, vx: 0, vy: 0, vz: 0, radius: g.kind === 'dog' ? 0.38 : 0.45, height: g.kind === 'dog' ? 1.0 : 2.0,
+  }));
+
+  // --- Rival thieves (C2) -------------------------------------------------
+  const guardCircles = (guards?.guards ?? []).map((g) => ({ x: g.postX, z: g.postZ, r: g.tier.leash }));
+  const rivals = deps.getRivalSlots ? new RivalPlanner(nav, { getSlots: deps.getRivalSlots, getGuards: () => guardCircles }) : null;
+
+  // --- Multi-carry stack (C5) ---------------------------------------------
+  const carryVis = deps.carry ? new CarryStackVisual(deps.carry.getGeometry, deps.carry.material) : null;
+  if (carryVis) root.add(carryVis.group);
+
+  // --- Day/night (C3) ----------------------------------------------------
+  const cycle = new DayNightCycle(bus);
+  let lastNight = -1;
+
+  // --- Draw-call diet (C7): single-pass transparent DoubleSide, re-swept for late-spawned meshes.
+  let passSweep = 0;
+  const lods = (deps.lod ?? []).map((l) => new LodProxy(l.root, l.material, l.farDist));
+  lods.forEach((l) => root.add(l.mesh));
+  const camPos = new THREE.Vector3();
+
   // --- Input & feedback --------------------------------------------------
   const badge = makeBadge();
   const gamepad = new GamepadInput(deps.input, () => badge('🎮 Controller connected'));
@@ -136,6 +238,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   world.pushers.push(playerPusher);
   const botPushers: Pusher[] = [];
   const botPrev: THREE.Vector3[] = [];
+  world.pushers.push(...guardPushers);
 
   // --- Frame update via scene.onBeforeRender -----------------------------
   let last = performance.now();
@@ -148,6 +251,16 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
     // Guard against multiple renders per frame (e.g. shader pre-compile).
     if (rawDt <= 0) return;
 
+    passSweep -= rawDt;
+    if (passSweep <= 0) {
+      passSweep = 3;
+      forceSinglePassTransparent(scene);
+    }
+    const cam = args[2] as THREE.Camera | undefined;
+    if (cam && lods.length) {
+      cam.getWorldPosition(camPos);
+      for (const l of lods) l.update(camPos);
+    }
     gamepad.update(rawDt);
     debug?.update(rawDt);
     const dt = deps.isPaused() ? 0 : rawDt;
@@ -188,9 +301,60 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
       bp.z = pos.z;
     }
 
+    if (!(deps.cyclePaused?.() ?? false)) cycle.update(dt);
+    const nf = cycle.nightFactor;
+    if (Math.abs(nf - lastNight) > 1e-4) {
+      lastNight = nf;
+      deps.onNightFactor?.(nf);
+    }
+    if (guards && gd) {
+      guards.alertness = 1 + 0.2 * nf;
+      guards.update(dt, { player: gd.getPlayerView(), enabled: gd.isEnabled(), decoy: gd.getDecoy?.() ?? null });
+      guards.guards.forEach((g, i) => {
+        const gp = guardPushers[i]!;
+        gp.x = g.x; gp.y = g.y; gp.z = g.z; gp.vx = g.vx; gp.vz = g.vz;
+      });
+      guardVisuals?.update(dt, pl.position, gd.reduceFlashing?.() ?? false);
+    }
+    if (carryVis && deps.carry) {
+      carryVis.update(dt, deps.carry.getStack(), pl.position, pl.velocity, deps.carry.getYaw(), deps.carry.isHidden());
+    }
     world.update(dt);
     props.update(dt);
     relicToss.update(dt);
+    guidePoll -= dt;
+    if (guidePoll <= 0) {
+      guidePoll = 0.25;
+      guideTarget = deps.getGuideTarget?.() ?? null;
+    }
+    let chaser: { x: number; z: number } | null = deps.getExtraChaser?.() ?? null;
+    if (!chaser && guards) {
+      let bd = Infinity;
+      for (const g of guards.guards) {
+        if (g.state !== 'chase') continue;
+        const d = Math.hypot(g.x - pl.position.x, g.z - pl.position.z);
+        if (d < bd) { bd = d; chaser = g; }
+      }
+    }
+    const directed = director.update({
+      dt,
+      player: pl.position,
+      moving: Math.hypot(pl.velocity.x, pl.velocity.z) > 0.6,
+      base: guideTarget,
+      chaser: guideTarget ? chaser : null,
+      safe: deps.getSafePoints?.() ?? [],
+    });
+    guide.alpha = director.alpha;
+    guide.update(dt, pl.position, directed);
+    playtimeSave -= dt;
+    if (playtimeSave <= 0) {
+      playtimeSave = 10;
+      try {
+        localStorage.setItem('sd_playtime', String(Math.round(director.playTime)));
+      } catch {
+        // storage full / blocked: ignore
+      }
+    }
     shatter.update(dt);
     confetti.update(dt);
     for (const f of flocks) f.update(dt);
@@ -204,6 +368,13 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
     shatter: (x, y, z) => shatter.burst(x, y, z),
     gamepadConnected: () => gamepad.connected,
     tossRelic: (o) => relicToss.toss(o.target, o.isAlive, o.geometry, o.material, o.dirX, o.dirZ, o.ttl, o.from),
+    guide,
+    guideDirector: director,
+    nav,
+    guards,
+    rivals,
+    cycle,
+    getCycle: () => cycle.getCycle(),
     setVisible: (visible) => {
       root.visible = visible;
     },
@@ -213,6 +384,11 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
       debug?.dispose();
       props.dispose();
       relicToss.dispose();
+      guide.dispose();
+      guards?.dispose();
+      guardVisuals?.dispose();
+      carryVis?.dispose();
+      lods.forEach((l) => l.dispose());
       scene.onBeforeRender = prevHook;
       scene.remove(root);
     },

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/EventBus';
 import { getEffectiveCashPerSec, rollMutation, rollRelicForZone } from '../src/data/lootConfig';
 import { getNextRebirthCost, getRebirthMultiplier, isPadAvailable, TYCOON_PAD_BY_ID } from '../src/data/tycoonConfig';
+import { summarizeEconomy } from '../src/advanced/sim/EconomySim';
 import { GADGET_BY_ID } from '../src/data/gadgetConfig';
 import { EGG_TIERS } from '../src/data/petConfig';
 import { GameStore } from '../src/state/GameStore';
@@ -94,7 +95,7 @@ describe('Pets 3-to-1 Golden Fusion & Rebirth', () => {
     const store = new GameStore(bus);
     const econ = new EconomySystem(store, bus);
 
-    store.addCash(200_000);
+    store.addCash(2_000_000); // ≥ rebirth cost ($1.6M after the V3 balance pass)
     store.unlockPad('pad_ped2');
     store.setPedestal(0, 'gold_bar', 'normal');
     store.addPet('spark_drone', false);
@@ -130,12 +131,12 @@ describe('Pets 3-to-1 Golden Fusion & Rebirth', () => {
     );
     expect(rate5m * 60).toBeGreaterThan(EGG_TIERS.common.cost + GADGET_BY_ID.dash.cost);
 
-    // Rebirth 1 gate ($50,000) grants +50% permanent multiplier (1.5x)
-    expect(getNextRebirthCost(0)).toBe(50_000);
+    // Rebirth 1 gate ($1.6M after the V3 balance pass) grants +50% permanent multiplier (1.5x)
+    expect(getNextRebirthCost(0)).toBe(1_600_000);
     expect(getRebirthMultiplier(1)).toBeCloseTo(1.5);
   });
 
-  it('hits V2 Phase 6 simulated KPI pacing targets (FTUE <=35s/<=60s, Z2 4-6m, Z3 12-18m, Rebirth 45-70m)', () => {
+  it('hits V3 simulated KPI pacing targets (FTUE <=35s/<=60s, Z2 4-7m, Z3 after Rebirth 1, Rebirth 40-65m)', () => {
     const bus = new EventBus();
     const store = new GameStore(bus);
 
@@ -157,45 +158,15 @@ describe('Pets 3-to-1 Golden Fusion & Rebirth', () => {
     expect(stats.completedPages).toBe(1);
     expect(stats.bookMultiplier).toBeCloseTo(1.05);
 
-    // 3. Laser Hall progression (Ped3 + Exo-Gloves = $1550 total): within 4-6 min (240-360s)
-    // Player runs Z1 loop upgrading pedestals (~$55-85/s average effective rate -> $1550 in ~190s + setup = ~260s)
-    const earlyAvgRate = 12 + 32; // Gold Bar + Jade Idol + Coin/Swap bonuses
-    const setupToZ2Sec = 60 + Math.ceil((350 + 1200 - 120) / earlyAvgRate + 180);
-    expect(setupToZ2Sec).toBeGreaterThanOrEqual(240);
-    expect(setupToZ2Sec).toBeLessThanOrEqual(360);
-
-    // 4. Deep Vault progression (Exo-Gloves + Ped4 + Ped5 + Floor2 + LaunchPad ~= $29.8k total):
-    // At Z2 steady rate (~$240/s across 4 pedestals + Golden/Pet bonuses), 29,800 / 240 + setup ~= 14.5 min (within 12-18 min)
-    const z2SteadyRate = computeCashPerSec(
-      [
-        { relicId: 'silver_crown', mutation: 'normal' },
-        { relicId: 'cyber_core', mutation: 'normal' },
-        { relicId: 'jade_idol', mutation: 'normal' },
-        { relicId: 'jade_idol', mutation: 'normal' },
-      ],
-      0.1,
-      0,
-      1,
-      1.0
-    );
-    const z3UnlockSec = 300 + Math.ceil((2200 + 4500 + 8500 + 14000) / Math.max(1, z2SteadyRate * 0.17));
-    expect(z3UnlockSec).toBeGreaterThanOrEqual(12 * 60);
-    expect(z3UnlockSec).toBeLessThanOrEqual(18 * 60);
-
-    // 5. First Rebirth ($50k gate + vault buildup across Z1->Z2->Z3 runs + upgrades):
-    // Average full playthrough including fails/upgrades/pets hits 50k Rebirth gate at ~45-70 min
-    const rebirthGate = getNextRebirthCost(0);
-    const vaultPaceRate = computeCashPerSec(
-      [
-        { relicId: 'void_diamond', mutation: 'normal' },
-        { relicId: 'ruby_chalice', mutation: 'normal' },
-        { relicId: 'plasma_orb', mutation: 'normal' },
-      ],
-      0.22,
-      0,
-      1
-    );
-    expect(vaultPaceRate).toBeGreaterThan(2000);
-    expect(rebirthGate).toBe(50_000);
+    // 3–5. Zone 2 timing, Zone 3 unlock and first rebirth now come from the C4 economy
+    // simulator (real config + zone gates + measured NavGrid trip lengths) instead of
+    // hand-computed estimates. See src/advanced/sim/EconomySim.ts.
+    const sim = summarizeEconomy(16, { durationSec: 75 * 60 });
+    expect(sim.firstZone2TripAt).toBeGreaterThanOrEqual(4 * 60);
+    expect(sim.firstZone2TripAt).toBeLessThanOrEqual(7 * 60);
+    expect(sim.firstRebirthAt).toBeGreaterThanOrEqual(40 * 60);
+    expect(sim.firstRebirthAt).toBeLessThanOrEqual(65 * 60);
+    expect(sim.firstZone3TripAt).toBeGreaterThanOrEqual(sim.firstRebirthAt); // Zone 3 is gated by Rebirth 1
+    expect(getNextRebirthCost(0)).toBe(1_600_000);
   });
 });

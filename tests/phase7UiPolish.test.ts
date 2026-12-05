@@ -19,7 +19,7 @@ describe('Phase 7: UI Polish, Volume Sliders, Purchase/Shake Feedback & Responsi
     vi.useRealTimers();
   });
 
-  it('renders 5 round left-rail buttons (Shop, Pets, Book, Market, Settings) and sub-currencies', () => {
+  it('renders <= 6 simplified HUD primary widgets (Cash, Speed, More, Pets, Night Timer, Settings) and sub-currencies', () => {
     const bus = new EventBus();
     const store = new GameStore(bus);
     store.addCoins(42);
@@ -27,7 +27,7 @@ describe('Phase 7: UI Polish, Volume Sliders, Purchase/Shake Feedback & Responsi
 
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const onOpenMarket = vi.fn();
+    const onOpenMore = vi.fn();
 
     new HudController(host, store, bus, {
       onOpenShop: () => {},
@@ -35,18 +35,22 @@ describe('Phase 7: UI Polish, Volume Sliders, Purchase/Shake Feedback & Responsi
       onOpenQuests: () => {},
       onOpenRebirth: () => {},
       onOpenSettings: () => {},
-      onOpenMarket,
+      onOpenMore,
       onTriggerInteract: () => {},
     });
 
+    const visiblePrimary = Array.from(host.querySelectorAll('.hud-primary-item')).filter(
+      (el) => !el.classList.contains('hidden')
+    );
+    expect(visiblePrimary.length).toBeLessThanOrEqual(6);
     const labels = Array.from(host.querySelectorAll('.hud-rail-btn .hud-rail-label')).map(
       (el) => el.textContent
     );
-    expect(labels).toEqual(['Shop', 'Pets', 'Book', 'Market', 'Settings']);
+    expect(labels).toEqual(['More', 'Pets']);
     expect(host.querySelector('.hud-sub-currencies')?.textContent).toContain('Coins: 42 · Diamonds: 3');
 
-    (host.querySelector('.hud-rail-btn--market') as HTMLButtonElement).click();
-    expect(onOpenMarket).toHaveBeenCalledTimes(1);
+    (host.querySelector('.hud-rail-btn--more') as HTMLButtonElement).click();
+    expect(onOpenMore).toHaveBeenCalledTimes(1);
   });
 
   it('shakes button & displays missing amount when cash is insufficient, and emits particles + float text on purchase', () => {
@@ -88,10 +92,13 @@ describe('Phase 7: UI Polish, Volume Sliders, Purchase/Shake Feedback & Responsi
       () => {}
     );
     const sliders = host.querySelectorAll('.sd-slider-input') as NodeListOf<HTMLInputElement>;
-    expect(sliders.length).toBe(2);
+    expect(sliders.length).toBe(3);
     sliders[0]!.value = '40';
     sliders[0]!.dispatchEvent(new Event('input'));
     expect(store.state.settings.sfxVolume).toBeCloseTo(0.4);
+    sliders[2]!.value = '150';
+    sliders[2]!.dispatchEvent(new Event('input'));
+    expect(store.state.settings.cameraSensitivity).toBeCloseTo(1.5);
     modals.dispose();
   });
 
@@ -113,5 +120,28 @@ describe('Phase 7: UI Polish, Volume Sliders, Purchase/Shake Feedback & Responsi
     expect(hudCss).not.toContain('width: 38px;');
     expect(hudCss).toContain('min-width: 44px;');
     expect(hudCss).toContain('min-height: 44px;');
+  });
+});
+
+describe('UI art set (src/ui/art)', () => {
+  it('injects the full-colour art symbols and keeps the sprite lightweight', async () => {
+    const { injectIconSprite } = await import('../src/ui/icons');
+    const { ART_SYMBOLS } = await import('../src/ui/art');
+    document.body.innerHTML = '';
+    injectIconSprite();
+    const required = [
+      'art-cash', 'art-coin', 'art-gem', 'art-shoe', 'art-bag', 'art-rebirth', 'art-cps',
+      'ill-vault-shop', 'ill-shoe-shop', 'ill-aura-shop', 'ill-quests', 'ill-black-market',
+      'ill-daily-chest', 'ill-leaderboard', 'ill-rebirth', 'ill-pets', 'ill-settings', 'ill-inventory',
+      'gem-common', 'gem-uncommon', 'gem-rare', 'gem-epic', 'gem-legendary', 'gem-mythic',
+      'zone-1', 'zone-2', 'zone-3', 'art-lock', 'art-sun', 'art-moon', 'art-alert', 'art-key-f',
+      'art-close', 'art-check', 'art-star', 'deco-ribbon',
+    ];
+    for (const name of required) {
+      expect(document.getElementById(`sd-icon-${name}`)).not.toBeNull();
+    }
+    const bytes = Object.values(ART_SYMBOLS).reduce((n, a) => n + a.body.length, 0);
+    expect(bytes).toBeLessThan(60 * 1024);
+    expect(document.documentElement.style.getPropertyValue('--sd-art-gloss')).toContain('data:image/svg+xml');
   });
 });

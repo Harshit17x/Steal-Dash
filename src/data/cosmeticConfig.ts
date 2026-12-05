@@ -1,10 +1,11 @@
-export type CosmeticCategory = 'shirt' | 'pants' | 'hat' | 'trail';
+export type CosmeticCategory = 'shirt' | 'pants' | 'hat' | 'trail' | 'aura';
 
 export interface CosmeticItemConfig {
   id: string;
   category: CosmeticCategory;
   name: string;
   cost: number;
+  coinsCost?: number;
   hexColor?: number;
   cssColor?: string;
   meshName?: string | null;
@@ -204,11 +205,84 @@ export const TRAIL_COSMETICS: readonly CosmeticItemConfig[] = [
   },
 ];
 
+export const AURA_COSMETICS: readonly CosmeticItemConfig[] = [
+  {
+    id: 'aura_none',
+    category: 'aura',
+    name: 'No Aura',
+    cost: 0,
+    coinsCost: 0,
+    cssColor: '#94a3b8',
+    description: 'Stealth mode without a floor ring.',
+  },
+  {
+    id: 'aura_emerald',
+    category: 'aura',
+    name: 'Mint Pulse',
+    cost: 0,
+    coinsCost: 40,
+    hexColor: 0x3ddc5f,
+    cssColor: '#3ddc5f',
+    description: 'Clean emerald energy ring around your boots.',
+  },
+  {
+    id: 'aura_cyan',
+    category: 'aura',
+    name: 'Volt Orbit',
+    cost: 0,
+    coinsCost: 85,
+    hexColor: 0x36e3ff,
+    cssColor: '#36e3ff',
+    description: 'Crisp neon cyan runner halo.',
+  },
+  {
+    id: 'aura_gold',
+    category: 'aura',
+    name: 'Gilded Halo',
+    cost: 0,
+    coinsCost: 150,
+    hexColor: 0xffc531,
+    cssColor: '#ffc531',
+    description: 'Vault-grade golden shimmer ring.',
+  },
+  {
+    id: 'aura_flame',
+    category: 'aura',
+    name: 'Solar Flare',
+    cost: 0,
+    coinsCost: 240,
+    hexColor: 0xff5a36,
+    cssColor: '#ff5a36',
+    description: 'Fiery ember orbit that turns heads in The Lobby.',
+  },
+  {
+    id: 'aura_violet',
+    category: 'aura',
+    name: 'Void Nebula',
+    cost: 0,
+    coinsCost: 360,
+    hexColor: 0xa855f7,
+    cssColor: '#a855f7',
+    description: 'Deep Vault amethyst energy ring.',
+  },
+  {
+    id: 'aura_prism',
+    category: 'aura',
+    name: 'Prism Crown',
+    cost: 0,
+    coinsCost: 520,
+    hexColor: 0xff3d9a,
+    cssColor: '#ff3d9a',
+    description: 'Vivid magenta prism ring for master raiders.',
+  },
+];
+
 export const ALL_COSMETICS: readonly CosmeticItemConfig[] = [
   ...SHIRT_COSMETICS,
   ...PANTS_COSMETICS,
   ...HAT_COSMETICS,
   ...TRAIL_COSMETICS,
+  ...AURA_COSMETICS,
 ];
 
 export const COSMETIC_BY_ID: Record<string, CosmeticItemConfig> = Object.fromEntries(
@@ -221,4 +295,5 @@ export const DEFAULT_UNLOCKED_COSMETICS = [
   'hat_beanie',
   'hat_none',
   'trail_none',
+  'aura_none',
 ];

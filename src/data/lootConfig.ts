@@ -183,3 +183,30 @@ export function rollRelicForZone(zone: 1 | 2 | 3, rng: () => number = Math.rando
   }
   return candidates[0] ?? RELICS[0]!;
 }
+
+/**
+ * Distance-weighted relic selection (A8): deeper spawn pedestals farther from Hub
+ * smoothly boost weights of rarer relics in that zone (up to +45%).
+ */
+export function rollRelicForZoneWeighted(
+  zone: 1 | 2 | 3,
+  distFromHub: number,
+  rng: () => number = Math.random
+): RelicConfig {
+  const candidates = RELICS.filter((r) => (r.zoneWeights[zone] ?? 0) > 0);
+  if (candidates.length === 0) return RELICS[0]!;
+  const depthFactor = Math.max(0, Math.min(1, (distFromHub - 45) / 65));
+  const minZoneRank = zone === 3 ? RARITY_RANK.legendary : zone === 2 ? RARITY_RANK.rare : RARITY_RANK.uncommon;
+  const weights = candidates.map((r) => {
+    const base = r.zoneWeights[zone] ?? 0;
+    const bonus = RARITY_RANK[r.rarity] >= minZoneRank ? 1 + depthFactor * 0.45 : 1;
+    return base * bonus;
+  });
+  const total = weights.reduce((acc, w) => acc + w, 0);
+  let roll = rng() * total;
+  for (let i = 0; i < candidates.length; i++) {
+    roll -= weights[i]!;
+    if (roll <= 0) return candidates[i]!;
+  }
+  return candidates[0]!;
+}

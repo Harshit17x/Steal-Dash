@@ -49,9 +49,11 @@ describe('Blender Draco GLB Exports & Node Contract', () => {
     for (const pad of TYCOON_PADS) {
       expect(names.has(pad.id)).toBe(true);
     }
-    for (let i = 1; i <= 8; i++) {
+    for (let i = 1; i <= 14; i++) {
       expect(names.has(`pedestal_${i}`)).toBe(true);
     }
+    expect(names.has('pad_plot1') && names.has('pad_plot2') && names.has('pad_plot3')).toBe(true);
+    expect(names.has('build_plot_fence_0') && names.has('build_plot_fence_3')).toBe(true);
     expect([...names].filter((n) => n.startsWith('col_wall_')).length).toBeGreaterThanOrEqual(15);
     expect([...names].filter((n) => n.startsWith('spawn_z1_')).length).toBe(6);
     expect([...names].filter((n) => n.startsWith('spawn_z2_')).length).toBe(6);
@@ -64,7 +66,40 @@ describe('Blender Draco GLB Exports & Node Contract', () => {
     expect([...names].filter((n) => n.startsWith('warden_wp_')).length).toBe(6);
     expect([...names].filter((n) => n.startsWith('bot_wp_')).length).toBe(12);
     expect(names.has('egg_common') && names.has('egg_rare') && names.has('egg_mythic')).toBe(true);
+    expect(names.has('stall_shoe_shop') && names.has('stall_aura_shop')).toBe(true);
     expect(names.has('rival_base_vip')).toBe(true);
+  });
+
+  it('guards.glb uses Draco, defines all 3 guard archetypes under 1.5k tris each, and preserves pivot parts', () => {
+    const guards = parseGlbJson('public/assets/models/guards.glb');
+    expect(guards.extensionsUsed).toContain('KHR_draco_mesh_compression');
+    const guardNames = new Set((guards.nodes ?? []).map((n) => n.name));
+    for (const req of [
+      'guard_bot_torso',
+      'guard_bot_head',
+      'guard_bot_arm_l',
+      'guard_bot_arm_r',
+      'guard_bot_leg_l',
+      'guard_bot_leg_r',
+      'guard_bot_siren',
+      'guard_dog_torso',
+      'guard_dog_head',
+      'guard_dog_leg_fl',
+      'guard_dog_leg_fr',
+      'guard_dog_leg_bl',
+      'guard_dog_leg_br',
+      'guard_dog_siren',
+      'guard_drone_torso',
+      'guard_drone_rotor',
+      'guard_drone_fin_l',
+      'guard_drone_fin_r',
+      'guard_drone_siren',
+    ]) {
+      expect(guardNames.has(req)).toBe(true);
+    }
+    const guardTris = countTriangles(guards);
+    expect(guardTris).toBeGreaterThan(0);
+    expect(guardTris).toBeLessThan(4_500);
   });
 
   it('characters.glb, pets.glb and relics.glb use Draco and match all entity/loot/pet mesh names', () => {

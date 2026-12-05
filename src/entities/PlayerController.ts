@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeOutline } from '../advanced/perf/OutlineBake';
 import { SpringSway } from '../advanced/anim/SpringSway';
 import type { AudioManager } from '../core/AudioManager';
 import type { EventBus, HeldLoot } from '../core/EventBus';
@@ -28,15 +29,11 @@ const GROUND_SNAP = 0.3;
 const CARRY_ARM_ANGLE = 2.75;
 const RESPAWN_DELAY = 0.8;
 /** Walk phase scale matched to 0.72m leg * 0.75 rad swing so feet do not slide at base speed. */
-const WALK_OMEGA_SCALE = 1.85;
+// Stride frequency per m/s. V3 avatar has ~19% longer legs (hip 0.72 → 0.86 m), so fewer, longer steps.
+const WALK_OMEGA_SCALE = 1.55;
 const RAINBOW_TRAIL_COLORS = [0xff3b4e, 0xffc531, 0x3ddc5f, 0x2fa4ff, 0xa35bff, 0xff3d9a];
 
 export type { FaceExpression };
-
-const OUTLINE_MATERIAL = new THREE.MeshBasicMaterial({
-  color: 0x1d2433,
-  side: THREE.BackSide,
-});
 
 export function stepHorizontalVelocity(
   vx: number,
@@ -88,10 +85,12 @@ export function computeEffectiveSpeed(
   baseSpeed: number,
   petSpeedBonus: number,
   lootWeight: number,
-  carryUpgrade: number
+  carryUpgrade: number,
+  speedLevel = 0
 ): number {
   const carryFactor = Math.max(0.45, 1 - lootWeight * (1 - carryUpgrade));
-  return baseSpeed * (1 + petSpeedBonus) * carryFactor;
+  const upgradeFactor = 1 + Math.max(0, speedLevel) * 0.04;
+  return baseSpeed * upgradeFactor * (1 + petSpeedBonus) * carryFactor;
 }
 
 function applyVertexTint(geo: THREE.BufferGeometry, hexColor: number): void {
@@ -160,6 +159,7 @@ export class PlayerController {
   private invulnTimer = 0;
   private cloakActive = false;
   private dashSpeedBoost = 1.0;
+  private lastMaxSpeed = 6.0;
   private grappling = false;
   private grappleStart = new THREE.Vector3();
   private grappleTarget = new THREE.Vector3();
@@ -195,11 +195,15 @@ export class PlayerController {
   private appliedShirtId = '';
   private appliedPantsId = '';
   private appliedHatId = '';
+  private appliedAuraId = '';
+  private auraRing: THREE.Mesh | null = null;
+  private auraMat: THREE.MeshStandardMaterial | null = null;
   private cloakMaterial: THREE.MeshStandardMaterial;
 
   private petSpeedBonusProvider: () => number = () => 0;
   private petJumpBonusProvider: () => number = () => 0;
   private petCarryBonusProvider: () => number = () => 0;
+  private speedLevelProvider: () => number = () => this.store.state.speedLevel ?? 0;
 
   constructor(
     private store: GameStore,
@@ -207,6 +211,10 @@ export class PlayerController {
     private audio?: AudioManager
   ) {
     this.group.name = 'player_root';
+    // Yaw first, then lean/pitch in the character's own frame. With the default 'XYZ'
+    // order the run lean was applied around the WORLD X axis, so running east/west
+    // tilted the body sideways (the "runs slanted" bug).
+    this.visualRig.rotation.order = 'YXZ';
     this.group.add(this.visualRig);
 
     this.cloakMaterial = new THREE.MeshStandardMaterial({
@@ -242,6 +250,10 @@ export class PlayerController {
     this.petCarryBonusProvider = fn;
   }
 
+  setSpeedLevelProvider(fn: () => number): void {
+    this.speedLevelProvider = fn;
+  }
+
   initVisuals(
     parts: Map<string, THREE.Mesh>,
     relicGeometries: Map<string, THREE.BufferGeometry>,
@@ -272,14 +284,20 @@ export class PlayerController {
     this.appliedShirtId = '';
     this.appliedPantsId = '';
     this.appliedHatId = '';
+    this.appliedAuraId = '';
+    if (this.auraRing) {
+      this.group.remove(this.auraRing);
+      this.auraRing.geometry.dispose();
+      this.auraMat?.dispose();
+      this.auraRing = null;
+      this.auraMat = null;
+    }
 
+    // C7: bake the outline shell into the part geometry (0 extra draw calls; was a BackSide child mesh per part).
     const attachOutline = (parent: THREE.Mesh, scale = 1.08) => {
-      const outline = new THREE.Mesh(parent.geometry, OUTLINE_MATERIAL);
-      outline.scale.setScalar(scale);
-      outline.castShadow = false;
-      outline.receiveShadow = false;
-      parent.add(outline);
-      this.outlineMeshes.push(outline);
+      const old = parent.geometry;
+      parent.geometry = bakeOutline(old, (scale - 1) * 0.3);
+      old.dispose();
     };
 
     for (const [name, mesh] of parts.entries()) {
@@ -319,8 +337,12 @@ export class PlayerController {
           const faceMat = new THREE.MeshBasicMaterial({
             map: facesTexture,
             transparent: true,
-            alphaTest: 0.1,
+            alphaTest: 0.03,
             depthWrite: false,
+            // Decal sits ~4 mm off the head: pull it forward in depth so it never z-fights.
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
           });
           this.faceQuad = new THREE.Mesh(faceGeo, faceMat);
           this.faceQuad.position.set(0, -0.01, -0.244);
@@ -358,6 +380,27 @@ export class PlayerController {
     this.heldPivot.position.set(0, 2.08, -0.1);
     this.heldPivot.rotation.set(0, 0, 0);
     this.heldPivot.clear(); // re-init safe
+
+    // 1-draw-call cosmetic floor aura ring (A7), hidden unless equipped
+    const auraGeo = new THREE.RingGeometry(0.58, 0.88, 24);
+    auraGeo.rotateX(-Math.PI / 2);
+    this.auraMat = new THREE.MeshStandardMaterial({
+      color: 0x3ddc5f,
+      emissive: 0x3ddc5f,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    this.auraRing = new THREE.Mesh(auraGeo, this.auraMat);
+    this.auraRing.name = 'player_aura_ring';
+    this.auraRing.position.set(0, 0.06, 0);
+    this.auraRing.castShadow = false;
+    this.auraRing.receiveShadow = false;
+    this.auraRing.visible = false;
+    this.group.add(this.auraRing);
     this.heldPivot.add(this.heldMesh);
     this.visualRig.add(this.heldPivot);
     this.heldSway.reset();
@@ -395,6 +438,21 @@ export class PlayerController {
         this.hatMesh.visible = true;
       } else {
         this.hatMesh.visible = false;
+      }
+    }
+
+    const nextAuraId = cos.auraId ?? 'aura_none';
+    if (nextAuraId !== this.appliedAuraId) {
+      this.appliedAuraId = nextAuraId;
+      const cfg = COSMETIC_BY_ID[nextAuraId];
+      if (this.auraRing && this.auraMat) {
+        if (cfg?.hexColor && nextAuraId !== 'aura_none') {
+          this.auraMat.color.setHex(cfg.hexColor);
+          this.auraMat.emissive.setHex(cfg.hexColor);
+          this.auraRing.visible = true;
+        } else {
+          this.auraRing.visible = false;
+        }
       }
     }
   }
@@ -457,6 +515,11 @@ export class PlayerController {
 
   getYaw(): number {
     return this.yaw;
+  }
+
+  /** Top run speed from the last tick (carry weight, upgrades, dash). Read by guards (C1). */
+  getEffectiveSpeed(): number {
+    return this.lastMaxSpeed;
   }
 
   isCloaked(): boolean {
@@ -524,6 +587,10 @@ export class PlayerController {
     this.audio?.playJump();
   }
 
+  isGrounded(): boolean {
+    return this.grounded;
+  }
+
   isStunned(): boolean {
     return this.stunTimer > 0;
   }
@@ -565,6 +632,7 @@ export class PlayerController {
     const dropped = this.store.heldLoot;
     if (!keepLootPending) {
       this.store.heldLoot = null;
+      this.store.carryStack = []; // C5: a capture loses the whole stack
     }
     this.respawning = true;
     this.respawnTimer = RESPAWN_DELAY;
@@ -664,12 +732,14 @@ export class PlayerController {
     }
 
     // Effective speed with Carry-Weight formula (reduced by Ember Drake + base carry pads)
-    const lootWeight = this.store.heldLoot?.weight ?? 0;
+    const lootWeight = this.store.carryWeight();
     const carryUpgrade = Math.min(0.85, getCarryUpgradeFromPads(this.store.state.unlockedPads) + this.petCarryBonusProvider());
     const petSpeedBonus = this.petSpeedBonusProvider();
+    const speedLevel = this.speedLevelProvider();
     const maxSpeed =
-      computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade) *
+      computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade, speedLevel) *
       this.dashSpeedBoost;
+    this.lastMaxSpeed = maxSpeed;
 
     // Transform input relative to camera yaw
     const sinY = Math.sin(cameraYaw);
@@ -839,7 +909,25 @@ export class PlayerController {
     this.visualRig.scale.set(xzScale * popScale, this.squashY * popScale, xzScale * popScale);
     this.visualRig.rotation.y = this.yaw;
 
-    const lootWeight = this.store.heldLoot?.weight ?? 0;
+    if (this.auraRing && this.auraMat) {
+      const auraCfg = COSMETIC_BY_ID[this.store.state.cosmetics?.auraId ?? 'aura_none'];
+      const hasAura = Boolean(auraCfg?.hexColor) && !this.cloakActive && !this.respawning;
+      this.auraRing.visible = hasAura;
+      if (hasAura) {
+        if (this.store.state.settings.reduceFlashing) {
+          this.auraRing.scale.setScalar(1.0);
+          this.auraMat.emissiveIntensity = 0.4;
+        } else {
+          // <= 1.2 Hz gentle pulse & slow rotation (< 1.5 Hz cap)
+          this.auraRing.rotation.y += dt * 1.1;
+          const wave = Math.sin(this.idleTime * Math.PI * 2 * 1.2);
+          this.auraRing.scale.setScalar(1 + wave * 0.06);
+          this.auraMat.emissiveIntensity = 0.42 + wave * 0.14;
+        }
+      }
+    }
+
+    const lootWeight = this.store.carryWeight();
     const speedRatio = Math.min(1, horizSpeed / PLAYER_BASE_SPEED);
 
     // Loot sack grows cleanly from 0.6 -> 1.2 with carried weight

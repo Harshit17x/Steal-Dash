@@ -106,6 +106,18 @@ export const ZONE_LIGHT_PROFILES: Record<ZoneLightId, ZoneLightProfile> = {
   z3: { hemiSky: 0xf0e0ba, fogColor: 0xd4cab2, sunIntensity: 2.0 },
 };
 
+/** C3 night look: moonlit blue, still readable (sun dims to ~30%, not black). */
+export const NIGHT_LIGHT = {
+  hemiSky: 0x6273b8,
+  fog: 0x26335f,
+  sun: 0x9fb6ff,
+  skyTop: 0x0d1636,
+  skyHorizon: 0x2c3c72,
+  skyBottom: 0x1a2650,
+  sunDim: 0.7,
+  hemiDim: 0.3,
+};
+
 export interface SimCallbacks {
   onFixedTick: (dt: number, input: InputSnapshot, elapsedSimTime: number) => void;
   onVisualUpdate: (visualDt: number, elapsedTime: number) => void;
@@ -215,6 +227,12 @@ export class GameEngine {
 
   private dirLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  /** C3 day/night: 0 = day, 1 = night. Blended into lights/sky/fog via uniforms only. */
+  private nightFactor = 0;
+  private daySky = { top: new THREE.Color(0x5aa9ff), horizon: new THREE.Color(0xbfe3ff), bottom: new THREE.Color(0x9dd1ff) };
+  private dayFogHex = 0xbfe3ff;
+  private daySunHex = 0xfff3dc;
+  private nightTmp = new THREE.Color();
   private skyDome: THREE.Mesh;
   private skyUniforms: {
     topColor: { value: THREE.Color };
@@ -585,39 +603,66 @@ export class GameEngine {
     const alpha = Math.min(1, Math.max(0, dt) * 3.0);
 
     this.zoneHemiTargetTmp.setHex(profile.hemiSky);
+    const n = this.nightFactor;
+    if (n > 0) this.zoneHemiTargetTmp.lerp(this.nightTmp.setHex(NIGHT_LIGHT.hemiSky), n);
     this.hemiLight.color.lerp(this.zoneHemiTargetTmp, alpha);
 
-    if (this.scene.fog instanceof THREE.Fog && !(this.goldenHourActive && !this.reduceFlashing)) {
-      this.zoneFogTargetTmp.setHex(profile.fogColor);
+    if (this.scene.fog instanceof THREE.Fog) {
+      if (!(this.goldenHourActive && !this.reduceFlashing)) this.zoneFogTargetTmp.setHex(profile.fogColor);
+      else this.zoneFogTargetTmp.setHex(this.dayFogHex);
+      if (n > 0) this.zoneFogTargetTmp.lerp(this.nightTmp.setHex(NIGHT_LIGHT.fog), n);
       this.scene.fog.color.lerp(this.zoneFogTargetTmp, alpha);
     }
 
     this.dirLight.intensity = THREE.MathUtils.lerp(
       this.dirLight.intensity,
-      profile.sunIntensity,
+      profile.sunIntensity * (1 - NIGHT_LIGHT.sunDim * n),
       alpha
     );
+    this.hemiLight.intensity = 0.75 * (1 - NIGHT_LIGHT.hemiDim * n);
+    this.scene.environmentIntensity = 0.12 * (1 - 0.3 * n);
+  }
+
+  /** C3: set how "night" it is (0..1). Smooth input → smooth lighting; no shader recompiles. */
+  setNightFactor(f: number): void {
+    const n = Math.max(0, Math.min(1, f));
+    if (Math.abs(n - this.nightFactor) < 1e-4) return;
+    this.nightFactor = n;
+    this.applySky();
+  }
+
+  getNightFactor(): number {
+    return this.nightFactor;
+  }
+
+  private applySky(): void {
+    const n = this.nightFactor;
+    const u = this.skyUniforms;
+    u.topColor.value.copy(this.daySky.top).lerp(this.nightTmp.setHex(NIGHT_LIGHT.skyTop), n);
+    u.horizonColor.value.copy(this.daySky.horizon).lerp(this.nightTmp.setHex(NIGHT_LIGHT.skyHorizon), n);
+    u.bottomColor.value.copy(this.daySky.bottom).lerp(this.nightTmp.setHex(NIGHT_LIGHT.skyBottom), n);
+    this.dirLight.color.setHex(this.daySunHex).lerp(this.nightTmp.setHex(NIGHT_LIGHT.sun), n);
   }
 
   setSkyGoldenHour(active: boolean): void {
     this.goldenHourActive = active;
     if (active && !this.reduceFlashing) {
-      this.skyUniforms.topColor.value.setHex(0xff9f43);
-      this.skyUniforms.horizonColor.value.setHex(0xffe19c);
-      this.skyUniforms.bottomColor.value.setHex(0xffc978);
-      if (this.scene.fog instanceof THREE.Fog) {
-        this.scene.fog.color.setHex(0xffe19c);
-      }
-      this.dirLight.color.setHex(0xffcf70);
+      this.daySky.top.setHex(0xff9f43);
+      this.daySky.horizon.setHex(0xffe19c);
+      this.daySky.bottom.setHex(0xffc978);
+      this.dayFogHex = 0xffe19c;
+      this.daySunHex = 0xffcf70;
     } else {
-      this.skyUniforms.topColor.value.setHex(0x5aa9ff);
-      this.skyUniforms.horizonColor.value.setHex(0xbfe3ff);
-      this.skyUniforms.bottomColor.value.setHex(0x9dd1ff);
-      if (this.scene.fog instanceof THREE.Fog) {
-        this.scene.fog.color.setHex(0xbfe3ff);
-      }
-      this.dirLight.color.setHex(0xfff3dc);
+      this.daySky.top.setHex(0x5aa9ff);
+      this.daySky.horizon.setHex(0xbfe3ff);
+      this.daySky.bottom.setHex(0x9dd1ff);
+      this.dayFogHex = 0xbfe3ff;
+      this.daySunHex = 0xfff3dc;
     }
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.setHex(this.dayFogHex).lerp(this.nightTmp.setHex(NIGHT_LIGHT.fog), this.nightFactor);
+    }
+    this.applySky();
   }
 
   setAdPaused(paused: boolean): void {

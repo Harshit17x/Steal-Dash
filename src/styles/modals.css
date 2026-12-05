@@ -583,3 +583,303 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Art-driven polish (src/ui/art): tile art, More menu cards, stats    */
+/* ------------------------------------------------------------------ */
+
+.modal-tile-rarity {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+}
+
+.modal-tile-rarity .sd-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.modal-card-tile {
+  box-shadow: 0 4px 0 rgba(29, 36, 51, 0.16);
+}
+
+.modal-card-tile.has-art > div:first-of-type {
+  padding-right: 50px;
+}
+
+.modal-tile-art {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 2.5px solid var(--panel-stroke);
+  box-shadow: 0 3px 0 rgba(29, 36, 51, 0.18);
+}
+
+.modal-tile-art .sd-icon {
+  width: 34px;
+  height: 34px;
+}
+
+.modal-tile-badge {
+  top: -9px;
+  right: -9px;
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: 0;
+  z-index: 2;
+}
+
+.modal-tile-badge .sd-icon {
+  width: 30px;
+  height: 30px;
+}
+
+.modal-item--art {
+  justify-content: flex-start;
+}
+
+.modal-item--art .modal-item-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal-item-art {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.item-title .sd-icon,
+.item-meta .sd-icon {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+/* Wider Bag & Menu with a 3-up card grid */
+.modal-panel--more-menu {
+  width: min(700px, 95vw);
+}
+
+.more-stats {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px;
+  background: #ffffff;
+}
+
+.more-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 2px solid var(--panel-stroke);
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--panel-ink);
+}
+
+.more-stat .sd-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.more-stat b {
+  font-weight: 400;
+}
+
+.more-stat--gadget {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.more-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.more-card {
+  --card-accent: var(--c-primary);
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 10px 10px;
+  overflow: visible;
+  background: #ffffff;
+  cursor: pointer;
+  transition: transform 100ms ease, box-shadow 100ms ease;
+}
+
+.more-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 0 rgba(29, 36, 51, 0.2);
+}
+
+.more-card:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 rgba(29, 36, 51, 0.2);
+}
+
+.more-card-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 86px;
+  margin: 0 -10px;
+  border-radius: calc(var(--radius-m) - 4px) calc(var(--radius-m) - 4px) 0 0;
+  background: var(--sd-art-sparkle, none) 0 0 / 40px 40px repeat,
+    radial-gradient(circle at 50% 60%, rgba(255, 255, 255, 0.55), transparent 62%),
+    var(--card-accent);
+  border-bottom: 3px solid var(--panel-stroke);
+}
+
+.more-card-art .sd-ill {
+  width: 74px;
+  height: 74px;
+  filter: drop-shadow(0 3px 0 rgba(29, 36, 51, 0.3));
+  transition: transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.more-card:hover .more-card-art .sd-ill {
+  transform: scale(1.08) rotate(-3deg);
+}
+
+.more-card-ribbon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 30px;
+  margin: -16px -16px 0;
+  color: var(--card-accent);
+  z-index: 1;
+}
+
+.more-card-ribbon-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.more-card-ribbon .modal-tile-title {
+  position: relative;
+  margin: -4px 0 0;
+  padding: 0 16px;
+  font-size: 15px;
+  line-height: 1;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  -webkit-text-stroke: 1.3px var(--panel-stroke);
+  paint-order: stroke fill;
+}
+
+.more-card .modal-tile-meta {
+  min-height: 2.6em;
+  text-align: center;
+}
+
+.more-card-alert {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--c-danger);
+  border: 3px solid var(--panel-stroke);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-size: 16px;
+  box-shadow: 0 3px 0 var(--c-danger-dark);
+  animation: sd-alert-bob 1.4s ease-in-out infinite;
+}
+
+@keyframes sd-alert-bob {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-3px) scale(1.06);
+  }
+}
+
+@media (max-width: 640px) {
+  .more-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .more-card-art {
+    height: 70px;
+  }
+  .more-card-art .sd-ill {
+    width: 60px;
+    height: 60px;
+  }
+  .more-stat {
+    font-size: 13px;
+  }
+  .more-stat--gadget {
+    display: none;
+  }
+  .sd-panel-header.has-art {
+    padding-left: 74px;
+    min-height: 64px;
+  }
+  .sd-panel-art {
+    width: 54px;
+    height: 54px;
+    left: 10px;
+  }
+  .sd-panel-title {
+    font-size: 20px;
+  }
+}
+
+@media (max-height: 500px) {
+  .more-card-art {
+    height: 64px;
+  }
+  .more-card-art .sd-ill {
+    width: 54px;
+    height: 54px;
+  }
+  .sd-panel-header.has-art {
+    min-height: 56px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    padding-left: 70px;
+  }
+  .sd-panel-art {
+    width: 48px;
+    height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .more-card-alert {
+    animation: none;
+  }
+  .more-card,
+  .more-card-art .sd-ill {
+    transition: none;
+  }
+}

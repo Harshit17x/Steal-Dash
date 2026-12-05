@@ -1,6 +1,7 @@
 import type { EventBus } from '../core/EventBus';
 import { GADGETS, GADGET_BY_ID } from '../data/gadgetConfig';
 import { MUTATIONS, RARITY_COLORS } from '../data/lootConfig';
+import { getDisplayedSpeed } from '../data/speedConfig';
 import {
   getCarryUpgradeFromPads,
   getNextRebirthCost,
@@ -10,6 +11,7 @@ import {
 } from '../data/tycoonConfig';
 import type { GameStore } from '../state/GameStore';
 import { getUtcDayKey } from '../systems/DailyChestSystem';
+import { rarityGem } from './art';
 import { createIcon, type IconName } from './icons';
 
 export function formatCash(value: number): string {
@@ -29,8 +31,15 @@ export interface HudActions {
   onOpenDaily?: () => void;
   onOpenLeaderboard?: () => void;
   onOpenMarket?: () => void;
+  onOpenShoes?: () => void;
+  onOpenMore?: () => void;
   onTriggerInteract: () => void;
   onTriggerEmote?: () => void;
+}
+
+export interface NightCycleDisplay {
+  phase: 'day' | 'night';
+  remaining: number;
 }
 
 export interface HudObjective {
@@ -44,20 +53,28 @@ export class HudController {
   private cashEl: HTMLSpanElement;
   private rateEl: HTMLSpanElement;
   private subCurrencyEl: HTMLDivElement;
+  private coinsValEl: HTMLSpanElement;
+  private diamondsValEl: HTMLSpanElement;
   private marketChipEl: HTMLButtonElement;
   private boostBadgeEl: HTMLSpanElement;
+  private speedChipEl: HTMLButtonElement;
+  private speedValEl: HTMLSpanElement;
+  private nightChipEl: HTMLDivElement;
+  private nightLabelEl: HTMLSpanElement;
+  private nightIconWrap: HTMLSpanElement;
+  private lastNightPhase: 'day' | 'night' = 'day';
 
+  private objectiveWrap: HTMLDivElement;
   private objectiveLabelEl: HTMLSpanElement;
   private objectivePctEl: HTMLSpanElement;
   private objectiveFillEl: HTMLDivElement;
 
-  private shopDotEl: HTMLSpanElement;
+  private moreDotEl: HTMLSpanElement;
   private petsDotEl: HTMLSpanElement;
-  private questsDotEl: HTMLSpanElement;
-  private rebirthDotEl: HTMLSpanElement;
-  private dailyDotEl: HTMLSpanElement;
 
   private wardenVignette: HTMLDivElement;
+  private speedLinesEl: HTMLDivElement;
+  private speedLinesTimer = 0;
   private screenFlashEl: HTMLDivElement;
   private alertBanner: HTMLDivElement;
 
@@ -89,45 +106,70 @@ export class HudController {
     const hud = document.createElement('div');
     hud.className = 'hud-shell';
 
-    // Top bar: Left Cash | Center Objective | Right Settings
+    // Top bar: Transient Objective Center (Tutorial) | Top-Right Night Timer + Settings (+ Minimap hidden toggle)
     const topBar = document.createElement('div');
     topBar.className = 'hud-top-bar';
 
-    const leftTop = document.createElement('div');
-    leftTop.className = 'hud-left-top';
+    // Bottom-Left Primary Cluster: Speed chip stacked cleanly above Cash chip
+    const bottomLeft = document.createElement('div');
+    bottomLeft.className = 'hud-bottom-left';
 
     this.cashChip = document.createElement('div');
-    this.cashChip.className = 'hud-cash-chip';
+    this.cashChip.className = 'hud-cash-chip hud-primary-item';
+    this.cashChip.setAttribute('aria-label', 'Cash');
     const coinWrap = document.createElement('span');
     coinWrap.className = 'hud-cash-icon';
-    coinWrap.appendChild(createIcon('coin'));
+    coinWrap.appendChild(createIcon('art-cash'));
 
     const cashStack = document.createElement('div');
     cashStack.className = 'hud-cash-stack';
     this.cashEl = document.createElement('span');
     this.cashEl.className = 'hud-cash-val';
+
+    const rateRow = document.createElement('span');
+    rateRow.className = 'hud-rate-row';
     this.rateEl = document.createElement('span');
     this.rateEl.className = 'hud-rate-val';
-    cashStack.append(this.cashEl, this.rateEl);
-    this.cashChip.append(coinWrap, cashStack);
+    rateRow.append(createIcon('art-cps', 'hud-rate-icon'), this.rateEl);
 
+    // Coins / Diamonds as icon + number; hidden labels keep the readable text
+    // ("Coins: 42 · Diamonds: 3") for screen readers.
     this.subCurrencyEl = document.createElement('div');
     this.subCurrencyEl.className = 'hud-sub-currencies';
+    const srText = (text: string) => {
+      const el = document.createElement('span');
+      el.className = 'sr-only';
+      el.textContent = text;
+      return el;
+    };
+    this.coinsValEl = document.createElement('span');
+    this.coinsValEl.className = 'hud-sub-val';
+    this.diamondsValEl = document.createElement('span');
+    this.diamondsValEl.className = 'hud-sub-val';
+    const coinsGroup = document.createElement('span');
+    coinsGroup.className = 'hud-sub-item';
+    coinsGroup.append(createIcon('art-coin'), srText('Coins: '), this.coinsValEl);
+    const gemsGroup = document.createElement('span');
+    gemsGroup.className = 'hud-sub-item';
+    gemsGroup.append(srText(' · Diamonds: '), createIcon('art-gem'), this.diamondsValEl);
+    this.subCurrencyEl.append(coinsGroup, gemsGroup);
 
+    cashStack.append(this.cashEl, rateRow, this.subCurrencyEl);
+    this.cashChip.append(coinWrap, cashStack);
+
+    // Market countdown kept off-screen/accessible via More drawer
     this.marketChipEl = document.createElement('button');
     this.marketChipEl.type = 'button';
-    this.marketChipEl.className = 'sd-btn sd-btn--purple sd-btn--sm hud-market-chip';
+    this.marketChipEl.className = 'sd-btn sd-btn--purple sd-btn--sm hud-market-chip hidden';
     this.marketChipEl.textContent = 'Market 5:00';
     this.marketChipEl.addEventListener('click', () => this.actions.onOpenMarket?.());
 
     this.boostBadgeEl = document.createElement('span');
     this.boostBadgeEl.className = 'hud-boost-chip hidden';
 
-    leftTop.append(this.cashChip, this.subCurrencyEl, this.marketChipEl, this.boostBadgeEl);
-
-    // Objective chip
-    const objectiveWrap = document.createElement('div');
-    objectiveWrap.className = 'hud-objective-wrap';
+    // Objective chip (shown only while Tutorial / customObjective is active)
+    this.objectiveWrap = document.createElement('div');
+    this.objectiveWrap.className = 'hud-objective-wrap hidden';
     const objectiveChip = document.createElement('div');
     objectiveChip.className = 'hud-objective-chip';
 
@@ -149,60 +191,39 @@ export class HudController {
     this.objectiveFillEl.className = 'hud-objective-fill';
     objBar.appendChild(this.objectiveFillEl);
     objectiveChip.append(objRow, objBar);
-    objectiveWrap.appendChild(objectiveChip);
+    this.objectiveWrap.appendChild(objectiveChip);
 
-    // Top-right Controls (Buttons + Minimap Compass Chip)
+    // Top-right Controls: Night Timer + Settings Cog (+ Minimap toggled off by default)
     const rightCol = document.createElement('div');
     rightCol.className = 'hud-right-col';
 
     const topRight = document.createElement('div');
     topRight.className = 'hud-right-top';
 
-    const dailyBtn = document.createElement('button');
-    dailyBtn.type = 'button';
-    dailyBtn.className = 'sd-btn sd-btn--gold hud-top-btn hud-daily-btn';
-    dailyBtn.setAttribute('aria-label', 'Daily Chest');
-    dailyBtn.title = 'Daily Reward';
-    dailyBtn.appendChild(createIcon('gift'));
-    this.dailyDotEl = document.createElement('span');
-    this.dailyDotEl.className = 'hud-rail-dot hidden';
-    this.dailyDotEl.textContent = '!';
-    dailyBtn.appendChild(this.dailyDotEl);
-    dailyBtn.addEventListener('click', () => this.actions.onOpenDaily?.());
+    this.nightChipEl = document.createElement('div');
+    this.nightChipEl.className = 'hud-night-chip hud-primary-item';
+    this.nightChipEl.setAttribute('aria-label', 'Day Night Timer');
+    this.nightIconWrap = document.createElement('span');
+    this.nightIconWrap.className = 'hud-night-icon';
+    this.nightIconWrap.appendChild(createIcon('art-sun'));
+    this.nightLabelEl = document.createElement('span');
+    this.nightLabelEl.className = 'hud-night-label';
+    this.nightLabelEl.textContent = 'DAY';
+    this.nightChipEl.append(this.nightIconWrap, this.nightLabelEl);
 
-    const lbBtn = document.createElement('button');
-    lbBtn.type = 'button';
-    lbBtn.className = 'sd-btn sd-btn--muted hud-top-btn hud-lb-btn';
-    lbBtn.setAttribute('aria-label', 'Leaderboard');
-    lbBtn.title = 'Arena Rankings';
-    lbBtn.appendChild(createIcon('trophy'));
-    lbBtn.addEventListener('click', () => this.actions.onOpenLeaderboard?.());
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'hud-top-btn hud-settings-btn hud-primary-item';
+    settingsBtn.setAttribute('aria-label', 'Settings');
+    settingsBtn.title = 'Settings';
+    settingsBtn.appendChild(createIcon('art-cog'));
+    settingsBtn.addEventListener('click', () => actions.onOpenSettings());
 
-    const rebirthTopBtn = document.createElement('button');
-    rebirthTopBtn.type = 'button';
-    rebirthTopBtn.className = 'sd-btn sd-btn--purple hud-top-btn hud-rebirth-btn';
-    rebirthTopBtn.setAttribute('aria-label', 'Rebirth');
-    rebirthTopBtn.title = 'Rebirth Portal';
-    rebirthTopBtn.appendChild(createIcon('rebirth'));
-    this.rebirthDotEl = document.createElement('span');
-    this.rebirthDotEl.className = 'hud-rail-dot hidden';
-    this.rebirthDotEl.textContent = '!';
-    rebirthTopBtn.appendChild(this.rebirthDotEl);
-    rebirthTopBtn.addEventListener('click', () => this.actions.onOpenRebirth());
+    topRight.append(this.nightChipEl, settingsBtn);
 
-    const emoteBtn = document.createElement('button');
-    emoteBtn.type = 'button';
-    emoteBtn.className = 'sd-btn sd-btn--primary hud-top-btn hud-emote-btn';
-    emoteBtn.setAttribute('aria-label', 'Emote');
-    emoteBtn.title = 'Wave / Dance [G]';
-    emoteBtn.appendChild(createIcon('sparkles'));
-    emoteBtn.addEventListener('click', () => this.actions.onTriggerEmote?.());
-
-    topRight.append(dailyBtn, lbBtn, rebirthTopBtn, emoteBtn);
-
-    // Stylized Hub-and-Spokes Minimap / Home Compass Chip
+    // Stylized Hub-and-Spokes Minimap (hidden by default; toggled via More drawer)
     this.minimapChip = document.createElement('div');
-    this.minimapChip.className = 'hud-minimap-chip';
+    this.minimapChip.className = 'hud-minimap-chip hidden';
     this.minimapChip.setAttribute('aria-label', 'Arena Minimap');
     const zones = [
       { cls: 'hud-mm-zone hud-mm-z3', title: 'Deep Vault' },
@@ -226,41 +247,54 @@ export class HudController {
     this.minimapChip.append(this.minimapHomeArrow, this.minimapPlayerDot);
 
     rightCol.append(topRight, this.minimapChip);
-    topBar.append(leftTop, objectiveWrap, rightCol);
+    topBar.append(this.objectiveWrap, rightCol);
 
-    // Left rail: 5 round icon buttons (Shop, Pets, Book, Market, Settings)
+    // Left rail: Compact 2-button action cluster (More/Bag with "!" badge, Pets)
     const leftRail = document.createElement('div');
     leftRail.className = 'hud-left-rail';
 
-    const shopItem = this.makeRailBtn('Shop', 'shop', 'hud-rail-btn--shop', () => actions.onOpenShop());
-    const petsItem = this.makeRailBtn('Pets', 'paw', 'hud-rail-btn--pets', () => actions.onOpenPets());
-    const bookItem = this.makeRailBtn('Book', 'book', 'hud-rail-btn--quests', () => actions.onOpenQuests());
-    const marketItem = this.makeRailBtn('Market', 'star', 'hud-rail-btn--market', () =>
-      (actions.onOpenMarket ?? actions.onOpenShop)()
+    const moreItem = this.makeRailBtn('More', 'art-bag', 'hud-rail-btn--more hud-primary-item', () =>
+      (actions.onOpenMore ?? actions.onOpenShop)()
     );
-    const settingsItem = this.makeRailBtn(
-      'Settings',
-      'settings',
-      'hud-rail-btn--settings hud-settings-btn',
-      () => actions.onOpenSettings()
+    const petsItem = this.makeRailBtn('Pets', 'art-paw', 'hud-rail-btn--pets hud-primary-item', () =>
+      actions.onOpenPets()
     );
 
-    this.shopDotEl = shopItem.dot;
+    this.moreDotEl = moreItem.dot;
     this.petsDotEl = petsItem.dot;
-    this.questsDotEl = bookItem.dot;
 
-    leftRail.append(shopItem.btn, petsItem.btn, bookItem.btn, marketItem.btn, settingsItem.btn);
+    leftRail.append(moreItem.btn, petsItem.btn);
 
     // Warden alert vignette + banner
     this.wardenVignette = document.createElement('div');
     this.wardenVignette.className = 'hud-warden-vignette hidden';
+
+    this.speedLinesEl = document.createElement('div');
+    this.speedLinesEl.className = 'hud-speed-lines hidden';
+
+    this.speedChipEl = document.createElement('button');
+    this.speedChipEl.type = 'button';
+    this.speedChipEl.className = 'hud-speed-chip hud-primary-item';
+    this.speedChipEl.setAttribute('aria-label', 'Open Shoe Shop');
+    this.speedValEl = document.createElement('span');
+    this.speedValEl.className = 'hud-speed-val';
+    const speedTag = document.createElement('span');
+    speedTag.className = 'hud-speed-tag';
+    speedTag.textContent = 'SPD';
+    this.speedChipEl.append(createIcon('art-shoe', 'hud-speed-icon'), speedTag, this.speedValEl);
+    this.speedChipEl.addEventListener('click', () => this.actions.onOpenShoes?.());
+
+    bottomLeft.append(this.boostBadgeEl, this.speedChipEl, this.cashChip);
 
     this.screenFlashEl = document.createElement('div');
     this.screenFlashEl.className = 'hud-screen-flash';
 
     this.alertBanner = document.createElement('div');
     this.alertBanner.className = 'hud-warden-alert hidden';
-    this.alertBanner.textContent = 'WARDEN CHASING! RETURN TO HOME PLAZA!';
+    this.alertBanner.append(
+      createIcon('art-alert', 'hud-warden-alert-icon'),
+      document.createTextNode('WARDEN CHASING! RETURN TO HOME PLAZA!')
+    );
 
     // Held loot card
     this.lootCard = document.createElement('div');
@@ -277,12 +311,12 @@ export class HudController {
     this.lootMetaEl.className = 'hud-loot-meta';
     const lootHint = document.createElement('div');
     lootHint.className = 'hud-loot-hint';
-    lootHint.textContent = 'Carry back to a Base Pedestal!';
+    lootHint.append(createIcon('art-pedestal'), document.createTextNode('Carry back to a Base Pedestal!'));
     this.lootCard.append(lootHead, this.lootMetaEl, lootHint);
 
-    // Desktop gadget badge
+    // Desktop gadget badge (kept hidden unless gadget equipped & active HUD kept <= 6)
     this.gadgetCard = document.createElement('div');
-    this.gadgetCard.className = 'hud-gadget-card';
+    this.gadgetCard.className = 'hud-gadget-card hidden';
     this.gadgetNameEl = document.createElement('div');
     this.gadgetNameEl.className = 'hud-gadget-name';
     this.gadgetCdEl = document.createElement('div');
@@ -297,9 +331,12 @@ export class HudController {
 
     hud.append(
       this.wardenVignette,
+      this.speedLinesEl,
       this.screenFlashEl,
       topBar,
       leftRail,
+      bottomLeft,
+      this.marketChipEl,
       this.alertBanner,
       this.lootCard,
       this.gadgetCard,
@@ -320,6 +357,11 @@ export class HudController {
     this.screenFlashEl.classList.add('is-flashing');
   }
 
+  triggerSpeedLines(duration = 1.0): void {
+    this.speedLinesTimer = Math.max(this.speedLinesTimer, duration);
+    this.speedLinesEl.classList.remove('hidden');
+  }
+
   setContextPrompt(label: string | null): void {
     if (!label) {
       this.promptBtn.classList.add('hidden');
@@ -336,11 +378,36 @@ export class HudController {
 
   setQuestDot(claimable: boolean): void {
     this.questHasClaimable = claimable;
-    this.questsDotEl.classList.toggle('hidden', !claimable);
+    this.render();
   }
 
   setMarketCountdown(label: string): void {
     this.marketChipEl.textContent = `Market ${label}`;
+  }
+
+  toggleMinimap(): boolean {
+    const show = this.minimapChip.classList.contains('hidden');
+    this.minimapChip.classList.toggle('hidden', !show);
+    return show;
+  }
+
+  setNightCycleState(cycle: NightCycleDisplay | null): void {
+    if (!cycle) {
+      this.nightLabelEl.textContent = 'DAY';
+      this.nightChipEl.classList.remove('is-night');
+      return;
+    }
+    const secs = Math.max(0, Math.ceil(cycle.remaining));
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    const clock = `${mins}:${rem < 10 ? '0' : ''}${rem}`;
+    this.nightLabelEl.textContent = `${cycle.phase === 'night' ? 'NIGHT' : 'DAY'} ${clock}`;
+    this.nightChipEl.classList.toggle('is-night', cycle.phase === 'night');
+    if (cycle.phase !== this.lastNightPhase) {
+      this.lastNightPhase = cycle.phase;
+      this.nightIconWrap.innerHTML = '';
+      this.nightIconWrap.appendChild(createIcon(cycle.phase === 'night' ? 'art-moon' : 'art-sun'));
+    }
   }
 
   /** Smoothly counts displayed cash upward & animates counter bounce on gain. */
@@ -361,6 +428,12 @@ export class HudController {
       this.bounceTimer = Math.max(0, this.bounceTimer - dt);
       if (this.bounceTimer === 0) {
         this.cashChip.classList.remove('is-bouncing');
+      }
+    }
+    if (this.speedLinesTimer > 0) {
+      this.speedLinesTimer = Math.max(0, this.speedLinesTimer - dt);
+      if (this.speedLinesTimer === 0) {
+        this.speedLinesEl.classList.add('hidden');
       }
     }
   }
@@ -400,19 +473,21 @@ export class HudController {
 
     this.cashEl.textContent = formatCash(this.displayedCash);
     this.rateEl.textContent = `+${formatCash(this.store.cashPerSec)}/s`;
-    this.subCurrencyEl.textContent = `Coins: ${s.coins} · Diamonds: ${s.diamonds}`;
+    this.coinsValEl.textContent = String(s.coins);
+    this.diamondsValEl.textContent = String(s.diamonds);
+    this.speedValEl.textContent = String(getDisplayedSpeed(s.speedLevel ?? 0));
 
     // Boost & Golden Hour timer chip (shown only while active)
     const boostParts: string[] = [];
-    let boostIcon: IconName = 'bolt';
+    let boostIcon: IconName = 'art-dash';
     if (this.store.goldenHourRemaining > 0) {
-      boostIcon = 'star';
+      boostIcon = 'art-star';
       boostParts.push(`GOLDEN HOUR ${Math.ceil(this.store.goldenHourRemaining)}s · 2× LUCK`);
     }
     if (this.store.tempBoost.cashBoostRemaining > 0) {
       boostParts.push(`2× CASH ${Math.ceil(this.store.tempBoost.cashBoostRemaining)}s`);
     } else if (this.store.tempBoost.vipTrialRemaining > 0) {
-      if (this.store.goldenHourRemaining <= 0) boostIcon = 'crown';
+      if (this.store.goldenHourRemaining <= 0) boostIcon = 'art-crown';
       boostParts.push(`VIP ${Math.ceil(this.store.tempBoost.vipTrialRemaining)}s`);
     }
     if (boostParts.length > 0) {
@@ -424,13 +499,13 @@ export class HudController {
     }
 
     const dailyAvailable = s.dailyChest.lastClaimDay !== getUtcDayKey();
-    this.dailyDotEl.classList.toggle('hidden', !dailyAvailable);
-
-    // Left rail alert dots
     const canBuyGadget = GADGETS.some(
       (g) => !s.unlockedGadgets.includes(g.id) && s.cash >= g.cost
     );
-    this.shopDotEl.classList.toggle('hidden', !canBuyGadget);
+    const nextRebirthCost = getNextRebirthCost(s.rebirths);
+    const hasMoreAlert =
+      dailyAvailable || canBuyGadget || this.questHasClaimable || s.cash >= nextRebirthCost;
+    this.moreDotEl.classList.toggle('hidden', !hasMoreAlert);
 
     const petCounts = new Map<string, number>();
     for (const p of s.pets) {
@@ -438,11 +513,6 @@ export class HudController {
     }
     const canFusePet = Array.from(petCounts.values()).some((c) => c >= 3);
     this.petsDotEl.classList.toggle('hidden', !canFusePet);
-
-    this.questsDotEl.classList.toggle('hidden', !this.questHasClaimable);
-
-    const nextRebirthCost = getNextRebirthCost(s.rebirths);
-    this.rebirthDotEl.classList.toggle('hidden', s.cash < nextRebirthCost);
 
     this.renderObjective();
 
@@ -458,7 +528,10 @@ export class HudController {
       const rarityColor = RARITY_COLORS[held.rarity];
       this.lootCard.style.borderColor = rarityColor;
       this.lootRarityEl.style.background = rarityColor;
-      this.lootRarityEl.textContent = held.rarity.toUpperCase();
+      this.lootRarityEl.replaceChildren(
+        createIcon(rarityGem(held.rarity)),
+        document.createTextNode(held.rarity.toUpperCase())
+      );
 
       const mut = held.mutation !== 'normal' ? `[${MUTATIONS[held.mutation].label.toUpperCase()}] ` : '';
       this.lootNameEl.textContent = `${mut}${held.name}`;
@@ -491,12 +564,14 @@ export class HudController {
 
   private renderObjective(): void {
     if (this.customObjective) {
+      this.objectiveWrap.classList.remove('hidden');
       const pct = Math.max(0, Math.min(1, this.customObjective.progress));
       this.objectiveLabelEl.textContent = this.customObjective.label;
       this.objectivePctEl.textContent = this.customObjective.text;
       this.objectiveFillEl.style.width = `${Math.round(pct * 100)}%`;
       return;
     }
+    this.objectiveWrap.classList.add('hidden');
 
     const s = this.store.state;
     if (this.store.heldLoot) {

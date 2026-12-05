@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeOutline } from '../advanced/perf/OutlineBake';
 import type { EventBus } from '../core/EventBus';
 import { pointInsideAABB, type AABB } from '../core/Physics';
 import type { GameStore } from '../state/GameStore';
@@ -12,11 +13,6 @@ const VISION_COS_HALF_ANGLE = Math.cos((55 * Math.PI) / 180);
 const ALERT_DURATION = 0.45;
 const CATCH_RADIUS = 1.95;
 
-const WARDEN_OUTLINE_MAT = new THREE.MeshBasicMaterial({
-  color: 0x1d2433,
-  side: THREE.BackSide,
-});
-
 export class WardenAI {
   readonly group = new THREE.Group();
   readonly position = new THREE.Vector3(0, 0, -34);
@@ -26,6 +22,7 @@ export class WardenAI {
   private wpIndex = 0;
   private yaw = 0;
   private alertTimer = 0;
+  private chaseTmp = new THREE.Vector3();
   private walkPhase = 0;
   private armL: THREE.Object3D | null = null;
   private armR: THREE.Object3D | null = null;
@@ -80,10 +77,9 @@ export class WardenAI {
       }
     }
 
+    // C7: outline baked into the geometry (was one extra BackSide mesh per part).
     const addOutline = (mesh: THREE.Mesh, scale = 1.05) => {
-      const outline = new THREE.Mesh(mesh.geometry, WARDEN_OUTLINE_MAT);
-      outline.scale.setScalar(scale);
-      mesh.add(outline);
+      mesh.geometry = bakeOutline(mesh.geometry, (scale - 1) * 0.6);
     };
 
     for (const [name, mesh] of parts.entries()) {
@@ -111,8 +107,12 @@ export class WardenAI {
           const faceMat = new THREE.MeshBasicMaterial({
             map: facesTexture,
             transparent: true,
-            alphaTest: 0.1,
+            alphaTest: 0.03,
             depthWrite: false,
+            // Decal sits ~4 mm off the head: pull it forward in depth so it never z-fights.
+            polygonOffset: true,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
           });
           const faceQuad = new THREE.Mesh(faceGeo, faceMat);
           faceQuad.position.set(0, -0.02, -0.294);
@@ -178,7 +178,9 @@ export class WardenAI {
     player: PlayerController,
     safeZone: AABB,
     decoyPosition: THREE.Vector3 | null,
-    spotlightTriggered: boolean
+    spotlightTriggered: boolean,
+    /** The Warden's own zone (level zoneBounds.z3). Without it, falls back to the legacy z-line. */
+    territory?: AABB
   ): boolean {
     const playerInSafeHub = pointInsideAABB(
       player.position.x,
@@ -186,7 +188,16 @@ export class WardenAI {
       player.position.z,
       safeZone
     );
-    const playerInZone3 = player.position.z <= -27.5 && !player.isRespawning();
+    // Real zone containment: the old `z <= -27.5` line also matched Zone 2 in the
+    // hub-and-spokes layout, so the Warden alerted on players who were nowhere near it.
+    const inTerritory = (margin: number) =>
+      territory
+        ? player.position.x >= territory.minX - margin &&
+          player.position.x <= territory.maxX + margin &&
+          player.position.z >= territory.minZ - margin &&
+          player.position.z <= territory.maxZ + margin
+        : player.position.z <= -27.5 + margin;
+    const playerInZone3 = inTerritory(0) && !player.isRespawning();
 
     if (spotlightTriggered && !player.isCloaked() && playerInZone3) {
       this.triggerExternalAlert();
@@ -225,18 +236,26 @@ export class WardenAI {
       }
 
       case 'CHASE': {
-        if (!decoyPosition && (playerInSafeHub || player.isCloaked() || player.isRespawning())) {
+        if (
+          !decoyPosition &&
+          (playerInSafeHub || player.isCloaked() || player.isRespawning() || !inTerritory(3))
+        ) {
           this.setState('RETURN');
           break;
         }
 
         const chaseTarget = decoyPosition ?? player.position;
-        // Stop at Safe Hub laser boundary
-        const clampedTarget = new THREE.Vector3(
-          chaseTarget.x,
-          0,
-          Math.min(chaseTarget.z, safeZone.minZ - 1.2)
-        );
+        // Never leave its own zone (falls back to the Safe Hub line without a territory).
+        if (territory) {
+          this.chaseTmp.set(
+            THREE.MathUtils.clamp(chaseTarget.x, territory.minX + 1, territory.maxX - 1),
+            0,
+            THREE.MathUtils.clamp(chaseTarget.z, territory.minZ + 1, territory.maxZ - 1)
+          );
+        } else {
+          this.chaseTmp.set(chaseTarget.x, 0, Math.min(chaseTarget.z, safeZone.minZ - 1.2));
+        }
+        const clampedTarget = this.chaseTmp;
         this.moveToward(clampedTarget, PLAYER_BASE_SPEED * 1.15, dt);
 
         if (!decoyPosition && !player.isCloaked() && !player.isInvulnerable()) {

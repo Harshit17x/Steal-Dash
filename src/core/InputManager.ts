@@ -6,6 +6,8 @@ export interface InputSnapshot {
   gadgetPressed: boolean;
   interactPressed: boolean;
   emotePressed: boolean;
+  /** Interact currently held (F / mobile USE / gamepad B) — drives hold-to-steal. */
+  interactHeld?: boolean;
   cameraYawDelta: number;
   cameraPitchDelta: number;
   cameraZoomDelta: number;
@@ -16,6 +18,7 @@ export class InputManager {
   private virtualStickX = 0;
   private virtualStickZ = 0;
   private virtualJumpHeld = false;
+  private virtualInteractHeld = false;
 
   private pendingJumpPress = false;
   private pendingGadgetPress = false;
@@ -26,27 +29,40 @@ export class InputManager {
   private pendingZoomDelta = 0;
 
   private isMouseDragging = false;
+  /** True once the drag has moved past the dead zone (a plain click never turns the camera). */
+  private dragRotating = false;
+  private dragButton = -1;
+  private dragPointerId = -1;
+  private dragStartX = 0;
+  private dragStartY = 0;
   private lastMouseX = 0;
   private lastMouseY = 0;
   private isTouchDevice = false;
   private targetEl: HTMLElement | null = null;
   private onTouchDetectedCallback: (() => void) | null = null;
+  private sensitivity = 1.0;
+  private invertX = false;
+  private invertY = false;
 
   private boundKeyDown = (e: KeyboardEvent) => this.handleKeyDown(e);
   private boundKeyUp = (e: KeyboardEvent) => this.handleKeyUp(e);
-  private boundMouseDown = (e: MouseEvent) => this.handleMouseDown(e);
-  private boundMouseMove = (e: MouseEvent) => this.handleMouseMove(e);
-  private boundMouseUp = () => {
-    this.isMouseDragging = false;
+  private boundMouseDown = (e: PointerEvent) => this.handleMouseDown(e);
+  private boundMouseMove = (e: PointerEvent) => this.handleMouseMove(e);
+  private boundMouseUp = (e: PointerEvent) => this.handleMouseUp(e);
+  private boundVisibility = () => {
+    if (document.hidden) this.boundBlur();
   };
   private boundWheel = (e: WheelEvent) => this.handleWheel(e);
   private boundContextMenu = (e: MouseEvent) => e.preventDefault();
   private boundBlur = () => {
     this.keys.clear();
-    this.isMouseDragging = false;
+    this.endDrag();
+    this.pendingYawDelta = 0;
+    this.pendingPitchDelta = 0;
     this.virtualStickX = 0;
     this.virtualStickZ = 0;
     this.virtualJumpHeld = false;
+    this.virtualInteractHeld = false;
   };
 
   attach(canvas: HTMLElement, onTouchDetected?: () => void): void {
@@ -56,9 +72,14 @@ export class InputManager {
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
     window.addEventListener('blur', this.boundBlur);
-    canvas.addEventListener('mousedown', this.boundMouseDown);
-    window.addEventListener('mousemove', this.boundMouseMove);
-    window.addEventListener('mouseup', this.boundMouseUp);
+    // Pointer events + pointer capture: the release is always delivered, even if the
+    // button goes up outside the canvas/iframe, so the camera can't get "stuck" to the mouse.
+    canvas.addEventListener('pointerdown', this.boundMouseDown);
+    window.addEventListener('pointermove', this.boundMouseMove);
+    window.addEventListener('pointerup', this.boundMouseUp);
+    window.addEventListener('pointercancel', this.boundMouseUp);
+    canvas.addEventListener('lostpointercapture', this.boundMouseUp);
+    document.addEventListener('visibilitychange', this.boundVisibility);
     canvas.addEventListener('wheel', this.boundWheel, { passive: true });
     canvas.addEventListener('contextmenu', this.boundContextMenu);
 
@@ -72,12 +93,15 @@ export class InputManager {
     window.removeEventListener('keyup', this.boundKeyUp);
     window.removeEventListener('blur', this.boundBlur);
     if (this.targetEl) {
-      this.targetEl.removeEventListener('mousedown', this.boundMouseDown);
+      this.targetEl.removeEventListener('pointerdown', this.boundMouseDown);
+      this.targetEl.removeEventListener('lostpointercapture', this.boundMouseUp);
       this.targetEl.removeEventListener('wheel', this.boundWheel);
       this.targetEl.removeEventListener('contextmenu', this.boundContextMenu);
     }
-    window.removeEventListener('mousemove', this.boundMouseMove);
-    window.removeEventListener('mouseup', this.boundMouseUp);
+    window.removeEventListener('pointermove', this.boundMouseMove);
+    window.removeEventListener('pointerup', this.boundMouseUp);
+    window.removeEventListener('pointercancel', this.boundMouseUp);
+    document.removeEventListener('visibilitychange', this.boundVisibility);
   }
 
   markTouchActive(): void {
@@ -107,13 +131,34 @@ export class InputManager {
     this.pendingInteractPress = true;
   }
 
+  /** Hold-style interact for touch/gamepad buttons (press edge also counts as a press). */
+  setVirtualInteract(held: boolean): void {
+    if (held && !this.virtualInteractHeld) this.pendingInteractPress = true;
+    this.virtualInteractHeld = held;
+  }
+
   triggerEmote(): void {
     this.pendingEmotePress = true;
   }
 
+  setCameraSensitivity(value: number): void {
+    this.sensitivity = Number.isFinite(value) ? Math.max(0.5, Math.min(2.0, value)) : 1.0;
+  }
+
+  getCameraSensitivity(): number {
+    return this.sensitivity;
+  }
+
+  setInvertAxes(invertX: boolean, invertY: boolean): void {
+    this.invertX = Boolean(invertX);
+    this.invertY = Boolean(invertY);
+  }
+
   addTouchLookDelta(dx: number, dy: number): void {
-    this.pendingYawDelta -= dx * 0.0055;
-    this.pendingPitchDelta -= dy * 0.0045;
+    const sx = (this.invertX ? -1 : 1) * this.sensitivity;
+    const sy = (this.invertY ? -1 : 1) * this.sensitivity;
+    this.pendingYawDelta -= dx * 0.0055 * sx;
+    this.pendingPitchDelta -= dy * 0.0045 * sy;
   }
 
   addTouchZoomDelta(delta: number): void {
@@ -150,6 +195,7 @@ export class InputManager {
       gadgetPressed: this.pendingGadgetPress,
       interactPressed: this.pendingInteractPress,
       emotePressed: this.pendingEmotePress,
+      interactHeld: this.keys.has('KeyF') || this.virtualInteractHeld,
       cameraYawDelta: this.pendingYawDelta,
       cameraPitchDelta: this.pendingPitchDelta,
       cameraZoomDelta: this.pendingZoomDelta,
@@ -186,30 +232,80 @@ export class InputManager {
     this.keys.delete(e.code);
   }
 
-  private handleMouseDown(e: MouseEvent): void {
-    if (e.button === 0 || e.button === 2) {
-      this.isMouseDragging = true;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
-    }
-    if (e.button === 2) {
-      this.pendingGadgetPress = true;
+  private handleMouseDown(e: PointerEvent): void {
+    // Touch/pen look is handled by MobileControls' look zone.
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    if (e.button !== 0 && e.button !== 2) return;
+    this.isMouseDragging = true;
+    this.dragRotating = false;
+    this.dragButton = e.button;
+    this.dragPointerId = e.pointerId;
+    this.dragStartX = this.lastMouseX = e.clientX;
+    this.dragStartY = this.lastMouseY = e.clientY;
+    try {
+      this.targetEl?.setPointerCapture?.(e.pointerId);
+    } catch {
+      /* capture unsupported (tests / old browsers) */
     }
   }
 
-  private handleMouseMove(e: MouseEvent): void {
-    if (document.pointerLockElement === this.targetEl) {
-      this.pendingYawDelta -= e.movementX * 0.004;
-      this.pendingPitchDelta -= e.movementY * 0.003;
+  private handleMouseUp(e: PointerEvent): void {
+    if (!this.isMouseDragging) return;
+    if (e.pointerId !== undefined && this.dragPointerId !== -1 && e.pointerId !== this.dragPointerId) return;
+    // Right-click without dragging = gadget; right-drag = camera only.
+    if (e.type === 'pointerup' && this.dragButton === 2 && !this.dragRotating) {
+      this.pendingGadgetPress = true;
+    }
+    this.endDrag();
+  }
+
+  private endDrag(): void {
+    if (this.dragPointerId !== -1) {
+      try {
+        if (this.targetEl?.hasPointerCapture?.(this.dragPointerId)) {
+          this.targetEl.releasePointerCapture(this.dragPointerId);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    this.isMouseDragging = false;
+    this.dragRotating = false;
+    this.dragButton = -1;
+    this.dragPointerId = -1;
+  }
+
+  private handleMouseMove(e: PointerEvent): void {
+    if (document.pointerLockElement && document.pointerLockElement === this.targetEl) {
+      const sx = (this.invertX ? -1 : 1) * this.sensitivity;
+      const sy = (this.invertY ? -1 : 1) * this.sensitivity;
+      this.pendingYawDelta -= e.movementX * 0.004 * sx;
+      this.pendingPitchDelta -= e.movementY * 0.003 * sy;
       return;
     }
     if (!this.isMouseDragging) return;
-    const dx = e.clientX - this.lastMouseX;
-    const dy = e.clientY - this.lastMouseY;
+    if (e.pointerType && e.pointerType !== 'mouse') return;
+    // Safety net: no button held any more (release was swallowed) → stop dragging.
+    if (typeof e.buttons === 'number' && (e.buttons & 3) === 0) {
+      this.endDrag();
+      return;
+    }
+    if (!this.dragRotating) {
+      if (Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY) < 4) return;
+      this.dragRotating = true;
+      this.lastMouseX = e.clientX;
+      this.lastMouseY = e.clientY;
+      return;
+    }
+    // Clamp per-event jumps (focus changes, OS cursor warps) so the camera never whips around.
+    const dx = Math.max(-80, Math.min(80, e.clientX - this.lastMouseX));
+    const dy = Math.max(-80, Math.min(80, e.clientY - this.lastMouseY));
     this.lastMouseX = e.clientX;
     this.lastMouseY = e.clientY;
-    this.pendingYawDelta -= dx * 0.005;
-    this.pendingPitchDelta -= dy * 0.004;
+    const sx = (this.invertX ? -1 : 1) * this.sensitivity;
+    const sy = (this.invertY ? -1 : 1) * this.sensitivity;
+    this.pendingYawDelta -= dx * 0.005 * sx;
+    this.pendingPitchDelta -= dy * 0.004 * sy;
   }
 
   private handleWheel(e: WheelEvent): void {

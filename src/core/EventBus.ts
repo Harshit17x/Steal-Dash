@@ -65,6 +65,9 @@ export interface GameEventMap {
   QUALITY_CHANGED: { quality: 'low' | 'high' };
   REDUCE_FLASHING_CHANGED: { enabled: boolean };
   SAVE_REQUESTED: { immediate: boolean };
+  GUARD_ALERT: { guardId?: string; position?: WorldPoint };
+  NIGHT_STARTED: { remainingSeconds?: number };
+  NIGHT_ENDED: { remainingSeconds?: number };
 }
 
 export type EventHandler<K extends keyof GameEventMap> = (payload: GameEventMap[K]) => void;

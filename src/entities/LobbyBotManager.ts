@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeOutline } from '../advanced/perf/OutlineBake';
 import { LOBBY_BOT_PROFILES, type BotProfile } from '../data/botConfig';
 import type { MutationType } from '../data/lootConfig';
 import { PET_BY_ID } from '../data/petConfig';
@@ -34,6 +35,20 @@ export interface LeaderboardEntry {
   isPlayer: boolean;
 }
 
+/**
+ * C2 (src/advanced/bots/RivalPlanner): optional NavGrid routing + relic choice.
+ * Without a planner the bots keep the original waypoint behaviour.
+ */
+export interface BotPlanner {
+  pickTarget(maxZone: 1 | 2 | 3, from: { x: number; z: number }): { x: number; y: number; z: number } | null;
+  nextPoint(id: number, from: { x: number; y: number; z: number }, goal: { x: number; y: number; z: number }, dt: number): { x: number; y: number; z: number };
+  forget?(id: number): void;
+}
+
+/** Adaptive difficulty: after this many raids lost in a row, rivals slow down. */
+export const RAID_LOSS_STREAK_EASE = 3;
+export const EASED_SPEED_SCALE = 0.85;
+
 interface RuntimeBot {
   profile: BotProfile;
   active: boolean;
@@ -53,6 +68,8 @@ interface RuntimeBot {
   completedRuns: number;
   ghostAlpha: number;
   raidGoal: THREE.Vector3 | null;
+  /** C2: relic the bot is heading for (planner mode). */
+  targetPos: THREE.Vector3 | null;
   stolenFromPlayer: StolenPlayerRelic | null;
   baseStoredRelic: StolenPlayerRelic | null;
 }
@@ -114,6 +131,30 @@ export class LobbyBotManager {
   private rareAnnounceCooldown = 35;
   private playerRaidsEnabled = false;
   private onRivalRaid?: (raiderName: string) => void;
+  private planner: BotPlanner | null = null;
+  private raidLossStreak = 0;
+  /** C2 adaptive difficulty multiplier on rival speed. */
+  speedScale = 1;
+
+  setPlanner(planner: BotPlanner | null): void {
+    this.planner = planner;
+    for (const b of this.bots) b.targetPos = null;
+  }
+
+  /** Record a raid outcome for adaptive difficulty (also called internally). */
+  noteRaidOutcome(playerDefended: boolean): void {
+    if (playerDefended) {
+      this.raidLossStreak = 0;
+      this.speedScale = 1;
+    } else {
+      this.raidLossStreak++;
+      if (this.raidLossStreak >= RAID_LOSS_STREAK_EASE) this.speedScale = EASED_SPEED_SCALE;
+    }
+  }
+
+  getRaidLossStreak(): number {
+    return this.raidLossStreak;
+  }
 
   setOnRivalRaid(cb: (raiderName: string) => void): void {
     this.onRivalRaid = cb;
@@ -197,17 +238,24 @@ export class LobbyBotManager {
     });
 
     const count = LOBBY_BOT_PROFILES.length;
-    this.torsoMesh = new THREE.InstancedMesh(torsoGeo, instMat, count);
+    // C7: outlines baked into the part geometry (was 4 extra BackSide instanced meshes).
+    const torsoBaked = bakeOutline(torsoGeo, 0.024);
+    const headBaked = bakeOutline(headGeo, 0.024);
+    const legBaked = bakeOutline(legGeo, 0.02);
+    const armBaked = bakeOutline(armGeo, 0.02);
+    this.torsoMesh = new THREE.InstancedMesh(torsoBaked, instMat, count);
     this.torsoOutlineMesh = new THREE.InstancedMesh(torsoGeo, BOT_OUTLINE_MAT, count);
 
-    this.headMesh = new THREE.InstancedMesh(headGeo, paletteMaterial, count);
+    this.headMesh = new THREE.InstancedMesh(headBaked, paletteMaterial, count);
     this.headOutlineMesh = new THREE.InstancedMesh(headGeo, BOT_OUTLINE_MAT, count);
 
-    this.legMesh = new THREE.InstancedMesh(legGeo, instMat, count * 2);
+    this.legMesh = new THREE.InstancedMesh(legBaked, instMat, count * 2);
     this.legOutlineMesh = new THREE.InstancedMesh(legGeo, BOT_OUTLINE_MAT, count * 2);
 
-    this.armMesh = new THREE.InstancedMesh(armGeo, instMat, count * 2);
+    this.armMesh = new THREE.InstancedMesh(armBaked, instMat, count * 2);
     this.armOutlineMesh = new THREE.InstancedMesh(armGeo, BOT_OUTLINE_MAT, count * 2);
+
+    for (const m of [this.torsoOutlineMesh, this.headOutlineMesh, this.legOutlineMesh, this.armOutlineMesh]) m.visible = false;
 
     this.hatMesh = new THREE.InstancedMesh(hatGeo, instMat, count);
 
@@ -230,8 +278,12 @@ export class LobbyBotManager {
       const faceMat = new THREE.MeshBasicMaterial({
         map: facesTexture,
         transparent: true,
-        alphaTest: 0.1,
+        alphaTest: 0.03,
         depthWrite: false,
+        // Decal sits ~4 mm off the head: pull it forward in depth so it never z-fights.
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       });
       faceMat.onBeforeCompile = (shader) => {
         shader.vertexShader = shader.vertexShader
@@ -309,6 +361,7 @@ export class LobbyBotManager {
         completedRuns: profile.isVip ? 1 : 0,
         ghostAlpha: 1,
         raidGoal: null,
+        targetPos: null,
         stolenFromPlayer: null,
         baseStoredRelic: null,
       });
@@ -390,6 +443,7 @@ export class LobbyBotManager {
             bot.waitTimer = 3.0;
             raidHooks.restoreToPlayerPedestal(recovered);
             raidHooks.awardRaidCoins(25);
+            this.noteRaidOutcome(true);
             raidHooks.onRaidResolved?.(true, bot.profile.gamertag, false, 25);
             this.updateBotAttachments(bot, dt);
             continue;
@@ -405,6 +459,7 @@ export class LobbyBotManager {
             bot.baseStoredRelic = null;
             raidHooks.restoreToPlayerPedestal(recovered);
             raidHooks.awardRaidCoins(15);
+            this.noteRaidOutcome(true);
             raidHooks.onRaidResolved?.(true, bot.profile.gamertag, true, 15);
           }
         }
@@ -416,8 +471,18 @@ export class LobbyBotManager {
         continue;
       }
 
-      const speed = baseSpeed * bot.profile.speedMultiplier * (bot.carryingRelic ? 0.85 : 1.0);
-      const goal =
+      const speed = baseSpeed * bot.profile.speedMultiplier * (bot.carryingRelic ? 0.85 : 1.0) * this.speedScale;
+      const botId = this.bots.indexOf(bot);
+      if (this.planner && bot.phase === 'outbound' && !bot.targetPos && !bot.raidGoal) {
+        const t = this.planner.pickTarget(bot.profile.targetZone, bot.position);
+        if (t) bot.targetPos = new THREE.Vector3(t.x, t.y, t.z);
+      }
+      const plannedOutbound = this.planner !== null && bot.phase === 'outbound' && bot.targetPos !== null;
+      const goal = plannedOutbound
+        ? bot.targetPos!
+        : this.planner !== null && bot.phase === 'returning' && bot.targetPos === null && bot.wpCursor < 0
+          ? bot.homePos
+          :
         bot.phase === 'raid_escape'
           ? bot.homePos
           : bot.phase === 'raiding' && bot.raidGoal
@@ -474,6 +539,7 @@ export class LobbyBotManager {
           if (bot.stolenFromPlayer) {
             bot.baseStoredRelic = bot.stolenFromPlayer;
             bot.stolenFromPlayer = null;
+            if (raidHooks) this.noteRaidOutcome(false);
             raidHooks?.onRaidResolved?.(false, bot.profile.gamertag, false, 0);
           }
           bot.carryingRelic = false;
@@ -482,7 +548,11 @@ export class LobbyBotManager {
           bot.wpCursor = 0;
           bot.waitTimer = 2.0;
         } else if (bot.phase === 'outbound') {
-          if (bot.wpCursor >= bot.targetWpIndex) {
+          if (plannedOutbound || bot.wpCursor >= bot.targetWpIndex) {
+            if (plannedOutbound) {
+              bot.targetPos = null;
+              bot.wpCursor = -1; // planner mode walks straight home on the NavGrid
+            }
             bot.carryingRelic = true;
             bot.phase = 'returning';
             bot.waitTimer = 0.4;
@@ -512,9 +582,14 @@ export class LobbyBotManager {
           }
         }
       } else {
-        const dirX = dx / dist;
-        const dirZ = dz / dist;
-        const step = Math.min(dist, speed * dt);
+        // C2: steer along the NavGrid route when a planner is installed.
+        const wp = this.planner ? this.planner.nextPoint(botId, bot.position, goal, dt) : goal;
+        const wdx = wp.x - bot.position.x;
+        const wdz = wp.z - bot.position.z;
+        const wdist = Math.hypot(wdx, wdz);
+        const dirX = wdist > 1e-4 ? wdx / wdist : dx / dist;
+        const dirZ = wdist > 1e-4 ? wdz / wdist : dz / dist;
+        const step = Math.min(this.planner ? Math.max(wdist, 0.01) : dist, speed * dt);
         let nx = bot.position.x + dirX * step;
         let nz = bot.position.z + dirZ * step;
 
@@ -536,7 +611,7 @@ export class LobbyBotManager {
 
         bot.position.x = nx;
         bot.position.z = nz;
-        bot.position.y = THREE.MathUtils.lerp(bot.position.y, goal.y, Math.min(1, 8 * dt));
+        bot.position.y = THREE.MathUtils.lerp(bot.position.y, this.planner ? wp.y : goal.y, Math.min(1, 8 * dt));
         bot.yaw = Math.atan2(-dirX, -dirZ);
         bot.walkPhase += dt * speed * 1.85;
 
@@ -698,11 +773,11 @@ export class LobbyBotManager {
       const cosY = Math.cos(bot.yaw);
       const sinY = Math.sin(bot.yaw);
 
-      // Hip pivots (y=0.72, x=±0.185)
-      const legOffX = 0.185 * cosY;
-      const legOffZ = -0.185 * sinY;
+      // Hip pivots (y=0.86, x=±0.14) — must match bot_leg in characters.glb (build_assets.py PLAYER_HIP_*)
+      const legOffX = 0.14 * cosY;
+      const legOffZ = -0.14 * sinY;
 
-      this.dummy.position.set(bot.position.x - legOffX, py + 0.72, bot.position.z - legOffZ);
+      this.dummy.position.set(bot.position.x - legOffX, py + 0.86, bot.position.z - legOffZ);
       this.dummy.rotation.set(swing, bot.yaw, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
@@ -711,7 +786,7 @@ export class LobbyBotManager {
       this.dummy.updateMatrix();
       this.legOutlineMesh!.setMatrixAt(idx * 2, this.dummy.matrix);
 
-      this.dummy.position.set(bot.position.x + legOffX, py + 0.72, bot.position.z + legOffZ);
+      this.dummy.position.set(bot.position.x + legOffX, py + 0.86, bot.position.z + legOffZ);
       this.dummy.rotation.set(-swing, bot.yaw, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
@@ -720,9 +795,9 @@ export class LobbyBotManager {
       this.dummy.updateMatrix();
       this.legOutlineMesh!.setMatrixAt(idx * 2 + 1, this.dummy.matrix);
 
-      // Shoulder pivots (y=1.38, x=±0.535) — swing arms or carry overhead
-      const armOffX = 0.535 * cosY;
-      const armOffZ = -0.535 * sinY;
+      // Shoulder pivots (y=1.38, x=±0.41; PLAYER_SHOULDER_X) — swing arms or carry overhead
+      const armOffX = 0.41 * cosY;
+      const armOffZ = -0.41 * sinY;
       const armRotL = bot.carryingRelic ? 2.75 : -swing * 0.9;
       const armRotR = bot.carryingRelic ? 2.75 : swing * 0.9;
 

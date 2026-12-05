@@ -1,5 +1,5 @@
 import { formatCash } from './HudController';
-import { createIcon } from './icons';
+import { createIcon, iconHtml } from './icons';
 
 export interface TitleScreenOptions {
   offlineAmount: number;
@@ -31,8 +31,10 @@ export class TitleScreen {
     hero.className = 'title-hero';
     hero.innerHTML = `
       <div class="sd-logo" aria-label="Steal and Dash">
+        ${iconHtml('art-gem', 'title-logo-gem')}
         <span class="sd-logo-top">STEAL</span>
         <span class="sd-logo-bottom">&amp; DASH</span>
+        ${iconHtml('art-shoe', 'title-logo-shoe')}
       </div>
       <p class="title-tagline">Dash into the vault, grab glowing relics, and outrun the Giant Warden!</p>
     `;
@@ -47,8 +49,7 @@ export class TitleScreen {
 
       const textWrap = document.createElement('div');
       textWrap.className = 'title-welcome-text';
-      const coinIcon = createIcon('coin');
-      coinIcon.style.color = 'var(--c-gold)';
+      const coinIcon = createIcon('art-cash');
       const msg = document.createElement('span');
       msg.textContent = `Welcome back! +${formatCash(opts.offlineAmount)} earned while away`;
       textWrap.append(coinIcon, msg);
@@ -68,8 +69,7 @@ export class TitleScreen {
       banner.className = 'title-welcome-banner';
       const textWrap = document.createElement('div');
       textWrap.className = 'title-welcome-text';
-      const starIcon = createIcon('star');
-      starIcon.style.color = 'var(--c-gold)';
+      const starIcon = createIcon('art-star');
       const msg = document.createElement('span');
       msg.textContent = `Welcome back! Vault cash: ${formatCash(opts.savedCash)}`;
       textWrap.append(starIcon, msg);
@@ -100,7 +100,7 @@ export class TitleScreen {
     const settingsBtn = document.createElement('button');
     settingsBtn.type = 'button';
     settingsBtn.className = 'sd-btn sd-btn--primary sd-btn--sm';
-    settingsBtn.append(createIcon('settings'), document.createTextNode('Settings'));
+    settingsBtn.append(createIcon('art-cog'), document.createTextNode('Settings'));
     settingsBtn.addEventListener('click', () => opts.onOpenSettings());
 
     this.soundBtn = document.createElement('button');

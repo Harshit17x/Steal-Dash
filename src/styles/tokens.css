@@ -35,6 +35,39 @@
   --zone-z3-wall: #2b3a67;
   --zone-z3-accent: #ffc531;
 
+  /* UI art language (gold = relic objective, green = carry home, cyan = affordable purchase) */
+  --c-afford: #22d3ee;
+  --c-afford-dark: #0e9fb8;
+  --c-afford-soft: #cffafe;
+  --c-speed: #2fa4ff;
+  --c-speed-soft: #e0f2fe;
+  --c-orange: #ff8a3d;
+  --c-orange-dark: #e0601a;
+  --c-market: #7c3aed;
+  --c-market-dark: #5b21b6;
+  --ink-soft: #334155;
+  --ink-muted: #64748b;
+
+  /* Chunky card depth */
+  --shadow-chip: 0 4px 0 rgba(29, 36, 51, 0.28), 0 8px 16px rgba(10, 16, 32, 0.18);
+  --shadow-card: 0 5px 0 rgba(29, 36, 51, 0.22), 0 10px 22px rgba(10, 16, 32, 0.16);
+
+  /* In-world (3D) labels */
+  --label-bg: rgba(255, 255, 255, 0.97);
+  --label-dark: rgba(22, 28, 44, 0.86);
+  --label-shadow: 0 3px 0 rgba(29, 36, 51, 0.35), 0 6px 14px rgba(10, 16, 32, 0.28);
+
+  /* Menu card accents */
+  --cat-shop: var(--c-primary);
+  --cat-shoes: var(--c-speed);
+  --cat-aura: var(--c-purple);
+  --cat-quests: var(--c-gold);
+  --cat-market: var(--c-market);
+  --cat-daily: #f59e0b;
+  --cat-leaderboard: #0ea5e9;
+  --cat-rebirth: #9333ea;
+  --cat-misc: var(--c-muted);
+
   /* Surfaces */
   --panel: #ffffff;
   --panel-ink: #1d2433;

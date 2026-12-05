@@ -16,6 +16,26 @@
   display: inline-block;
   vertical-align: -0.18em;
   flex-shrink: 0;
+  overflow: visible;
+}
+
+/* Larger 64-unit illustrations from src/ui/art (menu cards, modal headers). */
+.sd-ill {
+  width: 64px;
+  height: 64px;
+  vertical-align: middle;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @keyframes sd-pop-in {
@@ -48,7 +68,8 @@
   padding: 10px 18px;
   border: var(--stroke) solid var(--panel-stroke);
   border-radius: var(--radius-m);
-  background: var(--btn-bg, var(--c-primary));
+  background: var(--sd-art-gloss, none) top center / 100% 60% no-repeat,
+    var(--btn-bg, var(--c-primary));
   color: #ffffff;
   font-family: var(--font-display);
   font-size: 16px;
@@ -169,6 +190,19 @@
   --btn-shadow: var(--c-muted-dark);
 }
 
+/* Affordable purchase (cyan in the game's colour language). */
+.sd-btn--afford {
+  --btn-bg: var(--c-afford);
+  --btn-shadow: var(--c-afford-dark);
+  text-transform: uppercase;
+}
+
+.sd-btn .sd-price-icon {
+  width: 1.25em;
+  height: 1.25em;
+  margin-right: -2px;
+}
+
 .sd-btn--sm {
   min-height: 38px;
   padding: 6px 12px;
@@ -194,14 +228,33 @@
 }
 
 .sd-panel-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 14px 18px;
-  background: var(--panel-header-bg, var(--c-primary));
+  background: var(--sd-art-gloss, none) top center / 100% 70% no-repeat,
+    var(--sd-art-stripes, none) 0 0 / 24px 24px repeat,
+    var(--panel-header-bg, var(--c-primary));
   color: #ffffff;
   border-bottom: var(--stroke) solid var(--panel-stroke);
+}
+
+.sd-panel-header.has-art {
+  min-height: 76px;
+  padding: 12px 22px 12px 92px;
+}
+
+.sd-panel-art {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  width: 64px;
+  height: 64px;
+  transform: translateY(-50%) rotate(-6deg);
+  filter: drop-shadow(0 3px 0 rgba(29, 36, 51, 0.35));
+  pointer-events: none;
 }
 
 .sd-panel-title {
@@ -210,21 +263,28 @@
   align-items: center;
   gap: 9px;
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 400;
   letter-spacing: 0.02em;
-  -webkit-text-stroke: 1.5px var(--panel-stroke);
+  -webkit-text-stroke: 1.6px var(--panel-stroke);
   paint-order: stroke fill;
+  text-shadow: 0 3px 0 rgba(29, 36, 51, 0.35);
+  min-width: 0;
+}
+
+.sd-panel-header.has-art .sd-panel-title .sd-icon {
+  display: none;
 }
 
 .sd-close-btn {
+  flex-shrink: 0;
   width: 44px;
   height: 44px;
   min-height: 44px;
   padding: 0;
   border: var(--stroke) solid var(--panel-stroke);
   border-radius: 12px;
-  background: var(--c-danger);
+  background: var(--sd-art-gloss, none) top center / 100% 60% no-repeat, var(--c-danger);
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -308,8 +368,9 @@
 .sd-toast {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 9px 14px;
+  gap: 10px;
+  padding: 7px 14px 7px 7px;
+  border-left-width: 6px;
   border-radius: var(--radius-m);
   border: var(--stroke) solid var(--panel-stroke);
   background: var(--panel);
@@ -322,20 +383,47 @@
   transition: opacity 200ms ease, transform 200ms ease;
 }
 
+.sd-toast-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--toast-accent-soft, #dbeafe);
+  border: 2.5px solid var(--panel-stroke);
+}
+
+.sd-toast-icon .sd-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.sd-toast {
+  --toast-accent: var(--c-primary);
+  --toast-accent-soft: #dbeafe;
+  border-left-color: var(--toast-accent);
+  line-height: 1.2;
+}
+
 .sd-toast--success {
-  background: #dcfce7;
+  --toast-accent: var(--c-cash);
+  --toast-accent-soft: #dcfce7;
 }
 
 .sd-toast--gold {
-  background: #fef3c7;
+  --toast-accent: var(--c-gold);
+  --toast-accent-soft: #fef3c7;
 }
 
 .sd-toast--danger {
-  background: #ffe4e6;
+  --toast-accent: var(--c-danger);
+  --toast-accent-soft: #ffe4e6;
 }
 
 .sd-toast--purple {
-  background: #f3e8ff;
+  --toast-accent: var(--c-purple);
+  --toast-accent-soft: #f3e8ff;
 }
 
 .sd-toast--leaving {

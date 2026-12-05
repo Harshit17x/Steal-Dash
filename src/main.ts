@@ -11,7 +11,9 @@ import { EventBus } from './core/EventBus';
 import { GameEngine, type ZoneLightId } from './core/GameEngine';
 import { InputManager } from './core/InputManager';
 import type { AABB } from './core/Physics';
-import { RELIC_BY_ID, isEpicOrHigher } from './data/lootConfig';
+import { MUTATIONS, RARITY_COLORS, RARITY_RANK, RELIC_BY_ID, isEpicOrHigher } from './data/lootConfig';
+import { HOLD_TIME_BY_RARITY, Interactions } from './advanced/interact/Interactions';
+import { StealPromptUI } from './ui/StealPromptUI';
 import { EGG_TIERS, type EggTierId } from './data/petConfig';
 import { LobbyBotManager } from './entities/LobbyBotManager';
 import { PetFollower } from './entities/PetFollower';
@@ -48,7 +50,17 @@ import {
 import { LootSpawner } from './world/LootSpawner';
 import { ParticlePool } from './world/ParticlePool';
 import { installAdvancedFeatures } from './advanced/AdvancedFeatures';
-import { buildAdvancedAvoidPoints } from './advanced/levelAvoid';
+import { buildAdvancedAvoidPoints, buildHazardAvoidPoints } from './advanced/levelAvoid';
+import {
+  getNextPlotExpansion,
+  TYCOON_PADS,
+  getUnlockedPedestalIndices,
+  isPadAvailable,
+} from './data/tycoonConfig';
+import { canEnterZone, zoneLockedLabel } from './data/zoneAccessConfig';
+import { getCarryCapacity } from './advanced/carry/CarryStack';
+import { getSpeedUpgradeCost, MAX_SPEED_LEVEL } from './data/speedConfig';
+import type { GuideTarget } from './advanced/guide/GuideArrows';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -164,6 +176,9 @@ async function bootstrap(): Promise<void> {
   player.setPetSpeedBonusProvider(() => petFollower.getTotalSpeedBonus());
   player.setPetJumpBonusProvider(() => petFollower.getJumpBonus());
   player.setPetCarryBonusProvider(() => petFollower.getCarryBonus());
+  player.setSpeedLevelProvider(() => store.state.speedLevel ?? 0);
+  input.setCameraSensitivity(store.state.settings.cameraSensitivity ?? 1.0);
+  input.setInvertAxes(Boolean(store.state.settings.invertX), Boolean(store.state.settings.invertY));
   wardenAI.setStealthMultiplierProvider(() => petFollower.getWardenStealthMultiplier());
   economySystem.setPetIncomeBonusProvider(() => petFollower.getTotalIncomeBonus());
 
@@ -295,6 +310,10 @@ async function bootstrap(): Promise<void> {
       modalManager.openRebirthModal();
     } else if (nearestInteractable.kind === 'black_market') {
       modalManager.openBlackMarketModal(marketHandlers);
+    } else if (nearestInteractable.kind === 'shoe_shop') {
+      openShoeShop();
+    } else if (nearestInteractable.kind === 'aura_shop') {
+      modalManager.openAuraShopModal();
     } else if (nearestInteractable.kind === 'ad_2x') {
       void adManager.showRewarded('booth_2x_cash').then((ok) => {
         if (ok) economySystem.activate2xCashBoost(180);
@@ -341,17 +360,97 @@ async function bootstrap(): Promise<void> {
       (next) => lobbyBots.setPlayerRaidsEnabled(next)
     );
 
+  const settingsExtraHandlers = {
+    isGuideEnabled: () => advanced.guide.enabled,
+    onToggleGuide: () => {
+      const next = !advanced.guide.enabled;
+      advanced.guide.enabled = next;
+      try {
+        localStorage.setItem('sd_guide', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    },
+    isHapticsEnabled: () => {
+      try {
+        return localStorage.getItem('sd_haptics') !== '0';
+      } catch {
+        return true;
+      }
+    },
+    onToggleHaptics: () => {
+      let current = true;
+      try {
+        current = localStorage.getItem('sd_haptics') !== '0';
+      } catch {
+        /* ignore */
+      }
+      const next = !current;
+      try {
+        localStorage.setItem('sd_haptics', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    },
+    onChangeCameraSensitivity: (v: number) => {
+      input.setCameraSensitivity(v);
+      void saveManager.save();
+    },
+    onToggleInvertX: () => {
+      store.setInvertX(!store.state.settings.invertX);
+      input.setInvertAxes(Boolean(store.state.settings.invertX), Boolean(store.state.settings.invertY));
+      void saveManager.save();
+    },
+    onToggleInvertY: () => {
+      store.setInvertY(!store.state.settings.invertY);
+      input.setInvertAxes(Boolean(store.state.settings.invertX), Boolean(store.state.settings.invertY));
+      void saveManager.save();
+    },
+  };
+
+  const openShoeShop = () =>
+    modalManager.openShoeShopModal(() => {
+      hud.triggerSpeedLines(1.0);
+    });
+
   const hud = new HudController(hudRoot, store, bus, {
     onOpenShop: () => modalManager.openShopModal('gadgets'),
     onOpenPets: () => modalManager.openPetIndexModal(),
     onOpenQuests: () => modalManager.openQuestsModal(),
     onOpenRebirth: () => modalManager.openRebirthModal(),
-    onOpenSettings: () => modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing),
+    onOpenSettings: () =>
+      modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing, settingsExtraHandlers),
     onOpenDaily: openDailyModal,
     onOpenLeaderboard: openLeaderboard,
     onOpenMarket: () => modalManager.openBlackMarketModal(marketHandlers),
+    onOpenShoes: openShoeShop,
+    onOpenMore: () =>
+      modalManager.openMoreMenuModal({
+        onOpenShop: () => modalManager.openShopModal('gadgets'),
+        onOpenShoes: openShoeShop,
+        onOpenAuras: () => modalManager.openAuraShopModal(),
+        onOpenQuests: () => modalManager.openQuestsModal(),
+        onOpenMarket: () => modalManager.openBlackMarketModal(marketHandlers),
+        onOpenDaily: openDailyModal,
+        onOpenLeaderboard: openLeaderboard,
+        onOpenRebirth: () => modalManager.openRebirthModal(),
+        onTriggerEmote: () => player.triggerEmote(),
+        onToggleMinimap: () => hud.toggleMinimap(),
+        questClaimableCount: questSystem.getClaimableCount(),
+        marketLabel: `Refreshes ${formatCountdownMmSs(blackMarket.getRemainingMs())}`,
+      }),
     onTriggerInteract: triggerNearbyInteract,
     onTriggerEmote: () => player.triggerEmote(),
+  });
+  let lastObservedSpeedLv = store.state.speedLevel ?? 0;
+  store.subscribe(() => {
+    const curLv = store.state.speedLevel ?? 0;
+    if (curLv > lastObservedSpeedLv) {
+      hud.triggerSpeedLines(1.0);
+    }
+    lastObservedSpeedLv = curLv;
   });
   hud.setQuestDot(questSystem.getClaimableCount() > 0);
   hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
@@ -410,14 +509,15 @@ async function bootstrap(): Promise<void> {
 
   // Catch resolution: lasers/saws stun + drop relic in-place for 8s; Warden/Fall capture sends home (Save-Loot option)
   const handlePlayerHit = (
-    reason: 'laser' | 'saw' | 'warden' | 'fall',
+    reason: 'laser' | 'saw' | 'guard' | 'warden' | 'fall',
     hitOrigin?: { x: number; y: number; z: number } | null
   ) => {
-    if (reason === 'laser' || reason === 'saw') {
+    if (reason === 'laser' || reason === 'saw' || reason === 'guard') {
       const dx = hitOrigin ? player.position.x - hitOrigin.x : Math.sin(player.getYaw());
       const dz = hitOrigin ? player.position.z - hitOrigin.z : Math.cos(player.getYaw());
       const len = Math.hypot(dx, dz) || 1;
-      const dropped = player.triggerHazardStun((dx / len) * 8.5, (dz / len) * 8.5, 0.6);
+      const knock = reason === 'guard' ? 9.5 : 8.5;
+      const dropped = player.triggerHazardStun((dx / len) * knock, (dz / len) * knock, reason === 'guard' ? 0.75 : 0.6);
       if (reason === 'laser') {
         audio.playLaserSizzle();
       } else {
@@ -436,7 +536,27 @@ async function bootstrap(): Promise<void> {
           ttl: 8.0,
           from: player.position,
         });
-        toasts.show(`Dropped ${dropped.name}! Grab it within 8s!`, {
+        const what = reason === 'guard' ? 'A guard knocked loose your' : 'Dropped';
+        // C5: the rest of the stack scatters, each relic tossed in its own direction.
+        const extra = store.takeStack();
+        extra.forEach((loot, i) => {
+          const a = Math.atan2(dz / len, dx / len) + (i % 2 === 0 ? 1 : -1) * (0.7 + 0.35 * i);
+          const ex = Math.cos(a);
+          const ez = Math.sin(a);
+          const d2 = lootSpawner.spawnDroppedRelic(loot, player.position, 8.0);
+          advanced.tossRelic({
+            target: d2.position,
+            isAlive: () => lootSpawner.getDroppedRelics().includes(d2),
+            geometry: assets.relicGeometries.get(loot.meshName),
+            material: assets.paletteMaterial,
+            dirX: ex,
+            dirZ: ez,
+            ttl: 8.0,
+            from: player.position,
+          });
+        });
+        if (extra.length > 0) store.notify();
+        toasts.show(`${what} ${dropped.name}${extra.length ? ` (+${extra.length} more)` : ''}! Grab it within 8s!`, {
           variant: 'info',
           icon: 'star',
         });
@@ -450,6 +570,7 @@ async function bootstrap(): Promise<void> {
       modalManager.openSaveLootModal(held, (saved) => {
         if (!saved) {
           store.heldLoot = null;
+          store.carryStack = [];
           store.notify();
         }
         player.completeRespawn(saved);
@@ -498,7 +619,8 @@ async function bootstrap(): Promise<void> {
     vaultStatusText: formatVaultRemainingText(store.getVaultCapHours(), offlineElapsedSec),
     hasSave,
     muted: store.state.settings.muted,
-    onOpenSettings: () => modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing),
+    onOpenSettings: () =>
+      modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing, settingsExtraHandlers),
     onToggleSound: () => toggleMute(),
     onPlay: async (doubleOffline) => {
       audio.unlock();
@@ -552,6 +674,138 @@ async function bootstrap(): Promise<void> {
 
   // Claude track (CLAUDE_TRACK_PLAN.md): physics props, FX, birds, gamepad,
   // haptics, F3 debug. Self-contained in src/advanced; keep this call.
+  // Guide arrows objective: tutorial step → carry relic home → buy an affordable pad → nearest relic.
+  const guideTargetPos = new THREE.Vector3();
+  const pickGuideTarget = (): GuideTarget | null => {
+    if (inTitleScreen || player.isRespawning()) return null;
+    if (tutorialSystem.isActive()) {
+      const t = tutorialSystem.getActiveTarget();
+      return t ? { position: guideTargetPos.copy(t), color: 0xffd34d, kind: 'tutorial' } : null;
+    }
+    const unlocked = store.state.unlockedPads;
+    if (store.heldLoot) {
+      const pedIdx = getUnlockedPedestalIndices(unlocked, store.state.plotStage ?? 0);
+      let best: THREE.Vector3 | null = null;
+      let bestScore = Infinity;
+      for (const i of pedIdx) {
+        const p = tycoonSystem.getPedestalPosition(i);
+        if (!p) continue;
+        const occupied = store.state.pedestals.some((e) => e.slotIndex === i);
+        const score = p.distanceTo(player.position) + (occupied ? 1000 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          best = p;
+        }
+      }
+      return best ? { position: guideTargetPos.copy(best), color: 0x3ddc84, kind: 'home' } : null;
+    }
+    let cheapest: { id: string; cost: number } | null = null;
+    for (const pad of TYCOON_PADS) {
+      if (pad.cost <= store.state.cash && isPadAvailable(pad.id, unlocked) && (!cheapest || pad.cost < cheapest.cost)) {
+        cheapest = pad;
+      }
+    }
+    if (cheapest) {
+      const p = tycoonSystem.getPadPosition(cheapest.id);
+      if (p) return { position: guideTargetPos.copy(p), color: 0x36e3ff, kind: 'buy' };
+    }
+    const nextPlot = getNextPlotExpansion(store.state.plotStage ?? 0);
+    if (nextPlot && store.state.cash >= nextPlot.cost) {
+      const p = tycoonSystem.getPadPosition(nextPlot.padId);
+      if (p) return { position: guideTargetPos.copy(p), color: 0x36e3ff, kind: 'buy' };
+    }
+    const curSpeedLv = store.state.speedLevel ?? 0;
+    const speedCost = getSpeedUpgradeCost(curSpeedLv);
+    if (curSpeedLv < 5 && speedCost > 0 && store.state.cash >= speedCost) {
+      const shoeStall = assets.level.hubInteractables.find((i) => i.kind === 'shoe_shop');
+      if (shoeStall) return { position: guideTargetPos.copy(shoeStall.position), color: 0x36e3ff, kind: 'buy' };
+    }
+    // Nearest relic the player is allowed to steal (zone gates).
+    let bestSlot: { x: number; y: number; z: number } | null = null;
+    let bestD = Infinity;
+    for (const slot of guideSlots) {
+      if (!slot.active || !slot.relic || !zoneOpen(slot.zone)) continue;
+      const d = Math.hypot(slot.position.x - player.position.x, slot.position.z - player.position.z);
+      if (d < bestD) {
+        bestD = d;
+        bestSlot = slot.position;
+      }
+    }
+    return bestSlot ? { position: guideTargetPos.set(bestSlot.x, bestSlot.y, bestSlot.z), color: 0xffd34d, kind: 'relic' } : null;
+  };
+  const zoneOpen = (zone: 1 | 2 | 3) =>
+    canEnterZone(zone, { unlockedPads: store.state.unlockedPads, rebirths: store.state.rebirths, speedLevel: store.state.speedLevel ?? 0 });
+  const guideSlots = lootSpawner.getRelicSlots();
+  // C8 chased mode: run home (plot centre ≈ player spawn) or to the hub safe zone.
+  const guideSafePoints = [
+    { x: -38, y: 0, z: -4 },
+    {
+      x: (assets.level.safeZone.minX + assets.level.safeZone.maxX) / 2,
+      y: 0,
+      z: (assets.level.safeZone.minZ + assets.level.safeZone.maxZ) / 2,
+    },
+  ];
+  tutorialSystem.setTrailVisible(false);
+
+  // C6 interaction system + A4 StealPromptUI: one focused target, hold F (mobile USE / pad B) to steal.
+  const interactions = new Interactions();
+  const interactPrompt = new StealPromptUI(hudRoot, 'F');
+  const hubById = new Map<string, InteractiveHubNode>();
+  for (const node of assets.level.hubInteractables) {
+    const id = `hub_${node.id}`;
+    hubById.set(id, node);
+    interactions.register({
+      id,
+      position: node.position,
+      radius: node.radius,
+      maxDy: 2.6,
+      label: () => formatInteractLabel(node),
+      color: '#36e3ff',
+      holdTime: 0,
+      onComplete: () => {
+        nearestInteractable = node;
+        triggerNearbyInteract();
+      },
+    });
+  }
+  lootSpawner.pickupMode = 'interact';
+  for (const slot of lootSpawner.getRelicSlots()) {
+    interactions.register({
+      id: `relic_${slot.index}`,
+      position: slot.position,
+      get radius() {
+        return 1.7 + petFollower.getCoinMagnetBonus() * 0.18;
+      },
+      priority: 1,
+      label: () => {
+        const r = slot.relic;
+        if (!r) return 'Steal';
+        const mut = slot.mutation !== 'normal' ? `${MUTATIONS[slot.mutation].label} ` : '';
+        return `Steal · ${mut}${r.name}`;
+      },
+      color: () => (slot.relic ? RARITY_COLORS[slot.relic.rarity] : '#ffd34d'),
+      holdTime: () => (slot.isTutorialTarget || !slot.relic ? 0.3 : HOLD_TIME_BY_RARITY[slot.relic.rarity]),
+      canUse: () => lootSpawner.isSlotStealable(slot.index) && !player.isRespawning() && !player.isStunned(),
+      locked: () => (zoneOpen(slot.zone) ? null : zoneLockedLabel(slot.zone)),
+      onComplete: () => {
+        lootSpawner.tryPickupSlot(slot.index);
+      },
+    });
+  }
+  bus.on('PLAYER_CAUGHT', () => interactions.cancel());
+
+  // C2: live relic view for the rival planner (reuses objects; no per-frame allocs).
+  const rivalSlotsCache = lootSpawner.getRelicSlots().map((s) => ({ zone: s.zone, x: 0, y: 0, z: 0, active: false, rarityRank: 0, src: s }));
+  const rivalSlotView = () => {
+    for (const r of rivalSlotsCache) {
+      r.x = r.src.position.x;
+      r.y = r.src.position.y;
+      r.z = r.src.position.z;
+      r.active = r.src.active && !!r.src.relic;
+      r.rarityRank = r.src.relic ? RARITY_RANK[r.src.relic.rarity] : 0;
+    }
+    return rivalSlotsCache;
+  };
   const advanced = installAdvancedFeatures({
     scene: engine.scene,
     bus,
@@ -562,10 +816,49 @@ async function bootstrap(): Promise<void> {
     highQuality: engine.renderer.shadowMap.enabled,
     getPlayer: () => player,
     getBotPositions: () => lobbyBots.getBotLabels().map((b) => b.position),
+    getGuideTarget: pickGuideTarget,
+    guideAvoid: buildHazardAvoidPoints(assets.level),
+    guards: {
+      slots: lootSpawner.getRelicSlots().map((s) => ({ zone: s.zone, x: s.position.x, y: s.position.y, z: s.position.z })),
+      parts: assets.guardParts,
+      material: assets.paletteMaterial,
+      getPlayerView: () => ({
+        x: player.position.x,
+        y: player.position.y,
+        z: player.position.z,
+        carrying: store.heldLoot !== null,
+        catchable: !inTitleScreen && !player.isRespawning() && !player.isStunned() && !player.isInvulnerable(),
+        hidden: player.isCloaked(),
+        topSpeed: player.getEffectiveSpeed(),
+      }),
+      isEnabled: () => !inTitleScreen && !tutorialSystem.isActive(),
+      getDecoy: () => gadgetSystem.getActiveDecoyPosition(),
+      onCatch: (g) => handlePlayerHit('guard', { x: g.x, y: g.y, z: g.z }),
+      reduceFlashing: () => store.state.settings.reduceFlashing,
+    },
+    onNightFactor: (f) => {
+      engine.setNightFactor(f);
+      lootSpawner.nightBoost = f;
+    },
+    cyclePaused: () => inTitleScreen || tutorialSystem.isActive(),
+    getSafePoints: () => guideSafePoints,
+    getRivalSlots: () => rivalSlotView(),
+    lod: [{ root: wardenAI.group, material: assets.paletteMaterial, farDist: 35 }],
+    carry: {
+      getStack: () => store.carryStack,
+      getGeometry: (meshName) => assets.relicGeometries.get(meshName),
+      material: assets.paletteMaterial,
+      getYaw: () => player.getYaw(),
+      isHidden: () => inTitleScreen || player.isRespawning(),
+    },
+    getExtraChaser: () => (wardenAI.getState() === 'CHASE' ? wardenAI.group.position : null),
   });
+
+  lobbyBots.setPlanner(advanced.rivals);
 
   engine.start({
     onFixedTick: (dt, snap) => {
+      store.carryCapacity = getCarryCapacity(store.state.unlockedPads); // C5
       if (!inTitleScreen) {
         if (Math.abs(snap.moveX) > 0.05 || Math.abs(snap.moveZ) > 0.05 || snap.jumpPressed) {
           engine.skipIntroSwoop();
@@ -602,7 +895,8 @@ async function bootstrap(): Promise<void> {
         player,
         assets.level.safeZone,
         gadgetSystem.getActiveDecoyPosition(),
-        hazardRes.spotlightTriggered
+        !inTitleScreen && hazardRes.spotlightTriggered,
+        assets.level.zoneBounds.z3
       );
       if (!inTitleScreen && wardenCaught && !player.isInvulnerable()) {
         handlePlayerHit('warden');
@@ -677,17 +971,24 @@ async function bootstrap(): Promise<void> {
         hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
       }
 
-      // Update nearest Hub interactable prompt
-      nearestInteractable = findNearestInteractable(player.position, assets.level.hubInteractables);
-      if (nearestInteractable) {
-        const promptLabel = formatInteractLabel(nearestInteractable);
-        hud.setContextPrompt(`[F] ${promptLabel}`);
-        mobileControls.setInteractVisible(true, 'USE');
-        if (snap.interactPressed) {
-          triggerNearbyInteract();
-        }
+      // C6: single focused interactable (relics + hub kiosks), hold-to-steal.
+      const ist = interactions.update(dt, {
+        x: player.position.x,
+        y: player.position.y,
+        z: player.position.z,
+        yaw: player.getYaw(),
+        held: Boolean(snap.interactHeld),
+        pressed: snap.interactPressed,
+        blocked: player.isRespawning() || player.isStunned() || !player.isGrounded() || modalManager.isOpen(),
+      });
+      nearestInteractable = ist.focusId ? hubById.get(ist.focusId) ?? null : null;
+      interactPrompt.update(ist, input.isTouchMode());
+      hud.setContextPrompt(null);
+      if (ist.focusId) {
+        const isRelic = ist.focusId.startsWith('relic_');
+        const pct = ist.progress > 0 ? ` ${Math.round(ist.progress * 100)}%` : '';
+        mobileControls.setInteractVisible(true, isRelic ? `STEAL${pct}` : 'USE', ist.progress);
       } else {
-        hud.setContextPrompt(null);
         mobileControls.setInteractVisible(false);
       }
 
@@ -799,6 +1100,31 @@ async function bootstrap(): Promise<void> {
       if (bmKiosk) {
         pushLabel('pad', 'Black Market', '#a855f7', bmKiosk.position, 2.6, formatCountdownMmSs(blackMarket.getRemainingMs()), 1, true, false);
       }
+      const shoeStall = assets.level.hubInteractables.find((i) => i.kind === 'shoe_shop');
+      if (shoeStall) {
+        const sLv = store.state.speedLevel ?? 0;
+        const sCost = getSpeedUpgradeCost(sLv);
+        const sPrice = sLv >= MAX_SPEED_LEVEL ? 'MAXED' : formatCash(sCost);
+        pushLabel('pad', `Shoe Shop Lv.${sLv}`, '#38bdf8', shoeStall.position, 2.8, sPrice, sLv < MAX_SPEED_LEVEL && store.state.cash >= sCost ? 1 : 0.25, sLv < MAX_SPEED_LEVEL && store.state.cash >= sCost, false);
+      }
+      const auraStall = assets.level.hubInteractables.find((i) => i.kind === 'aura_shop');
+      if (auraStall) {
+        pushLabel('pad', 'Aura Shop', '#a855f7', auraStall.position, 2.8, `${store.state.coins} Coins`, 1, false, false);
+      }
+      // Zone entrance biome signs (A8, shown when within ~28m)
+      const zoneSigns: Array<{ x: number; y: number; z: number; title: string; tier: string; color: string }> = [
+        { x: -60, y: 4.5, z: 20, title: 'Zone 1 · The Lobby', tier: 'Tier 1', color: '#2fd6ff' },
+        { x: -78, y: 4.7, z: -16, title: 'Zone 2 · Laser Hall', tier: 'Tier 2 · Common–Rare', color: '#ff3d9a' },
+        { x: 0, y: 5.0, z: -30, title: 'Zone 3 · Deep Vault', tier: 'Tier 3 · Epic+', color: '#ffc531' },
+      ];
+      for (const zs of zoneSigns) {
+        if (Math.hypot(player.position.x - zs.x, player.position.z - zs.z) <= 28) {
+          radarRelicTmp.set(zs.x, zs.y, zs.z);
+          pushLabel('nametag', `${zs.title} (${zs.tier})`, zs.color, radarRelicTmp, 0, undefined, undefined, undefined, true);
+        }
+      }
+
+      hud.setNightCycleState(advanced.getCycle());
 
       floatingText.update(visualDt, engine.camera, activeWorldLabels);
     },
@@ -806,7 +1132,58 @@ async function bootstrap(): Promise<void> {
 
   // Expose read-only telemetry for automated QA verification
   (window as unknown as Record<string, unknown>).__STEAL_DASH_DEBUG__ = {
+    getInteractState: () => ({ ...interactions.state }),
+    getRelicSlots: () =>
+      lootSpawner.getRelicSlots().map((s) => ({ index: s.index, zone: s.zone, active: s.active, x: s.position.x, y: s.position.y, z: s.position.z, rarity: s.relic?.rarity ?? null })),
+    getHeldLoot: () => store.heldLoot,
+    // QA-only teleport (dev builds or ?debug).
+    teleport:
+      import.meta.env.DEV || new URLSearchParams(location.search).has('debug')
+        ? (x: number, y: number, z: number) => {
+            player.position.set(x, y, z);
+            player.group.position.set(x, y, z);
+            player.velocity.set(0, 0, 0);
+          }
+        : undefined,
     getMetrics: () => engine.getMetrics(),
+    /** C7: estimated draw calls by scene group (visible + in frustum, multi-material counted per group). */
+    getDrawBreakdown: (depth = 1) => {
+      const cam = engine.camera;
+      cam.updateMatrixWorld();
+      const fr = new THREE.Frustum().setFromProjectionMatrix(
+        new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+      );
+      const sphere = new THREE.Sphere();
+      const out: Record<string, number> = {};
+      const walk = (o: THREE.Object3D, path: string[]) => {
+        if (!o.visible) return;
+        const p = path.length < depth + 1 ? [...path, o.name || o.type] : path;
+        const r = o as THREE.Mesh;
+        if (r.isMesh || (o as THREE.Points).isPoints || (o as THREE.Line).isLine) {
+          const inst = o as THREE.InstancedMesh;
+          let draw = !(inst.isInstancedMesh && inst.count === 0);
+          if (draw && o.frustumCulled) {
+            if (inst.isInstancedMesh) {
+              inst.computeBoundingSphere();
+              sphere.copy(inst.boundingSphere!);
+            } else {
+              if (!r.geometry.boundingSphere) r.geometry.computeBoundingSphere();
+              sphere.copy(r.geometry.boundingSphere!);
+            }
+            sphere.applyMatrix4(o.matrixWorld);
+            draw = fr.intersectsSphere(sphere);
+          }
+          if (draw) {
+            const key = p.slice(1).join('/') || 'scene';
+            const n = Array.isArray(r.material) ? Math.max(1, r.geometry.groups.length) : 1;
+            out[key] = (out[key] ?? 0) + n;
+          }
+        }
+        for (const c of o.children) walk(c, p);
+      };
+      walk(engine.scene, []);
+      return Object.entries(out).sort((a, b) => b[1] - a[1]);
+    },
     getRenderInfo: () => engine.getRenderInfo(),
     getLightingDebug: () => engine.getLightingDebug(),
     getPlayerPos: () => ({ x: player.position.x, y: player.position.y, z: player.position.z }),
@@ -822,24 +1199,11 @@ async function bootstrap(): Promise<void> {
     setCastShadow: (prefix: string, enabled: boolean) => engine.debugSetCastShadow(prefix, enabled),
     setVisible: (prefix: string, visible: boolean) => engine.debugSetVisible(prefix, visible),
     showToast: (msg: string, variant?: 'info' | 'success' | 'gold' | 'danger' | 'purple') =>
-      toasts.show(msg, { variant, icon: variant === 'gold' ? 'star' : 'check' }),
+      toasts.show(msg, {
+        variant,
+        icon: variant === 'gold' ? 'art-star' : variant === 'danger' ? 'art-alert' : variant === 'purple' ? 'art-gem' : 'art-check',
+      }),
   };
-}
-
-function findNearestInteractable(
-  pos: THREE.Vector3,
-  nodes: InteractiveHubNode[]
-): InteractiveHubNode | null {
-  let best: InteractiveHubNode | null = null;
-  let bestDist = Infinity;
-  for (const node of nodes) {
-    const d = Math.hypot(pos.x - node.position.x, pos.z - node.position.z);
-    if (d <= node.radius && Math.abs(pos.y - node.position.y) < 2.6 && d < bestDist) {
-      bestDist = d;
-      best = node;
-    }
-  }
-  return best;
 }
 
 function formatInteractLabel(node: InteractiveHubNode): string {
@@ -849,6 +1213,8 @@ function formatInteractLabel(node: InteractiveHubNode): string {
   }
   if (node.kind === 'rebirth') return 'Rebirth Portal';
   if (node.kind === 'black_market') return 'Black Market Kiosk';
+  if (node.kind === 'shoe_shop') return 'Shoe Shop (Speed Up)';
+  if (node.kind === 'aura_shop') return 'Aura Shop (Coins)';
   if (node.kind === 'ad_2x') return '2x Global Cash (Ad)';
   return 'VIP Ghost Cloak Trial (Ad)';
 }

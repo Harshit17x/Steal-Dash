@@ -5,16 +5,26 @@ import {
   isLegendaryOrHigher,
   MUTATIONS,
   RARITY_COLORS,
+  RARITY_RANK,
   RELIC_BY_ID,
   RELICS,
   rollMutation,
   rollRelicForZone,
+  rollRelicForZoneWeighted,
   type MutationType,
   type RelicConfig,
 } from '../data/lootConfig';
 import type { GameStore } from '../state/GameStore';
 import type { PlayerController } from '../entities/PlayerController';
 import type { ZoneId } from './LevelLoader';
+
+/** C3: at night (boost ≥ 0.5) roll twice and keep the rarer relic (~2× odds for rare tiers). */
+export function rollRelicNightAware(zone: 1 | 2 | 3, distFromHub: number, nightBoost: number, rng: () => number = Math.random): RelicConfig {
+  const a = rollRelicForZoneWeighted(zone, distFromHub, rng);
+  if (nightBoost < 0.5) return a;
+  const b = rollRelicForZoneWeighted(zone, distFromHub, rng);
+  return RARITY_RANK[b.rarity] > RARITY_RANK[a.rarity] ? b : a;
+}
 
 interface SpawnSlot {
   zone: 1 | 2 | 3;
@@ -26,6 +36,17 @@ interface SpawnSlot {
   isTutorialTarget: boolean;
   relic: RelicConfig | null;
   mutation: MutationType;
+}
+
+/** Read-only view of a relic spawn slot for the interaction system (C6). */
+export interface RelicSlotView {
+  index: number;
+  zone: 1 | 2 | 3;
+  position: THREE.Vector3;
+  active: boolean;
+  relic: RelicConfig | null;
+  mutation: MutationType;
+  isTutorialTarget: boolean;
 }
 
 export interface DroppedRelic {
@@ -53,6 +74,15 @@ export class LootSpawner {
   readonly group = new THREE.Group();
   private slots: SpawnSlot[] = [];
   private droppedRelics: DroppedRelic[] = [];
+  /**
+   * 'auto' = walk-over pickup (legacy, default). 'interact' = relics are stolen
+   * through the C6 interaction system (hold F). Dropped relics stay walk-over.
+   */
+  pickupMode: 'auto' | 'interact' = 'auto';
+  /** C3 night (0..1): at night relics roll twice and keep the rarer; epic+ beams stand taller. */
+  nightBoost = 0;
+  private lastOnZone3HighLoot: (() => void) | undefined;
+  private lastActiveZones: Record<ZoneId, boolean> | undefined;
   private relicInstMeshes = new Map<string, THREE.InstancedMesh>();
   private standMesh: THREE.InstancedMesh | null = null;
   private beamMesh: THREE.InstancedMesh | null = null;
@@ -217,6 +247,34 @@ export class LootSpawner {
     return this.droppedRelics;
   }
 
+  /** Slots for the interaction system; positions are live references. */
+  getRelicSlots(): RelicSlotView[] {
+    return this.slots.map((s, index) => ({
+      index,
+      get zone() { return s.zone; },
+      get position() { return s.position; },
+      get active() { return s.active; },
+      get relic() { return s.relic; },
+      get mutation() { return s.mutation; },
+      get isTutorialTarget() { return s.isTutorialTarget; },
+    }));
+  }
+
+  /** True if the slot holds a relic that can be stolen right now (zone not culled). */
+  isSlotStealable(index: number): boolean {
+    const s = this.slots[index];
+    if (!s || !s.active || !s.relic || !this.store.canCarryMore()) return false;
+    const zKey: ZoneId = s.zone === 1 ? 'z1' : s.zone === 2 ? 'z2' : 'z3';
+    return !(this.lastActiveZones && this.lastActiveZones[zKey] === false);
+  }
+
+  /** Steal the relic in a slot (interaction system). Returns false if it can't be taken. */
+  tryPickupSlot(index: number): boolean {
+    if (!this.isSlotStealable(index)) return false;
+    this.pickupSlot(this.slots[index]!, this.lastOnZone3HighLoot);
+    return true;
+  }
+
   getDroppedRelicCount(): number {
     return this.droppedRelics.length;
   }
@@ -305,6 +363,8 @@ export class LootSpawner {
     activeZones?: Record<ZoneId, boolean>,
     pickupRangeBonus = 0
   ): void {
+    this.lastOnZone3HighLoot = onZone3HighLoot;
+    this.lastActiveZones = activeZones;
     this.elapsed += dt;
     this.waveTimer -= dt;
     if (this.waveTimer <= 0) {
@@ -320,13 +380,13 @@ export class LootSpawner {
         this.droppedRelics.splice(i, 1);
         continue;
       }
-      if (this.store.heldLoot === null && !player.isRespawning() && !player.isStunned()) {
+      if (this.store.canCarryMore() && !player.isRespawning() && !player.isStunned()) {
         const pickupRadius = 1.45 + pickupRangeBonus * 0.18;
         const dx = player.position.x - d.position.x;
         const dz = player.position.z - d.position.z;
         const dy = Math.abs(player.position.y - d.position.y);
         if (dx * dx + dz * dz <= pickupRadius * pickupRadius && dy <= 1.8) {
-          this.store.heldLoot = d.loot;
+          this.store.takeHeld(d.loot);
           this.store.notify();
           this.bus.emit('FLOATING_TEXT_REQUEST', {
             text: `RECOVERED ${d.loot.name.toUpperCase()}!`,
@@ -365,7 +425,7 @@ export class LootSpawner {
       }
 
       // Check player pickup
-      if (this.store.heldLoot === null && !player.isRespawning()) {
+      if (this.pickupMode === 'auto' && this.store.heldLoot === null && !player.isRespawning()) {
         const pickupRadius = 1.35 + pickupRangeBonus * 0.18;
         const dx = player.position.x - slot.position.x;
         const dz = player.position.z - slot.position.z;
@@ -381,7 +441,8 @@ export class LootSpawner {
 
   private spawnIntoSlot(slot: SpawnSlot, emitRareToast: boolean): void {
     const specialOddsMult = this.store.goldenHourRemaining > 0 ? 2.0 : 1.0;
-    const relic = rollRelicForZone(slot.zone);
+    const distFromHub = Math.hypot(slot.position.x, slot.position.z - 12);
+    const relic = rollRelicNightAware(slot.zone, distFromHub, this.nightBoost);
     const mutation = rollMutation(Math.random, specialOddsMult);
     slot.relic = relic;
     slot.mutation = mutation;
@@ -414,7 +475,7 @@ export class LootSpawner {
     };
 
     this.store.recordDiscoveredRelic(held.relicId, held.mutation);
-    this.store.heldLoot = held;
+    this.store.takeHeld(held);
     this.store.notify();
 
     slot.active = false;
@@ -494,7 +555,8 @@ export class LootSpawner {
           this.beamMesh.setColorAt(idx, this.colorTmp);
         } else {
           const isSpecial = slot.mutation !== 'normal' || isLegendaryOrHigher(slot.relic.rarity);
-          this.dummy.scale.set(isSpecial ? 1.35 : 0.85, isSpecial ? 1.4 : 0.75, isSpecial ? 1.35 : 0.85);
+          const nightTall = RARITY_RANK[slot.relic.rarity] >= RARITY_RANK.epic ? 1 + this.nightBoost * 0.8 : 1;
+          this.dummy.scale.set(isSpecial ? 1.35 : 0.85, (isSpecial ? 1.4 : 0.75) * nightTall, isSpecial ? 1.35 : 0.85);
           this.dummy.updateMatrix();
           this.beamMesh.setMatrixAt(idx, this.dummy.matrix);
           if (this.slotColorsDirty || slot.mutation === 'rainbow') {

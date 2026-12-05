@@ -5,6 +5,8 @@ import { getEffectiveCashPerSec, MUTATIONS, RARITY_COLORS, RELIC_BY_ID } from '.
 import {
   getUnlockedPedestalIndices,
   isPadAvailable,
+  PLOT_EXPANSIONS,
+  PLOT_EXPANSION_BY_PAD_ID,
   TYCOON_PADS,
   TYCOON_PAD_BY_ID,
 } from '../data/tycoonConfig';
@@ -55,6 +57,8 @@ export class TycoonSystem {
 
   private padMesh: THREE.InstancedMesh | null = null;
   private padOrder: string[] = [];
+  private plotPadMesh: THREE.Mesh | null = null;
+  private lastPlotStageVisual = -1;
   private pedestalRelicMeshes = new Map<number, THREE.Mesh>();
   private buildAnimations: ActiveBuildAnim[] = [];
   private dummy = new THREE.Object3D();
@@ -117,6 +121,23 @@ export class TycoonSystem {
       this.prevPadColorState = new Array(this.padOrder.length).fill(-1);
       this.group.add(this.padMesh);
     }
+
+    const hasPlotPads = PLOT_EXPANSIONS.some((p) => pads.has(p.padId));
+    if (hasPlotPads) {
+      const plotGeo = new THREE.BoxGeometry(1.9, 0.16, 1.9);
+      const plotMat = new THREE.MeshStandardMaterial({
+        color: 0x36e3ff,
+        emissive: 0x36e3ff,
+        emissiveIntensity: 0.2,
+        roughness: 0.65,
+        metalness: 0.05,
+      });
+      this.plotPadMesh = new THREE.Mesh(plotGeo, plotMat);
+      this.plotPadMesh.visible = false;
+      this.plotPadMesh.receiveShadow = true;
+      this.group.add(this.plotPadMesh);
+    }
+    this.lastPlotStageVisual = -1;
 
     // Create placeholder relic slots above pedestals
     const defaultGeo = relicGeometries.values().next().value ?? new THREE.BoxGeometry(0.55, 0.55, 0.55);
@@ -247,7 +268,10 @@ export class TycoonSystem {
 
     // Pedestal placement & smart swap
     if (this.store.heldLoot && !player.isRespawning() && this.placeCooldown <= 0) {
-      const unlockedPedestals = getUnlockedPedestalIndices(this.store.state.unlockedPads);
+      const unlockedPedestals = getUnlockedPedestalIndices(
+        this.store.state.unlockedPads,
+        this.store.state.plotStage ?? 0
+      );
       for (const ped of this.pedestals) {
         if (!unlockedPedestals.has(ped.slotIndex)) continue;
         const dx = player.position.x - ped.position.x;
@@ -266,7 +290,7 @@ export class TycoonSystem {
           }
 
           this.store.setPedestal(ped.slotIndex, placedLoot.relicId, placedLoot.mutation);
-          this.store.heldLoot = null;
+          this.store.popHeld(); // C5: next stacked relic moves up
           if (evalResult.instantBonus > 0) {
             this.store.addCash(evalResult.instantBonus);
           } else {
@@ -304,6 +328,41 @@ export class TycoonSystem {
       }
     }
 
+    // Plot expansion step-on pad check (A2)
+    if (!player.isRespawning() && this.purchaseCooldown <= 0) {
+      const curStage = this.store.state.plotStage ?? 0;
+      const nextExp = PLOT_EXPANSIONS.find((p) => p.stage === curStage + 1);
+      const padNode = nextExp ? this.pads.get(nextExp.padId) : undefined;
+      if (nextExp && padNode) {
+        const dx = player.position.x - padNode.position.x;
+        const dz = player.position.z - padNode.position.z;
+        const dy = Math.abs(player.position.y - padNode.position.y);
+        if (dx * dx + dz * dz <= 1.4 * 1.4 && dy <= 1.5) {
+          const res = this.store.buyPlotExpansion();
+          if (res.ok) {
+            this.purchaseCooldown = 0.35;
+            this.syncStateToWorld(true);
+            this.bus.emit('PAD_PURCHASED', {
+              padId: nextExp.padId,
+              cost: nextExp.cost,
+              position: { x: padNode.position.x, y: padNode.position.y, z: padNode.position.z },
+            });
+            this.bus.emit('FLOATING_TEXT_REQUEST', {
+              text: `${nextExp.label.toUpperCase()}!`,
+              color: '#36e3ff',
+              position: { x: padNode.position.x, y: padNode.position.y + 1.8, z: padNode.position.z },
+              scale: 1.25,
+            });
+            this.bus.emit('PARTICLE_BURST', {
+              color: 0x36e3ff,
+              count: 18,
+              position: { x: padNode.position.x, y: padNode.position.y + 0.6, z: padNode.position.z },
+            });
+          }
+        }
+      }
+    }
+
     this.syncPadInstances();
   }
 
@@ -336,6 +395,20 @@ export class TycoonSystem {
         affordable: this.store.state.cash >= cfg.cost,
         progress: Math.max(0, Math.min(1, this.store.state.cash / cfg.cost)),
       });
+    }
+    const nextPlot = PLOT_EXPANSIONS.find((p) => p.stage === (this.store.state.plotStage ?? 0) + 1);
+    if (nextPlot) {
+      const node = this.pads.get(nextPlot.padId);
+      if (node) {
+        res.push({
+          id: nextPlot.padId,
+          label: nextPlot.label,
+          cost: nextPlot.cost,
+          position: node.position,
+          affordable: this.store.state.cash >= nextPlot.cost,
+          progress: Math.max(0, Math.min(1, this.store.state.cash / nextPlot.cost)),
+        });
+      }
     }
     return res;
   }
@@ -387,5 +460,34 @@ export class TycoonSystem {
 
     this.padMesh.instanceMatrix.needsUpdate = true;
     if (colorChanged && this.padMesh.instanceColor) this.padMesh.instanceColor.needsUpdate = true;
+
+    const plotStage = this.store.state.plotStage ?? 0;
+    const nextPlot = PLOT_EXPANSIONS.find((p) => p.stage === plotStage + 1);
+    if (this.plotPadMesh) {
+      const pNode = nextPlot ? this.pads.get(nextPlot.padId) : undefined;
+      if (nextPlot && pNode) {
+        const affordable = this.store.state.cash >= nextPlot.cost;
+        this.plotPadMesh.visible = true;
+        this.plotPadMesh.position.set(pNode.position.x, pNode.position.y + (affordable ? bob : 0), pNode.position.z);
+        this.plotPadMesh.scale.set(affordable ? pulse : 0.96, 1, affordable ? pulse : 0.96);
+        const mat = this.plotPadMesh.material as THREE.MeshStandardMaterial;
+        mat.color.setHex(affordable ? 0x3ddc5f : 0x36e3ff);
+        mat.emissive.setHex(affordable ? 0x3ddc5f : 0x36e3ff);
+      } else {
+        this.plotPadMesh.visible = false;
+      }
+    }
+    if (this.lastPlotStageVisual !== plotStage) {
+      this.lastPlotStageVisual = plotStage;
+      for (let s = 0; s <= 3; s++) {
+        const grp = this.builds.get(`plot_stage_${s}`);
+        if (!grp) continue;
+        const show = s === plotStage;
+        grp.root.visible = show;
+        if (show) grp.root.scale.set(1, 1, 1);
+        for (const col of grp.colliders) col.enabled = show;
+      }
+    }
+    void PLOT_EXPANSION_BY_PAD_ID;
   }
 }

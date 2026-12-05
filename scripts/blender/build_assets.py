@@ -63,7 +63,7 @@ GOLD2 = (2, 2)
 PALE_GOLD = (3, 2)
 MAGENTA = (4, 2)
 SLATE2 = (5, 2)
-YELLOW2 = (6, 2)
+WOOD = (6, 2)        # #c68a4f warm oak / tan leather (was a duplicate yellow)
 CORAL = (7, 2)
 
 GOLDX = (0, 3)
@@ -100,7 +100,7 @@ BLUE6 = (3, 6)
 RUST = (4, 6)
 ROSE = (5, 6)
 INDIGO = (6, 6)
-FOREST = (7, 6)
+WOOD_DARK = (7, 6)   # #5c3a22 dark walnut timber / hair (was a duplicate of GREEN2)
 
 WHITE7 = (0, 7)
 CREAM = (1, 7)
@@ -178,7 +178,7 @@ def set_extras(obj, extras):
         obj[key] = value
 
 
-def _finish_part(bm, name, swatch, mat, bevel=0.0, bevel_segments=1):
+def _finish_part(bm, name, swatch, mat, bevel=0.0, bevel_segments=1, profile=0.72):
     if bevel > 0 and bevel < MIN_BEVEL:
         bevel = 0.0
     if bevel > 0:
@@ -188,7 +188,7 @@ def _finish_part(bm, name, swatch, mat, bevel=0.0, bevel_segments=1):
             offset=bevel,
             offset_type='OFFSET',
             segments=bevel_segments,
-            profile=0.72,
+            profile=profile,
             affect='EDGES',
             clamp_overlap=True,
         )
@@ -203,8 +203,10 @@ def _finish_part(bm, name, swatch, mat, bevel=0.0, bevel_segments=1):
     return obj
 
 
-def part_box(name, pos, size, swatch, mat, bevel=0.0, yaw=0.0, pitch=0.0, roll=0.0):
-    """Axis-aligned/rotated box; pos is local to the compound pivot (Three coords)."""
+def part_box(name, pos, size, swatch, mat, bevel=0.0, yaw=0.0, pitch=0.0, roll=0.0, segs=1, profile=0.72):
+    """Axis-aligned/rotated box; pos is local to the compound pivot (Three coords).
+
+    segs/profile: bevel segments (2 + profile 0.5 gives a soft rounded box)."""
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
     sx, sy, sz = to_blender_size(size)
@@ -220,20 +222,30 @@ def part_box(name, pos, size, swatch, mat, bevel=0.0, yaw=0.0, pitch=0.0, roll=0
     if yaw:
         bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw, 3, 'Z'))
     bm.transform(Matrix.Translation(to_blender_pos(pos)))
-    return _finish_part(bm, name, swatch, mat, bevel)
+    return _finish_part(bm, name, swatch, mat, bevel, segs, profile)
 
 
-def part_cyl(name, pos, radius, height, swatch, mat, segments=12, axis="y", bevel=0.0, yaw=0.0, radius_top=None):
+def part_cyl(name, pos, radius, height, swatch, mat, segments=12, axis="y", bevel=0.0, yaw=0.0, radius_top=None,
+             scale_xz=(1.0, 1.0), pitch=0.0, roll=0.0, caps=True):
+    """Cylinder/frustum. scale_xz squashes the cross-section (oval limbs); pitch/roll tilt a y-axis part."""
     bm = bmesh.new()
     bmesh.ops.create_cone(
         bm,
-        cap_ends=True,
+        cap_ends=caps,
         cap_tris=False,
         segments=segments,
         radius1=radius,
         radius2=radius if radius_top is None else radius_top,
         depth=height,
     )
+    if scale_xz != (1.0, 1.0):
+        for v in bm.verts:
+            v.co.x *= scale_xz[0]
+            v.co.y *= scale_xz[1]
+    if pitch:
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(-pitch, 3, 'X'))
+    if roll:
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(-roll, 3, 'Y'))
     if axis == "x":
         bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(math.pi / 2, 3, 'Y'))
     elif axis == "z":
@@ -391,6 +403,9 @@ def part_prism(
     top_scale=(1.0, 1.0),
     bevel=0.0,
     yaw=0.0,
+    segs=1,
+    pitch=0.0,
+    roll=0.0,
 ):
     """Frustum/wedge - useful for roofs, ramps, podiums and tapered armour."""
     bm = bmesh.new()
@@ -404,11 +419,15 @@ def part_prism(
         if v.co.z > 0:
             v.co.x *= tx
             v.co.y *= tz
+    if pitch:
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(-pitch, 3, 'X'))
+    if roll:
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(-roll, 3, 'Y'))
     if yaw:
         bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw, 3, 'Z'))
     bm.transform(Matrix.Translation(to_blender_pos(pos)))
     safe = max(0.0, min(bevel, min(sx, sy, sz) * 0.18))
-    return _finish_part(bm, name, swatch, mat, safe)
+    return _finish_part(bm, name, swatch, mat, safe, segs, 0.5 if segs > 1 else 0.72)
 
 
 def part_annulus(
@@ -734,7 +753,7 @@ def hazard_spotlight(name, base, size):
                 yaw=-a,
             )
         )
-    parts.append(part_cyl(name + "_lamp", (0, height * 0.45, 0), min(rx, rz) * 0.16, height * 0.10, YELLOW2, MAT, segments=8, axis="y"))
+    parts.append(part_cyl(name + "_lamp", (0, height * 0.45, 0), min(rx, rz) * 0.16, height * 0.10, GOLD, MAT, segments=8, axis="y"))
     return mesh_node(name, base, parts)
 
 
@@ -841,6 +860,50 @@ def part_ellipse_disc(name, center, radius_x, radius_z, height, swatch, mat, seg
         bm.faces.new((top[i], top[j], ct))
         bm.faces.new((bot[j], bot[i], cb))
         bm.faces.new((top[i], bot[i], bot[j], top[j]))
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return _finish_part(bm, name, swatch, mat)
+
+
+def part_scallop(name, center, radius, thickness, swatch, mat, segments=5, yaw=0.0, depth_scale=1.0):
+    """Half-disc flap hanging down from its straight top edge (awning valance scallop).
+
+    center is the middle of the top edge (Three coords); the flap lies in the XY plane."""
+    bm = bmesh.new()
+    cx, cy, cz = center
+    t = thickness * 0.5
+    front, back = [], []
+    for i in range(segments + 1):
+        a = math.pi * i / segments  # 0..pi sweeps right -> bottom -> left
+        x = math.cos(a) * radius
+        y = -math.sin(a) * radius * depth_scale
+        front.append(bm.verts.new((x, -(-t), y)))
+        back.append(bm.verts.new((x, -(t), y)))
+    bm.faces.new(front)
+    bm.faces.new(list(reversed(back)))
+    for i in range(segments):
+        bm.faces.new((front[i], back[i], back[i + 1], front[i + 1]))
+    bm.faces.new((front[-1], back[-1], back[0], front[0]))
+    bm.normal_update()
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if yaw:
+        bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Matrix.Rotation(yaw, 3, 'Z'))
+    bm.transform(Matrix.Translation(to_blender_pos((cx, cy, cz))))
+    return _finish_part(bm, name, swatch, mat)
+
+
+def part_octa(name, pos, radius, swatch, mat, height=None):
+    """8-triangle bulb/gem (string-light bulbs, small crystals)."""
+    bm = bmesh.new()
+    h = radius if height is None else height
+    x, y, z = to_blender_pos(pos)
+    top = bm.verts.new((x, y, z + h))
+    bot = bm.verts.new((x, y, z - h))
+    ring = [bm.verts.new((x + math.cos(a) * radius, y + math.sin(a) * radius, z)) for a in (0, math.pi / 2, math.pi, math.pi * 1.5)]
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((top, ring[i], ring[j]))
+        bm.faces.new((bot, ring[j], ring[i]))
     bm.normal_update()
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return _finish_part(bm, name, swatch, mat)
@@ -1079,72 +1142,371 @@ def build_pad_node(name, pos, size):
 
 
 def build_egg(name, pos, size, tier):
+    """Hatchery nest (~450 tris): timber tray, straw ring with tufts, speckled egg,
+    hay bale and a little tier signpost. Origin at floor level (node y=0)."""
     sx, sy, sz = size
-    shell = {"common": GOLD, "rare": BLUE, "mythic": MAGENTA}.get(tier, GOLD)
+    shell = {"common": GOLD_WHITE, "rare": SKY, "mythic": MAGENTA}.get(tier, GOLD_WHITE)
+    spot = {"common": AMBER, "rare": BLUE, "mythic": PINK}.get(tier, AMBER)
     glow = {"common": YELLOW, "rare": CYAN, "mythic": PINK}.get(tier, YELLOW)
     parts = [
-        part_annulus(name + "_nest", (0, -sy * 0.32, 0), 0.72, 1.10, sy * 0.18, SLATE_DARK, MAT, segments=16),
-        part_annulus(name + "_nest_top", (0, -sy * 0.19, 0), 0.62, 0.96, sy * 0.06, BROWN, MAT, segments=16),
-        part_sphere(name + "_egg", (0, -sy * 0.01, 0), 0.48, shell, MAT, subdivisions=1, scale=(0.60, 0.80, 0.60)),
-        part_annulus(name + "_egg_band", (0, sy * 0.08, 0), 0.20, 0.27, 0.035, glow, MAT, segments=10),
+        part_cyl(name + "_tray", (0, 0.08, 0), 0.86, 0.16, WOOD_DARK, MAT, segments=8, radius_top=0.80, yaw=math.pi / 8),
+        part_annulus(name + "_straw", (0, 0.21, 0), 0.30, 0.78, 0.12, AMBER, MAT, segments=10),
+        part_ellipsoid(name + "_egg", (0, 0.56, 0), (0.33, 0.44, 0.33), shell, MAT, segments=10, rings=5),
     ]
+    # Straw tufts poking out of the nest rim at varied angles/heights.
     for i in range(6):
-        a = math.tau * i / 6
+        a = math.tau * i / 6 + 0.2
+        r = 0.66 + 0.06 * (i % 2)
+        h = 0.16 + 0.03 * (i % 3)
         parts.append(
             part_prism(
-                name + f"_spike_{i}",
-                (math.cos(a) * 0.82, -sy * 0.18, math.sin(a) * 0.82),
-                (0.18, sy * 0.34, 0.18),
-                SLATE_LIGHT,
+                name + f"_tuft_{i}",
+                (math.cos(a) * r, 0.30 + h * 0.5 + 0.007 * i, math.sin(a) * r),
+                (0.05, h, 0.025),
+                GOLD2 if i % 2 else PALE_GOLD,
                 MAT,
-                top_scale=(0.1, 0.1),
-                bevel=0.0,
-                yaw=-a,
+                top_scale=(0.2, 0.6),
+                yaw=-a + math.pi / 2,
+                roll=0.45 if i % 2 else -0.4,
             )
         )
-    for i in range(3):
-        a = math.tau * i / 3 + 0.4
-        parts.append(
-            part_box(
-                name + f"_rune_{i}",
-                (math.cos(a) * 0.55, sy * 0.33, math.sin(a) * 0.55),
-                (0.10, 0.02, 0.22),
-                glow,
-                MAT,
-                bevel=0.0,
-                yaw=-a,
-            )
-        )
+    # Speckles sitting on the shell.
+    for i, (a, y, rr) in enumerate(((0.3, 0.70, 0.30), (2.2, 0.50, 0.33), (4.4, 0.62, 0.31))):
+        parts.append(part_octa(name + f"_spot_{i}", (math.cos(a) * rr, y + 0.004 * i, math.sin(a) * rr), 0.05, spot, MAT, height=0.03))
+    # Hay bale + tier signpost behind the nest.
+    parts += [
+        part_box(name + "_bale", (-0.78, 0.16, 0.62), (0.46, 0.32, 0.30), PALE_GOLD, MAT, yaw=0.5),
+        part_box(name + "_sign_post", (0.80, 0.45, 0.72), (0.08, 0.90, 0.08), WOOD_DARK, MAT),
+        part_box(name + "_sign_board", (0.80, 0.80, 0.68), (0.52, 0.30, 0.05), WOOD, MAT, yaw=-0.5),
+        part_box(name + "_sign_glow", (0.80 + 0.479 * 0.035, 0.80, 0.68 - 0.878 * 0.035), (0.40, 0.18, 0.02), glow, MAT, yaw=-0.5),
+    ]
     return mesh_node(name, pos, parts, {"tier": tier})
 
 
-def build_booth(name, pos, size, action):
-    sx, sy, sz = size
-    accent = CYAN if action == "ad_vip" else (MAGENTA if action == "black_market" else ORANGE)
-    roof_swatch = Z3_WALL if action == "black_market" else SLATE_MID
-    back_swatch = GOLD2 if action == "black_market" else (WINE if action == "ad_vip" else SLATE)
-    parts = [
-        part_box(name + "_base", (0, -sy * 0.46, 0), (sx * 0.92, sy * 0.08, sz * 0.92), SLATE_DARK, MAT, bevel=0.02),
-        part_box(name + "_post_l", (-sx * 0.40, -sy * 0.04, 0), (sx * 0.09, sy * 0.78, sz * 0.55), SLATE_LIGHT, MAT, bevel=0.025),
-        part_box(name + "_post_r", (sx * 0.40, -sy * 0.04, 0), (sx * 0.09, sy * 0.78, sz * 0.55), SLATE_LIGHT, MAT, bevel=0.025),
-        part_box(name + "_top", (0, sy * 0.40, 0), (sx * 0.94, sy * 0.14, sz * 0.80), roof_swatch, MAT, bevel=0.03),
-        part_box(name + "_screen", (0, sy * 0.04, -sz * 0.42), (sx * 0.64, sy * 0.50, sz * 0.09), INK, MAT, bevel=0.02),
-        part_box(name + "_screen_glow", (0, sy * 0.04, -sz * 0.46), (sx * 0.55, sy * 0.38, sz * 0.03), accent, MAT, bevel=0.0),
-        part_box(name + "_screen_bar", (0, sy * 0.16, -sz * 0.49), (sx * 0.48, sy * 0.05, sz * 0.02), WHITE, MAT, bevel=0.0),
-        part_box(name + "_back", (0, sy * 0.02, sz * 0.40), (sx * 0.80, sy * 0.64, sz * 0.08), back_swatch, MAT, bevel=0.03),
-        part_box(name + "_crown", (0, sy * 0.485, -sz * 0.20), (sx * 0.30, sy * 0.03, sz * 0.24), GOLD2, MAT, bevel=0.0),
+def _slab(name, p0, p1, x, width, thick, swatch, lift=0.0):
+    """Thin box spanning two (y, z) points at a given x: awning cloth, rafters, sloped trims."""
+    (y0, z0), (y1, z1) = p0, p1
+    length = math.hypot(y1 - y0, z1 - z0)
+    pitch = math.atan2(y1 - y0, z1 - z0)  # +pitch lowers the -Z end (see part_box)
+    return part_box(name, (x, (y0 + y1) * 0.5 + lift, (z0 + z1) * 0.5), (width, thick, length), swatch, MAT, pitch=pitch)
+
+
+def _barrel(name, x, y0, z, r, h, wood=WOOD, hoop=SLATE_DARK):
+    half = h * 0.5
+    return [
+        part_cyl(name + "_lo", (x, y0 + half * 0.5, z), r * 0.84, half, wood, MAT, segments=8, radius_top=r, caps=False),
+        part_cyl(name + "_hi", (x, y0 + half * 1.5, z), r, half, wood, MAT, segments=8, radius_top=r * 0.84),
+        part_cyl(name + "_hoop_lo", (x, y0 + h * 0.2, z), r * 0.95, 0.035, hoop, MAT, segments=8, caps=False),
+        part_cyl(name + "_hoop_hi", (x, y0 + h * 0.8, z), r * 0.95, 0.035, hoop, MAT, segments=8, caps=False),
     ]
-    for i in range(2):
-        parts.append(
-            part_box(
-                name + f"_foot_{i}",
-                ((i * 2 - 1) * sx * 0.32, -sy * 0.40, -sz * 0.30),
-                (sx * 0.16, sy * 0.08, sz * 0.26),
-                GOLDX,
-                MAT,
-                bevel=0.01,
-            )
-        )
+
+
+def _crate(name, x, y0, z, s, wood=WOOD, band=WOOD_DARK, yaw=0.0):
+    return [
+        part_box(name + "_core", (x, y0 + s * 0.5, z), (s, s, s), wood, MAT, yaw=yaw),
+        part_box(name + "_band_lo", (x, y0 + s * 0.17, z), (s + 0.02, s * 0.14, s + 0.02), band, MAT, yaw=yaw),
+        part_box(name + "_band_hi", (x, y0 + s * 0.80, z), (s + 0.02, s * 0.14, s + 0.02), band, MAT, yaw=yaw),
+    ]
+
+
+def _sneaker(name, x, y0, z, length, upper, sole=WHITE, yaw=0.0, laces=True):
+    """Small display sneaker (front = -Z before yaw); y0 is the surface it stands on."""
+    c, s_ = math.cos(yaw), math.sin(yaw)
+
+    def at(dx, dz):
+        return (x + dx * c + dz * s_, z - dx * s_ + dz * c)
+
+    w = length * 0.42
+    parts = []
+    px, pz = at(0, 0)
+    parts.append(part_box(name + "_sole", (px, y0 + length * 0.06, pz), (w, length * 0.12, length), sole, MAT, yaw=yaw))
+    px, pz = at(0, length * 0.08)
+    parts.append(part_box(name + "_upper", (px, y0 + length * 0.26, pz), (w * 0.92, length * 0.30, length * 0.78), upper, MAT, yaw=yaw))
+    px, pz = at(0, -length * 0.38)
+    parts.append(part_prism(name + "_toe", (px, y0 + length * 0.18, pz), (w * 0.9, length * 0.14, length * 0.22), sole, MAT, top_scale=(0.9, 0.6), yaw=yaw))
+    if laces:
+        px, pz = at(0, -length * 0.12)
+        parts.append(part_box(name + "_laces", (px, y0 + length * 0.42, pz), (w * 0.6, length * 0.03, length * 0.22), WHITE, MAT, yaw=yaw))
+    return parts
+
+
+STALL_THEMES = {
+    # action: (awning_a, awning_b, trim/valance accent, sign panel, icon)
+    "shoe_shop": (SKY, WHITE, BLUE, CYAN, WHITE),
+    "aura_shop": (PURPLE, PINK_WHITE, MAGENTA, AMETHYST, GOLD),
+    "black_market": (Z3_WALL, INK, MAGENTA, INK, MAGENTA),
+}
+
+
+def build_stall(name, pos, size, action):
+    """Original timber market stall (~1.2k tris): plank counter with lip, scalloped striped
+    awning with a slight sag, posts + braces, shelves with themed stock, header sign,
+    lantern, string lights, crate + barrel. Fits exactly inside the contract box."""
+    sx, sy, sz = size
+    awn_a, awn_b, trim, sign_panel, icon = STALL_THEMES.get(action, (ORANGE, CREAM, RUST, ORANGE, WHITE))
+    hx, hz = sx * 0.5, sz * 0.5
+    y_bot = -sy * 0.5
+    y_f = y_bot + 0.14                      # walking surface of the stall floor
+    y_fb = y_bot + sy * 0.70                 # front beam centre
+    y_bb = y_bot + sy * 0.86                 # back beam centre
+    post_x = hx - 0.09
+    zf_post, zb_post = -hz + 0.10, hz - 0.10
+    wood_post = WOOD_DARK
+    parts = [
+        part_box(name + "_plinth", (0, y_bot + 0.07, 0), (sx, 0.14, sz), WOOD_DARK, MAT),
+    ]
+    # --- posts, beams, braces -------------------------------------------------
+    for sxn, px in (("l", -post_x), ("r", post_x)):
+        hf = y_fb - y_f
+        hb = y_bb - y_f
+        parts.append(part_box(f"{name}_post_f{sxn}", (px, y_f + hf * 0.5, zf_post), (0.11, hf, 0.11), wood_post, MAT))
+        parts.append(part_box(f"{name}_post_b{sxn}", (px, y_f + hb * 0.5, zb_post), (0.11, hb, 0.11), wood_post, MAT))
+        sgn = 1 if px < 0 else -1
+        parts.append(part_box(f"{name}_brace_f{sxn}", (px + sgn * 0.15, y_fb - 0.17, zf_post), (0.06, 0.36, 0.06), wood_post, MAT, roll=sgn * -0.75))
+    parts.append(part_box(name + "_beam_f", (0, y_fb, zf_post), (sx - 0.04, 0.10, 0.12), wood_post, MAT))
+    parts.append(part_box(name + "_beam_b", (0, y_bb, zb_post), (sx - 0.04, 0.10, 0.12), wood_post, MAT))
+
+    # --- awning: striped cloth with a sag, side trims and a scalloped valance ---
+    n = 6
+    stripe_w = (sx - 0.02) / n
+    y_back, z_back = y_bb + 0.09, hz - 0.03
+    y_front, z_front = y_fb + 0.11, -hz + 0.03
+    y_mid, z_mid = (y_back + y_front) * 0.5 - 0.05, (z_back + z_front) * 0.5
+    for k in range(n):
+        cx = -hx + 0.01 + stripe_w * (k + 0.5)
+        sw = awn_a if k % 2 == 0 else awn_b
+        lift = 0.012 if k % 2 == 0 else 0.0
+        w = stripe_w + (0.014 if k % 2 == 0 else 0.0)
+        parts.append(_slab(f"{name}_awn_{k}_b", (y_mid, z_mid), (y_back, z_back), cx, w, 0.04, sw, lift))
+        parts.append(_slab(f"{name}_awn_{k}_f", (y_front, z_front), (y_mid, z_mid), cx, w, 0.04, sw, lift))
+        parts.append(part_scallop(f"{name}_val_{k}", (cx, y_front - 0.035, z_front - 0.005), stripe_w * 0.49, 0.025, sw if action != "black_market" else trim, MAT, segments=4, depth_scale=0.75))
+    for sxn, px in (("l", -hx + 0.012), ("r", hx - 0.012)):
+        parts.append(_slab(f"{name}_awn_trim_{sxn}_b", (y_mid - 0.04, z_mid), (y_back - 0.04, z_back), px, 0.024, 0.09, trim))
+        parts.append(_slab(f"{name}_awn_trim_{sxn}_f", (y_front - 0.04, z_front), (y_mid - 0.04, z_mid), px, 0.024, 0.09, trim))
+
+    # --- string lights under the valance --------------------------------------
+    y_cord = y_front - 0.035 - stripe_w * 0.49 * 0.75 - 0.05
+    z_cord = zf_post - 0.035
+    sag = 0.07
+    half = post_x
+    ang = math.atan2(sag, half)
+    clen = math.hypot(half, sag)
+    parts.append(part_box(name + "_cord_l", (-half * 0.5, y_cord - sag * 0.5, z_cord), (clen, 0.012, 0.012), INK, MAT, roll=-ang))
+    parts.append(part_box(name + "_cord_r", (half * 0.5, y_cord - sag * 0.5, z_cord), (clen, 0.012, 0.012), INK, MAT, roll=ang))
+    bulbs = (YELLOW, GOLD_WHITE, PINK, GOLD_WHITE, CYAN, GOLD_WHITE, YELLOW)
+    for i, sw in enumerate(bulbs):
+        t = (i + 1) / (len(bulbs) + 1)
+        bx = -half + 2 * half * t
+        by = y_cord - sag * (1 - abs(bx) / half) - 0.045
+        parts.append(part_octa(f"{name}_bulb_{i}", (bx, by, z_cord), 0.032, sw, MAT, height=0.045))
+
+    # --- counter: vertical planks, core, top with a front lip, cloth banner -----
+    cw = sx * 0.72
+    c_front = -hz + 0.14
+    c_depth = 0.50
+    c_h = 0.84
+    planks = 6
+    pw = cw / planks
+    for i in range(planks):
+        px = -cw * 0.5 + pw * (i + 0.5)
+        parts.append(part_box(f"{name}_plank_{i}", (px, y_f + c_h * 0.5, c_front + 0.025), (pw * 0.96, c_h, 0.05), WOOD if i % 2 == 0 else BROWN, MAT))
+    parts.append(part_box(name + "_counter_core", (0, y_f + (c_h - 0.04) * 0.5, c_front + 0.05 + c_depth * 0.45), (cw - 0.02, c_h - 0.04, c_depth * 0.9), BROWN, MAT))
+    top_y = y_f + c_h + 0.035
+    parts.append(part_box(name + "_counter_top", (0, top_y, c_front - 0.04 + (c_depth + 0.10) * 0.5), (cw + 0.14, 0.07, c_depth + 0.10), WOOD_DARK, MAT, bevel=0.03))
+    parts.append(part_box(name + "_banner", (0, y_f + c_h * 0.60, c_front - 0.012), (cw * 0.46, 0.34, 0.02), trim, MAT))
+    parts.append(part_box(name + "_banner_hem", (0, y_f + c_h * 0.60 - 0.19, c_front - 0.014), (cw * 0.46, 0.04, 0.024), sign_panel, MAT))
+    surf = top_y + 0.035  # counter surface
+
+    # --- back wall + shelves ---------------------------------------------------
+    z_wall = zb_post - 0.09
+    wall_h = y_bb - 0.06 - y_f
+    parts.append(part_box(name + "_backwall", (0, y_f + wall_h * 0.5, z_wall), (sx - 0.30, wall_h, 0.05), WOOD, MAT))
+    shelf_d = 0.30
+    shelf_z = z_wall - 0.025 - shelf_d * 0.5
+    shelf_ys = (y_f + 1.38,)  # one high shelf: anything lower hides behind the counter
+    for j, shy in enumerate(shelf_ys):
+        parts.append(part_box(f"{name}_shelf_{j}", (0, shy, shelf_z), (sx - 0.40, 0.05, shelf_d), WOOD_DARK, MAT))
+
+    # --- header sign on the back beam ------------------------------------------
+    sign_w = sx * 0.58
+    sign_y = min(sy * 0.5 - 0.17, y_bb + 0.23)
+    sign_z = zb_post - 0.02
+    parts.append(part_box(name + "_sign", (0, sign_y, sign_z), (sign_w, 0.32, 0.06), WOOD_DARK, MAT))
+    parts.append(part_box(name + "_sign_panel", (0, sign_y, sign_z - 0.036), (sign_w - 0.08, 0.24, 0.02), sign_panel, MAT))
+    iz = sign_z - 0.052
+    if action == "shoe_shop":
+        parts.append(part_box(name + "_icon_sole", (0.02, sign_y - 0.06, iz), (0.30, 0.04, 0.015), icon, MAT))
+        parts.append(part_prism(name + "_icon_upper", (0.06, sign_y + 0.0, iz), (0.20, 0.09, 0.015), icon, MAT, top_scale=(0.6, 1.0)))
+        parts.append(part_box(name + "_icon_streak", (-0.20, sign_y - 0.0, iz), (0.10, 0.025, 0.015), GOLD, MAT))
+    elif action == "aura_shop":
+        parts.append(part_octa(name + "_icon_gem", (0, sign_y, iz), 0.08, icon, MAT, height=0.10))
+        parts.append(part_octa(name + "_icon_spark_l", (-0.20, sign_y + 0.04, iz), 0.03, WHITE, MAT, height=0.04))
+        parts.append(part_octa(name + "_icon_spark_r", (0.20, sign_y - 0.03, iz), 0.03, WHITE, MAT, height=0.04))
+    else:
+        parts.append(part_cyl(name + "_icon_coin", (0, sign_y, iz), 0.085, 0.015, GOLD, MAT, segments=8, axis="z"))
+        parts.append(part_box(name + "_icon_slot", (0, sign_y, iz - 0.012), (0.03, 0.10, 0.01), INK, MAT))
+
+    # --- lantern hanging from the front beam -----------------------------------
+    lx, lz = post_x - 0.30, zf_post
+    ly = y_fb - 0.05 - 0.10
+    parts += [
+        part_box(name + "_lantern_chain", (lx, y_fb - 0.07, lz), (0.012, 0.06, 0.012), INK, MAT),
+        part_prism(name + "_lantern_cap", (lx, ly + 0.07, lz), (0.12, 0.05, 0.12), INK, MAT, top_scale=(0.35, 0.35)),
+        part_box(name + "_lantern_glass", (lx, ly - 0.02, lz), (0.085, 0.13, 0.085), YELLOW, MAT),
+        part_box(name + "_lantern_base", (lx, ly - 0.10, lz), (0.11, 0.03, 0.11), INK, MAT),
+    ]
+
+    # --- crate (front-left) + barrel (front-right) beside the counter ----------
+    pz = -hz + 0.25
+    parts += _crate(name + "_crate", -hx + 0.20, y_f, pz, 0.34)
+    parts += _barrel(name + "_barrel", hx - 0.21, y_f, pz, 0.18, 0.50)
+
+    # --- themed stock: hero piece on the counter, goods on shelves/crate ----------
+    cz = c_front + 0.24
+    if action == "shoe_shop":
+        parts += _sneaker(name + "_hero", -0.10, surf, cz, 0.42, CYAN, yaw=0.5)
+        parts.append(part_box(name + "_hero_box", (0.46, surf + 0.07, cz + 0.02), (0.30, 0.14, 0.20), WHITE, MAT, yaw=-0.2))
+        parts.append(part_box(name + "_hero_box_lid", (0.46, surf + 0.155, cz + 0.02), (0.32, 0.03, 0.22), RED, MAT, yaw=-0.2))
+        # shoe boxes (with contrasting lids) + display pairs on the shelves
+        box_cols = ((ORANGE, WHITE), (BLUE, WHITE), (INK, RED))
+        for j, shy in enumerate(shelf_ys):
+            top = shy + 0.025
+            for i in range(3):
+                bx = -sx * 0.30 + i * sx * 0.30
+                if (i + j) % 2 == 0:
+                    body, lid = box_cols[(i + j) % 3]
+                    parts.append(part_box(f"{name}_sbox_{j}_{i}", (bx, top + 0.065, shelf_z), (0.30, 0.13, 0.20), body, MAT))
+                    parts.append(part_box(f"{name}_sbox_lid_{j}_{i}", (bx, top + 0.142, shelf_z), (0.32, 0.025, 0.22), lid, MAT))
+                else:
+                    col = (RED, LIME, ORANGE, CYAN)[(i + 2 * j) % 4]
+                    parts += _sneaker(f"{name}_sh_{j}_{i}a", bx - 0.07, top, shelf_z, 0.26, col, yaw=0.35, laces=False)
+                    parts += _sneaker(f"{name}_sh_{j}_{i}b", bx + 0.07, top + 0.01, shelf_z + 0.02, 0.26, col, yaw=0.35, laces=False)
+        parts.append(part_box(name + "_crate_box", (-hx + 0.20, y_f + 0.34 + 0.07, pz), (0.28, 0.14, 0.20), SKY, MAT, yaw=0.3))
+    elif action == "aura_shop":
+        parts.append(part_cyl(name + "_orb_stand", (0, surf + 0.05, cz), 0.13, 0.10, GOLD2, MAT, segments=8, radius_top=0.08))
+        parts.append(part_ellipsoid(name + "_orb", (0, surf + 0.26, cz), (0.17, 0.17, 0.17), MAGENTA, MAT, segments=8, rings=5))
+        for i, (dx, h, col) in enumerate(((-0.52, 0.22, CYAN), (0.52, 0.20, LIME), (0.64, 0.12, PINK))):
+            parts.append(part_diamond(f"{name}_crystal_{i}", (dx, surf + h, cz + 0.05), 0.07, h, col, MAT))
+        jar_cols = (CYAN, PINK, LIME, AMETHYST, YELLOW, AQUA)
+        for j, shy in enumerate(shelf_ys):
+            top = shy + 0.025
+            for i in range(3):
+                bx = -sx * 0.28 + i * sx * 0.28
+                col = jar_cols[(i + j * 2) % len(jar_cols)]
+                if (i + j) % 2 == 0:
+                    parts.append(part_cyl(f"{name}_jar_{j}_{i}", (bx, top + 0.09, shelf_z), 0.075, 0.18, col, MAT, segments=6))
+                    parts.append(part_cyl(f"{name}_jar_lid_{j}_{i}", (bx, top + 0.195, shelf_z), 0.06, 0.03, GOLD2, MAT, segments=6))
+                else:
+                    parts.append(part_ellipsoid(f"{name}_sorb_{j}_{i}", (bx, top + 0.10, shelf_z), (0.095, 0.095, 0.095), col, MAT, segments=6, rings=4))
+                    parts.append(part_cyl(f"{name}_sorb_base_{j}_{i}", (bx, top + 0.012, shelf_z), 0.06, 0.024, GOLD2, MAT, segments=6))
+        parts.append(part_diamond(name + "_crate_crystal", (-hx + 0.20, y_f + 0.34 + 0.18, pz), 0.10, 0.18, AMETHYST, MAT))
+    else:
+        # Black market: hooded crates under tarps, a locked strongbox and lanterns.
+        parts.append(part_box(name + "_chest", (0, surf + 0.12, cz), (0.46, 0.24, 0.30), WOOD_DARK, MAT, bevel=0.03))
+        parts.append(part_box(name + "_chest_band", (0, surf + 0.12, cz), (0.48, 0.05, 0.32), GOLD2, MAT))
+        parts.append(part_box(name + "_chest_lock", (0, surf + 0.14, cz - 0.165), (0.07, 0.09, 0.03), GOLD, MAT))
+        parts.append(part_diamond(name + "_chest_gem", (0, surf + 0.34, cz), 0.10, 0.14, MAGENTA, MAT))
+        parts.append(part_box(name + "_mini_lantern", (0.52, surf + 0.09, cz), (0.08, 0.14, 0.08), MAGENTA, MAT))
+        parts.append(part_prism(name + "_mini_lantern_cap", (0.52, surf + 0.185, cz), (0.11, 0.05, 0.11), INK, MAT, top_scale=(0.3, 0.3)))
+        for j, shy in enumerate(shelf_ys):
+            top = shy + 0.025
+            for i in range(3):
+                bx = -sx * 0.28 + i * sx * 0.28
+                s_ = 0.22 - 0.03 * ((i + j) % 2)
+                parts.append(part_box(f"{name}_bcrate_{j}_{i}", (bx, top + s_ * 0.5, shelf_z), (s_, s_, s_), WOOD_DARK, MAT))
+                parts.append(part_prism(f"{name}_tarp_{j}_{i}", (bx, top + s_ + 0.03, shelf_z), (s_ + 0.06, 0.07, s_ + 0.06), PURPLE if (i + j) % 2 else Z3_WALL, MAT, top_scale=(0.5, 0.5)))
+        parts.append(part_prism(name + "_crate_tarp", (-hx + 0.20, y_f + 0.34 + 0.05, pz), (0.40, 0.10, 0.40), PURPLE, MAT, top_scale=(0.55, 0.55)))
+    return mesh_node(name, pos, parts, {"action": action})
+
+
+def build_plot_fence(name, pos, size, stage):
+    """Low-poly home plot perimeter fence + wooden sign post (open north entrance)."""
+    sx, sy, sz = size
+    hx = sx * 0.5
+    hz = sz * 0.5
+    post_swatch = GOLD2 if stage >= 3 else (CYAN if stage == 2 else (HUB_ACCENT if stage == 1 else WHITE))
+    rail_swatch = BROWN if stage < 3 else GOLD2
+    parts = [
+        # West & East side rails + corner bollards
+        part_box(name + "_rail_w", (-hx, 0.44, 0), (0.14, 0.14, sz - 0.5), rail_swatch, MAT, bevel=0.0),
+        part_box(name + "_rail_e", (hx, 0.44, 0), (0.14, 0.14, sz - 0.5), rail_swatch, MAT, bevel=0.0),
+        part_box(name + "_rail_s", (0, 0.44, hz), (sx - 0.5, 0.14, 0.14), rail_swatch, MAT, bevel=0.0),
+        # Front North left/right gate wings (leaving central -4..+4 path open)
+        part_box(name + "_rail_nl", (-hx * 0.5 - 2.0, 0.44, -hz), (max(1.2, hx - 4.0), 0.14, 0.14), rail_swatch, MAT, bevel=0.0),
+        part_box(name + "_rail_nr", (hx * 0.5 + 2.0, 0.44, -hz), (max(1.2, hx - 4.0), 0.14, 0.14), rail_swatch, MAT, bevel=0.0),
+    ]
+    for cx, cz, tag in ((-hx, -hz, "nw"), (hx, -hz, "ne"), (-hx, hz, "sw"), (hx, hz, "se")):
+        parts.append(part_box(f"{name}_post_{tag}", (cx, 0.58, cz), (0.34, 1.16, 0.34), post_swatch, MAT, bevel=0.015))
+    # Wooden sign board near front entrance
+    if stage < 3:
+        sign_x = -hx + 1.2
+        sign_z = -hz - 0.45
+        parts.extend([
+            part_box(name + "_sign_stem", (sign_x, 0.55, sign_z), (0.14, 1.10, 0.14), BROWN, MAT, bevel=0.0),
+            part_box(name + "_sign_board", (sign_x, 1.24, sign_z), (1.35, 0.60, 0.14), GOLD2, MAT, bevel=0.01),
+            part_box(name + "_sign_trim", (sign_x, 1.24, sign_z - 0.085), (1.10, 0.36, 0.03), INK, MAT, bevel=0.0),
+        ])
+    return mesh_node(name, pos, parts, {"buildId": f"plot_stage_{stage}", "isCollider": False, "zone": "hub"})
+
+
+def build_booth(name, pos, size, action):
+    """Ad booth as a little timber ticket kiosk (~450 tris): plank counter with lip,
+    framed glowing screen with an icon, striped scalloped awning, marquee board."""
+    sx, sy, sz = size
+    vip = action == "ad_vip"
+    accent = CYAN if vip else (MAGENTA if action == "black_market" else ORANGE)
+    awn_a, awn_b = (GOLD2, WHITE) if vip else (ORANGE, CREAM)
+    hx, hz = sx * 0.5, sz * 0.5
+    y_bot = -sy * 0.5
+    y_f = y_bot + 0.10
+    parts = [
+        part_box(name + "_plinth", (0, y_bot + 0.05, 0), (sx * 0.94, 0.10, sz * 0.92), SLATE_DARK, MAT),
+    ]
+    # Side pillars carry the roof.
+    pil_x = hx - 0.16
+    pil_h = sy * 0.80
+    for sxn, px in (("l", -pil_x), ("r", pil_x)):
+        parts.append(part_box(f"{name}_pillar_{sxn}", (px, y_f + (pil_h - 0.04) * 0.5, 0.05), (0.16, pil_h - 0.04, sz * 0.62), WOOD_DARK, MAT))
+    # Counter: planks + core + lipped top + coin slot.
+    cw = (pil_x - 0.08) * 2
+    c_front = -hz + 0.22
+    c_h = 0.86
+    for i in range(4):
+        px = -cw * 0.5 + cw / 4 * (i + 0.5)
+        parts.append(part_box(f"{name}_plank_{i}", (px, y_f + c_h * 0.5, c_front + 0.27), (cw / 4 * 0.96, c_h, 0.54), WOOD if i % 2 == 0 else BROWN, MAT))
+    parts.append(part_box(name + "_counter_top", (0, y_f + c_h + 0.035, c_front + 0.24), (cw + 0.10, 0.07, 0.60), WOOD_DARK, MAT, bevel=0.03))
+    parts.append(part_box(name + "_slot", (0.28, y_f + c_h * 0.62, c_front - 0.012), (0.16, 0.20, 0.02), INK, MAT))
+    parts.append(part_box(name + "_slot_coin", (0.28, y_f + c_h * 0.66, c_front - 0.026), (0.03, 0.09, 0.012), GOLD, MAT))
+    # Screen: dark bezel, glowing panel, play / crown icon.
+    sc_y = y_f + c_h + 0.38
+    sc_z = c_front + 0.42
+    parts.append(part_box(name + "_bezel", (0, sc_y, sc_z), (cw * 0.80, 0.62, 0.10), INK, MAT, bevel=0.03))
+    parts.append(part_box(name + "_screen", (0, sc_y, sc_z - 0.056), (cw * 0.68, 0.48, 0.02), accent, MAT))
+    iz = sc_z - 0.072
+    if vip:
+        parts.append(part_box(name + "_icon_crown", (0, sc_y - 0.05, iz), (0.36, 0.10, 0.015), GOLD, MAT))
+        for i, dx in enumerate((-0.14, 0.0, 0.14)):
+            parts.append(part_prism(f"{name}_icon_pt_{i}", (dx, sc_y + 0.06 + (0.03 if i == 1 else 0.0), iz), (0.09, 0.13 + (0.06 if i == 1 else 0.0), 0.015), GOLD, MAT, top_scale=(0.1, 1.0)))
+    else:
+        for i, dx in enumerate((-0.09, 0.09)):
+            parts.append(part_prism(f"{name}_icon_ff_{i}", (dx, sc_y, iz), (0.20, 0.18, 0.015), WHITE, MAT, top_scale=(0.02, 1.0), roll=math.pi / 2))
+    # Roof: striped awning sloping to the front + scalloped valance.
+    n = 4
+    stripe_w = (sx - 0.04) / n
+    y_back, z_back = y_f + pil_h + 0.10, hz - 0.04
+    y_front, z_front = y_f + pil_h + 0.0, -hz + 0.02
+    for k in range(n):
+        cx = -hx + 0.02 + stripe_w * (k + 0.5)
+        sw = awn_a if k % 2 == 0 else awn_b
+        lift = 0.012 if k % 2 == 0 else 0.0
+        parts.append(_slab(f"{name}_awn_{k}", (y_front, z_front), (y_back, z_back), cx, stripe_w + (0.014 if k % 2 == 0 else 0.0), 0.05, sw, lift))
+        parts.append(part_scallop(f"{name}_val_{k}", (cx, y_front - 0.04, z_front - 0.005), stripe_w * 0.49, 0.025, sw, MAT, segments=4, depth_scale=0.7))
+    # Marquee board on the roof ridge with corner bulbs.
+    mq_y = min(sy * 0.5 - 0.16, y_back + 0.20)
+    parts.append(part_box(name + "_marquee", (0, mq_y, hz - 0.12), (sx * 0.62, 0.28, 0.06), WOOD_DARK, MAT))
+    parts.append(part_box(name + "_marquee_panel", (0, mq_y, hz - 0.156), (sx * 0.62 - 0.08, 0.20, 0.02), accent, MAT))
+    for i, dx in enumerate((-sx * 0.31, sx * 0.31)):
+        parts.append(part_octa(f"{name}_bulb_{i}", (dx, mq_y + 0.17, hz - 0.12), 0.04, YELLOW if not vip else GOLD_WHITE, MAT, height=0.05))
     return mesh_node(name, pos, parts, {"action": action})
 
 
@@ -1576,6 +1938,8 @@ ARENA_CONTRACT = [
     ('ad_booth_vip', [-34, 1.1, 44.5], {'action': 'ad_vip', 'zone': 'hub'}, [2.2, 2.2, 1.4]),
     ('black_market_kiosk', [18, 1.2, 12], {'action': 'black_market', 'zone': 'hub'}, [2.6, 2.4, 1.8]),
     ('rebirth_portal', [18, 1.8, 22], {'action': 'rebirth', 'zone': 'hub'}, [2.8, 3.6, 0.8]),
+    ('stall_shoe_shop', [-18, 1.3, 4.5], {'action': 'shoe_shop', 'zone': 'hub'}, [2.8, 2.6, 2.2]),
+    ('stall_aura_shop', [-18, 1.3, 12.0], {'action': 'aura_shop', 'zone': 'hub'}, [2.8, 2.6, 2.2]),
 
     # AI Bot patrol loop spanning Hub -> Lobby -> Laser Hall -> Crossroads -> Deep Vault
     ('bot_wp_1', [-38, 0, 20], {'zone': 'hub'}, None),
@@ -1713,6 +2077,13 @@ ARENA_CONTRACT = [
     ('pad_ped7', [-3.5, 4.07, 39.2], {'padId': 'pad_ped7', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
     ('pad_ped8', [3.5, 4.07, 39.2], {'padId': 'pad_ped8', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
     ('pad_walls', [0, 0.07, 22.4], {'padId': 'pad_walls', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_plot1', [-12.2, 0.07, 25.0], {'padId': 'pad_plot1', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_plot2', [12.2, 0.07, 25.0], {'padId': 'pad_plot2', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('pad_plot3', [0.0, 0.07, 45.2], {'padId': 'pad_plot3', 'zone': 'hub'}, [1.8, 0.14, 1.8]),
+    ('build_plot_fence_0', [0, 0, 34.5], {'buildId': 'plot_stage_0', 'isCollider': False, 'zone': 'hub'}, [21.6, 1.4, 19.0]),
+    ('build_plot_fence_1', [0, 0, 35.0], {'buildId': 'plot_stage_1', 'isCollider': False, 'zone': 'hub'}, [30.0, 1.4, 21.0]),
+    ('build_plot_fence_2', [0, 0, 35.5], {'buildId': 'plot_stage_2', 'isCollider': False, 'zone': 'hub'}, [33.6, 1.4, 22.4]),
+    ('build_plot_fence_3', [0, 0, 36.0], {'buildId': 'plot_stage_3', 'isCollider': False, 'zone': 'hub'}, [37.0, 1.4, 24.0]),
     ('pedestal_1', [-6, 0.475, 30], {'slotIndex': 0, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
     ('pedestal_2', [-2, 0.475, 30], {'slotIndex': 1, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
     ('pedestal_3', [2, 0.475, 30], {'slotIndex': 2, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
@@ -1721,6 +2092,12 @@ ARENA_CONTRACT = [
     ('pedestal_6', [6, 0.475, 35], {'slotIndex': 5, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
     ('pedestal_7', [-3.5, 4.475, 41.5], {'slotIndex': 6, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
     ('pedestal_8', [3.5, 4.475, 41.5], {'slotIndex': 7, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_9', [-13.0, 0.475, 30.0], {'slotIndex': 8, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_10', [13.0, 0.475, 30.0], {'slotIndex': 9, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_11', [-13.0, 0.475, 36.0], {'slotIndex': 10, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_12', [13.0, 0.475, 36.0], {'slotIndex': 11, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_13', [-13.0, 0.475, 42.0], {'slotIndex': 12, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
+    ('pedestal_14', [13.0, 0.475, 42.0], {'slotIndex': 13, 'zone': 'hub'}, [1.7, 0.95, 1.7]),
 
     # 4 Rival Base Plots (>= 22m spacing on East Plaza arc)
     ('rival_base_1', [20, 0.15, -3], {'rivalBase': 'rival_base_1', 'zone': 'hub'}, [5, 0.3, 5]),
@@ -1809,8 +2186,8 @@ def rival_color(name):
     return RIVAL_COLORS[idx % len(RIVAL_COLORS)]
 
 
-def build_zone_gate(name, pos, width, height, accent, trim, yaw=0.0):
-    """Tall readable entrance arch marking a zone transition."""
+def build_zone_gate(name, pos, width, height, accent, trim, yaw=0.0, tier=1):
+    """Tall readable entrance arch + tier pips marking a zone transition (A8)."""
     hw = width * 0.5
     parts = [
         part_box(name + "_post_l", (-hw, height * 0.5, 0), (0.9, height, 0.9), SLATE_LIGHT, MAT, bevel=0.0),
@@ -1821,6 +2198,9 @@ def build_zone_gate(name, pos, width, height, accent, trim, yaw=0.0):
         part_box(name + "_signboard", (0, height + 0.65, 0), (width * 0.72, 1.35, 0.36), INK, MAT, bevel=0.0),
         part_box(name + "_sign_face", (0, height + 0.65, 0), (width * 0.66, 1.12, 0.40), trim, MAT, bevel=0.0),
     ]
+    for p in range(tier):
+        px = (p - (tier - 1) * 0.5) * 1.1
+        parts.append(part_diamond(f"{name}_tier_pip_{p}", (px, height + 1.65, 0), 0.34, 0.46, GOLD if tier == 3 else accent, MAT))
     obj = mesh_node(name, pos, parts, {"zone": zone_of_node(name, pos)})
     if yaw != 0.0:
         obj.rotation_euler = (0.0, 0.0, yaw)
@@ -1885,10 +2265,10 @@ def build_map_dressing():
         {"zone": "hub"},
     )
 
-    # 3. Zone entrance gates
-    build_zone_gate("deco_gate_z1", (-60.0, 0, 20.0), 7.6, 5.4, Z1_ACCENT, Z1_FLOOR, yaw=math.pi * 0.5)
-    build_zone_gate("deco_gate_z2", (-78.0, 0, -16.0), 8.2, 5.6, Z2_ACCENT, Z2_FLOOR, yaw=0.0)
-    build_zone_gate("deco_gate_z3", (0, 0, -30.0), 8.8, 6.0, Z3_ACCENT, Z3_WALL, yaw=0.0)
+    # 3. Zone entrance gates (tier pips 1..3 + distinct accents)
+    build_zone_gate("deco_gate_z1", (-60.0, 0, 20.0), 7.6, 5.4, Z1_ACCENT, Z1_FLOOR, yaw=math.pi * 0.5, tier=1)
+    build_zone_gate("deco_gate_z2", (-78.0, 0, -16.0), 8.2, 5.6, Z2_ACCENT, Z2_FLOOR, yaw=0.0, tier=2)
+    build_zone_gate("deco_gate_z3", (0, 0, -30.0), 8.8, 6.0, Z3_ACCENT, Z3_WALL, yaw=0.0, tier=3)
 
     # 4. Floor language: green homeward arrows (on bridges leading back toward Home Plaza)
     arrow_parts = []
@@ -1925,13 +2305,30 @@ def build_map_dressing():
         z1_props.append(part_box(f"rope_{idx}", (-67.0, 0.85, z), (6.0, 0.12, 0.12), CRIMSON, MAT, bevel=0.0))
     mesh_node("deco_z1_props", (0, 0, 0), z1_props, {"zone": "z1"})
 
-    # 7. Zone 2 dressing: catwalk railings along col_wall_z2_catwalk (-56, 2.75, -38) [6.5, 0.5, 13]
+    # 7. Zone 2 dressing: catwalk railings & synthwave prism pylons
     z2_rails = [
         part_box("rail_w", (-59.15, 3.45, -38.0), (0.16, 0.9, 12.6), Z2_ACCENT, MAT, bevel=0.0),
         part_box("rail_e", (-52.85, 3.45, -38.0), (0.16, 0.9, 12.6), Z2_ACCENT, MAT, bevel=0.0),
         part_box("rail_n", (-56.0, 3.45, -44.35), (6.10, 0.9, 0.16), Z2_ACCENT, MAT, bevel=0.0),
+        part_diamond("z2_crystal_w", (-88.5, 2.2, -36.0), 0.75, 1.5, Z2_ACCENT, MAT),
+        part_diamond("z2_crystal_e", (-39.5, 2.2, -36.0), 0.75, 1.5, PURPLE, MAT),
     ]
     mesh_node("deco_z2_railings", (0, 0, 0), z2_rails, {"zone": "z2"})
+
+    # 8. Zone 1 azure lobby carpets + Zone 3 gilded vault crates/bars (A8)
+    z1_biome = [
+        part_box("z1_carpet_n", (-84.0, 0.015, 11.0), (26.0, 0.03, 1.8), Z1_ACCENT, MAT, bevel=0.0),
+        part_box("z1_carpet_s", (-84.0, 0.015, 29.0), (26.0, 0.03, 1.8), Z1_ACCENT, MAT, bevel=0.0),
+    ]
+    mesh_node("deco_z1_biome", (0, 0, 0), z1_biome, {"zone": "z1"})
+
+    z3_biome = [
+        part_box("z3_bullion_w", (-7.8, 0.45, -54.0), (1.3, 0.9, 1.1), GOLD2, MAT, bevel=0.0),
+        part_box("z3_bullion_w_top", (-7.8, 1.10, -54.0), (0.85, 0.36, 0.75), GOLD, MAT, bevel=0.0),
+        part_box("z3_bullion_e", (7.8, 0.45, -54.0), (1.3, 0.9, 1.1), GOLD2, MAT, bevel=0.0),
+        part_box("z3_bullion_e_top", (7.8, 1.10, -54.0), (0.85, 0.36, 0.75), GOLD, MAT, bevel=0.0),
+    ]
+    mesh_node("deco_z3_biome", (0, 0, 0), z3_biome, {"zone": "z3"})
 
 
 def arena_main():
@@ -1978,7 +2375,12 @@ def arena_main():
             continue
 
         if name == "black_market_kiosk":
-            obj = build_booth(name, pos, size, "black_market")
+            obj = build_stall(name, pos, size, "black_market")
+            set_extras(obj, extras)
+            continue
+
+        if name.startswith("stall_"):
+            obj = build_stall(name, pos, size, str(extras.get("action", "shoe_shop")))
             set_extras(obj, extras)
             continue
 
@@ -1995,6 +2397,9 @@ def arena_main():
                 obj = build_ring(name, pos, size)
             elif name.startswith("build_walls_gate_"):
                 obj = build_gate_wall(name, pos, size, -1 if name.endswith("_r") else 1)
+            elif name.startswith("build_plot_fence_"):
+                stage = int(name.rsplit("_", 1)[-1])
+                obj = build_plot_fence(name, pos, size, stage)
             else:
                 obj = build_plain_wall(name, pos, size)
             set_extras(obj, extras)
@@ -2189,13 +2594,15 @@ def arena_main():
 # ---------------------------------------------------------------------------
 
 CHAR_LOCAL_BBOX = {
-    "player_torso": (-0.36, -0.35, -0.19, 0.36, 0.35, 0.19),
-    "player_head": (-0.24, -0.215, -0.24, 0.24, 0.215, 0.24),
-    "player_arm_l": (-0.165, -0.70, -0.165, 0.165, 0.0, 0.165),
-    "player_arm_r": (-0.165, -0.70, -0.165, 0.165, 0.0, 0.165),
-    "player_leg_l": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
-    "player_leg_r": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
-    "player_backpack": (-0.23, -0.26, 0.0, 0.23, 0.26, 0.26),
+    # V3 thief avatar: hip-length jacket (hem at the 0.86 m hip pivot), 0.75 m arms,
+    # 0.86 m legs; the head keeps its flat decal front at z=-0.24 and top at +0.215.
+    "player_torso": (-0.287, -0.21, -0.164, 0.287, 0.435, 0.175),
+    "player_head": (-0.229, -0.22, -0.251, 0.229, 0.233, 0.27),
+    "player_arm_l": (-0.102, -0.75, -0.105, 0.102, 0.03, 0.105),
+    "player_arm_r": (-0.102, -0.75, -0.105, 0.102, 0.03, 0.105),
+    "player_leg_l": (-0.112, -0.86, -0.215, 0.112, 0.02, 0.121),
+    "player_leg_r": (-0.112, -0.86, -0.215, 0.112, 0.02, 0.121),
+    "player_backpack": (-0.205, -0.25, -0.025, 0.205, 0.293, 0.265),
     "warden_torso": (-0.48, -0.45, -0.26, 0.48, 0.45, 0.26),
     "warden_head": (-0.30, -0.28, -0.39, 0.30, 0.44, 0.30),
     "warden_arm_l": (-0.17, -0.86, -0.17, 0.17, 0.0, 0.17),
@@ -2204,11 +2611,11 @@ CHAR_LOCAL_BBOX = {
     "warden_leg_r": (-0.18, -0.88, -0.18, 0.18, 0.0, 0.18),
     "warden_eye": (-0.20, -0.06, -0.03, 0.20, 0.06, 0.03),
     "warden_siren": (-0.10, -0.07, -0.10, 0.10, 0.07, 0.10),
-    "bot_torso": (-0.36, -0.35, -0.19, 0.36, 0.35, 0.19),
-    "bot_head": (-0.24, -0.215, -0.24, 0.24, 0.215, 0.24),
-    "bot_leg": (-0.175, -0.72, -0.175, 0.175, 0.0, 0.175),
-    "bot_arm": (-0.165, -0.70, -0.165, 0.165, 0.0, 0.165),
-    "bot_hat": (-0.26, 0.0, -0.26, 0.26, 0.28, 0.26),
+    "bot_torso": (-0.287, -0.21, -0.156, 0.287, 0.435, 0.175),
+    "bot_head": (-0.213, -0.22, -0.251, 0.213, 0.233, 0.23),
+    "bot_leg": (-0.112, -0.86, -0.215, 0.112, 0.02, 0.119),
+    "bot_arm": (-0.102, -0.75, -0.1, 0.102, 0.03, 0.1),
+    "bot_hat": (-0.231, -0.117, -0.262, 0.231, 0.225, 0.252),
 }
 
 RELIC_LOCAL_BBOX = {
@@ -2247,84 +2654,211 @@ def assert_local_bbox(obj, expected, tol=0.004):
         print(f"[bbox] {msg}")
 
 
-def build_player_torso(name, pos):
+# ---------------------------------------------------------------------------
+# Thief avatar kit (player + lobby bots share one silhouette)
+#   Stylized-realistic: ~7 heads tall incl. hat, sloped shoulders, tapered jacket,
+#   rounded limbs, mitt hands with a forward thumb, sneakers with sole/toe cap/laces.
+#   WHITE7 parts (jacket/sleeves, trousers) are tinted at runtime via vertex colour
+#   (player) or instance colour (bots). The head's -Z front stays flat between
+#   y=-0.13..0.14 for the faces.png decal quad (z=-0.244).
+# ---------------------------------------------------------------------------
+
+PLAYER_SHOULDER_X = 0.41
+PLAYER_HIP_X = 0.14
+PLAYER_HIP_Y = 0.86  # longer legs (was 0.72); torso pivot stays 1.07, shoulders 1.38
+
+
+def _thief_head_parts(name, hi=True):
+    seg = 2 if hi else 1
     parts = [
-        # WHITE7 allows runtime vertex-color tinting of shirt color while keeping trim/belt palette colors
-        part_box(name + "_jacket", (0, 0.02, 0), (0.72, 0.66, 0.38), WHITE7, MAT, bevel=0.04),
-        part_box(name + "_collar", (0, 0.31, -0.16), (0.36, 0.08, 0.06), SLATE_LIGHT, MAT, bevel=0.015),
-        part_box(name + "_belt", (0, -0.29, 0), (0.72, 0.10, 0.38), INK, MAT, bevel=0.015),
-        part_box(name + "_buckle", (0, -0.29, -0.182), (0.16, 0.10, 0.016), GOLD, MAT, bevel=0.008),
+        # Cranium: soft rounded box; flat front face carries the face decal.
+        part_box(name + "_cranium", (0, 0.065, -0.02), (0.40, 0.30, 0.44), SKIN, MAT, bevel=0.09 if hi else 0.07, segs=seg, profile=0.5),
+        # Jaw/cheeks taper to a chin; front stays on the decal plane (z=-0.24).
+        part_prism(name + "_jaw", (0, -0.08, -0.03), (0.30, 0.15, 0.40), SKIN, MAT, top_scale=(1.27, 1.05), bevel=0.03 if hi else 0.0),
+        # Hair cap (shows on top and sides; hairline sits behind the forehead).
+        part_prism(name + "_hair", (0, 0.145, 0.0), (0.425, 0.17, 0.43), WOOD_DARK, MAT, top_scale=(0.94, 0.95), bevel=0.06 if hi else 0.05, segs=seg),
+        # Back shell: covers the whole back of the head down to the nape.
+        part_box(name + "_hair_back", (0, 0.045, 0.11), (0.425, 0.25, 0.24), WOOD_DARK, MAT, bevel=0.06 if hi else 0.0),
+        # Neck (open tube: both ends are buried in jaw / collar).
+        part_cyl(name + "_neck", (0, -0.165, 0.0), 0.078, 0.11, SKIN, MAT, segments=8 if hi else 6, axis="y", caps=False),
     ]
-    return mesh_node(name, pos, parts)
+    if hi:
+        parts += [
+            # Swept fringe over the forehead (above every decal feature).
+            part_prism(name + "_fringe", (0.02, 0.19, -0.185), (0.34, 0.07, 0.12), WOOD_DARK, MAT, top_scale=(0.85, 0.7), pitch=-0.22),
+            part_ellipsoid(name + "_ear_l", (-0.205, -0.02, -0.035), (0.028, 0.052, 0.04), SKIN, MAT, segments=6, rings=3),
+            part_ellipsoid(name + "_ear_r", (0.205, -0.02, -0.035), (0.028, 0.052, 0.04), SKIN, MAT, segments=6, rings=3),
+            # Thief mask band: wraps the sides/back at brow height, tied at the back.
+            part_box(name + "_mask_band", (0, 0.07, 0.03), (0.44, 0.06, 0.42), INK, MAT, bevel=0.025),
+            part_box(name + "_mask_knot", (0, 0.07, 0.25), (0.07, 0.06, 0.04), INK, MAT),
+            part_prism(name + "_mask_tail_l", (-0.03, -0.01, 0.255), (0.035, 0.12, 0.015), INK, MAT, top_scale=(1.3, 1.0), roll=-0.28),
+            part_prism(name + "_mask_tail_r", (0.03, -0.01, 0.255), (0.035, 0.12, 0.015), INK, MAT, top_scale=(1.3, 1.0), roll=0.28),
+        ]
+    else:
+        parts += [
+            part_prism(name + "_fringe", (0.02, 0.19, -0.185), (0.34, 0.07, 0.12), WOOD_DARK, MAT, top_scale=(0.85, 0.7), pitch=-0.22),
+        ]
+    return parts
+
+
+def _thief_torso_parts(name, hi=True):
+    """Hip-length bomber jacket (hem at the hip pivot, y=0.86 world): tapered chest,
+    pinched waist, rib hem, centre zip, rolled hood + stand collar."""
+    seg = 2 if hi else 1
+    parts = [
+        # Chest: 0.46 m at the waist widening to 0.60 m at rounded shoulders.
+        part_prism(name + "_chest", (0, 0.145, 0), (0.46, 0.43, 0.29), WHITE7, MAT, top_scale=(1.28, 1.0), bevel=0.055, segs=seg),
+        # Lower jacket flares slightly over the hips.
+        part_prism(name + "_waist", (0, -0.125, 0), (0.50, 0.15, 0.288), WHITE7, MAT, top_scale=(0.93, 1.0)),
+        # Charcoal rib hem band.
+        part_box(name + "_rib", (0, -0.1875, 0), (0.505, 0.045, 0.296), SLATE_DARK, MAT),
+        # Centre zip.
+        part_box(name + "_zip", (0, 0.075, -0.150), (0.016, 0.48, 0.012), SILVER, MAT),
+        # Rolled hood behind the neck + stand collar around the front of the neck.
+        part_box(name + "_hood", (0, 0.37, 0.10), (0.34, 0.13, 0.15), WHITE7, MAT, bevel=0.05 if hi else 0.0),
+        part_box(name + "_collar_l", (-0.085, 0.375, -0.075), (0.09, 0.07, 0.07), WHITE7, MAT, yaw=0.5),
+        part_box(name + "_collar_r", (0.085, 0.375, -0.075), (0.09, 0.07, 0.07), WHITE7, MAT, yaw=-0.5),
+    ]
+    if hi:
+        parts += [
+            part_box(name + "_zip_pull", (0, 0.25, -0.158), (0.03, 0.05, 0.012), SILVER, MAT),
+            # Slanted welt pockets on the hips.
+            part_box(name + "_pocket_l", (-0.15, -0.11, -0.151), (0.11, 0.018, 0.012), INK, MAT, roll=-0.5),
+            part_box(name + "_pocket_r", (0.15, -0.11, -0.151), (0.11, 0.018, 0.012), INK, MAT, roll=0.5),
+            # Backpack straps: down the chest and over the shoulders, with buckles.
+            part_box(name + "_strap_fl", (-0.165, 0.17, -0.152), (0.05, 0.38, 0.014), BROWN, MAT),
+            part_box(name + "_strap_fr", (0.165, 0.17, -0.152), (0.05, 0.38, 0.014), BROWN, MAT),
+            part_box(name + "_strap_tl", (-0.165, 0.366, 0.0), (0.05, 0.016, 0.30), BROWN, MAT),
+            part_box(name + "_strap_tr", (0.165, 0.366, 0.0), (0.05, 0.016, 0.30), BROWN, MAT),
+        ]
+    return parts
+
+
+def _thief_arm_parts(name, hi=True):
+    """Origin at the shoulder; deltoid cap, two sleeve segments, rib cuff, mitt hand + thumb."""
+    if hi:
+        return [
+            part_ellipsoid(name + "_deltoid", (0, -0.065, 0), (0.104, 0.095, 0.11), WHITE7, MAT, segments=8, rings=4),
+            part_cyl(name + "_upper", (0, -0.20, 0), 0.090, 0.30, WHITE7, MAT, segments=8, radius_top=0.102, caps=False),
+            part_cyl(name + "_fore", (0, -0.445, 0), 0.078, 0.21, WHITE7, MAT, segments=8, radius_top=0.092, caps=False),
+            part_cyl(name + "_cuff", (0, -0.565, 0), 0.084, 0.05, SLATE_DARK, MAT, segments=8, caps=False),
+            part_cyl(name + "_wrist", (0, -0.60, 0), 0.05, 0.05, SKIN, MAT, segments=6, caps=False),
+            # Mitt hand: palm faces the thigh (thin along X), knuckles span Z, fingertips taper.
+            part_prism(name + "_hand", (0, -0.67, 0.0), (0.064, 0.16, 0.10), SKIN, MAT, top_scale=(1.12, 1.08), bevel=0.022, pitch=math.pi),
+            # Thumb points forward (-Z), like a relaxed hand; symmetric for both sides.
+            part_box(name + "_thumb", (0, -0.635, -0.062), (0.036, 0.08, 0.034), SKIN, MAT, pitch=0.35),
+        ]
+    return [
+        part_ellipsoid(name + "_deltoid", (0, -0.065, 0), (0.102, 0.095, 0.108), WHITE7, MAT, segments=6, rings=3),
+        part_cyl(name + "_sleeve", (0, -0.29, 0), 0.080, 0.52, WHITE7, MAT, segments=8, radius_top=0.100, caps=False),
+        part_cyl(name + "_cuff", (0, -0.565, 0), 0.084, 0.05, SLATE_DARK, MAT, segments=6, caps=False),
+        part_prism(name + "_hand", (0, -0.67, 0.0), (0.064, 0.16, 0.10), SKIN, MAT, top_scale=(1.12, 1.08), pitch=math.pi),
+        part_box(name + "_thumb", (0, -0.635, -0.062), (0.036, 0.08, 0.034), SKIN, MAT, pitch=0.35),
+    ]
+
+
+def _thief_leg_parts(name, hi=True):
+    """Origin at the hip (y=0.86 world); tapered trouser leg, flared hem, chunky sneaker."""
+    if hi:
+        parts = [
+            part_cyl(name + "_thigh", (0, -0.20, 0), 0.088, 0.44, WHITE7, MAT, segments=8, radius_top=0.112, scale_xz=(1.0, 1.08)),
+            part_cyl(name + "_shin", (0, -0.565, 0), 0.074, 0.33, WHITE7, MAT, segments=8, radius_top=0.090, caps=False),
+            part_cyl(name + "_hem", (0, -0.725, 0), 0.090, 0.07, WHITE7, MAT, segments=8, radius_top=0.078, caps=False),
+        ]
+    else:
+        parts = [
+            part_cyl(name + "_trouser", (0, -0.37, 0), 0.080, 0.78, WHITE7, MAT, segments=8, radius_top=0.112, scale_xz=(1.0, 1.06), caps=False),
+        ]
+    y = -0.86
+    parts += [
+        # Sneaker: white cupsole, crimson upper, white toe cap, laces.
+        part_box(name + "_sole", (0, y + 0.019, -0.055), (0.14, 0.038, 0.32), WHITE, MAT),
+        part_box(name + "_upper", (0, y + 0.08, -0.04), (0.13, 0.088, 0.27), CRIMSON, MAT, bevel=0.036 if hi else 0.0),
+        part_prism(name + "_toe", (0, y + 0.062, -0.175), (0.126, 0.05, 0.08), WHITE, MAT, top_scale=(0.9, 0.7)),
+    ]
+    if hi:
+        parts += [
+            part_box(name + "_stripe", (0, y + 0.07, -0.03), (0.134, 0.02, 0.15), WHITE, MAT),
+            part_box(name + "_lace_0", (0, y + 0.124, -0.145), (0.08, 0.012, 0.014), WHITE, MAT),
+            part_box(name + "_lace_1", (0, y + 0.127, -0.112), (0.08, 0.012, 0.014), WHITE, MAT),
+            part_box(name + "_heel_tab", (0, y + 0.095, 0.098), (0.05, 0.05, 0.02), INK, MAT),
+        ]
+    else:
+        parts += [
+            part_box(name + "_lace", (0, y + 0.125, -0.125), (0.08, 0.012, 0.05), WHITE, MAT),
+        ]
+    return parts
+
+
+def build_player_torso(name, pos):
+    return mesh_node(name, pos, _thief_torso_parts(name, hi=True))
 
 
 def build_player_head(name, pos):
-    parts = [
-        part_box(name + "_skull", (0, 0, 0), (0.48, 0.43, 0.48), SKIN, MAT, bevel=0.045),
-        # Thief eye mask wrap (sits cleanly behind the face decal quad on front -Z)
-        part_box(name + "_mask_band", (0, 0.03, 0.015), (0.48, 0.14, 0.45), INK, MAT, bevel=0.01),
-    ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, _thief_head_parts(name, hi=True))
 
 
 def build_player_arm(name, pos, side):
-    # Origin at shoulder (y=0); hangs downward to y=-0.70
-    parts = [
-        part_box(name + "_sleeve", (0, -0.26, 0), (0.33, 0.52, 0.33), WHITE7, MAT, bevel=0.03),
-        part_box(name + "_cuff", (0, -0.53, 0), (0.31, 0.06, 0.31), INK, MAT, bevel=0.01),
-        part_box(name + "_glove", (0, -0.62, 0), (0.30, 0.16, 0.30), SKIN, MAT, bevel=0.025),
-    ]
-    return mesh_node(name, pos, parts)
+    # Origin at shoulder (y=0); fingertips at y~-0.75
+    return mesh_node(name, pos, _thief_arm_parts(name, hi=True))
 
 
 def build_player_leg(name, pos, side):
-    # Origin at hip (y=0); hangs downward to y=-0.72
-    parts = [
-        part_box(name + "_trouser", (0, -0.28, 0), (0.35, 0.56, 0.35), WHITE7, MAT, bevel=0.03),
-        part_box(name + "_boot", (0, -0.62, 0), (0.34, 0.16, 0.35), INK, MAT, bevel=0.02),
-        part_box(name + "_sole", (0, -0.71, 0), (0.33, 0.02, 0.34), SLATE_DARK, MAT, bevel=0.0),
-    ]
-    return mesh_node(name, pos, parts)
+    # Origin at hip (y=0); sole at y=-0.86
+    return mesh_node(name, pos, _thief_leg_parts(name, hi=True))
 
 
 def build_player_backpack(name, pos):
     # Origin at front attachment (z=0) so scaling bulges backward (+Z)
     parts = [
-        part_box(name + "_sack", (0, 0, 0.13), (0.46, 0.52, 0.26), BROWN, MAT, bevel=0.045),
-        part_box(name + "_flap", (0, 0.16, 0.14), (0.44, 0.12, 0.24), GOLD2, MAT, bevel=0.02),
-        part_box(name + "_lock", (0, 0.06, 0.25), (0.12, 0.12, 0.02), GOLD, MAT, bevel=0.01),
+        part_box(name + "_body", (0, -0.02, 0.10), (0.40, 0.46, 0.25), WOOD, MAT, bevel=0.065),
+        part_box(name + "_flap", (0, 0.16, 0.115), (0.41, 0.17, 0.24), WOOD_DARK, MAT, bevel=0.05),
+        part_box(name + "_pocket", (0, -0.10, 0.23), (0.27, 0.17, 0.07), WOOD_DARK, MAT),
+        part_box(name + "_strap_l", (-0.10, 0.10, 0.238), (0.035, 0.20, 0.012), BROWN, MAT),
+        part_box(name + "_strap_r", (0.10, 0.10, 0.238), (0.035, 0.20, 0.012), BROWN, MAT),
+        part_box(name + "_buckle_l", (-0.10, 0.03, 0.246), (0.045, 0.03, 0.01), GOLD, MAT),
+        part_box(name + "_buckle_r", (0.10, 0.03, 0.246), (0.045, 0.03, 0.01), GOLD, MAT),
+        part_annulus(name + "_handle", (0, 0.245, 0.10), 0.035, 0.05, 0.025, BROWN, MAT, segments=5, arc=math.pi, start=0.0, plane="xy"),
     ]
     return mesh_node(name, pos, parts)
 
 
 def build_cosmetic_hats():
-    # Origin at top of head (0, 0, 0) local to head top
+    # Origin = top of the head (head-local y=0.215). Hats wrap down over the hair;
+    # every brim/cuff stays above the face decal features (hat-local y > -0.12).
     hats = [
         mesh_node("hat_beanie", (0, 0, 0), [
-            part_box("hat_beanie_cuff", (0, 0.04, 0), (0.52, 0.10, 0.52), INK, MAT, bevel=0.02),
-            part_box("hat_beanie_dome", (0, 0.14, 0), (0.48, 0.14, 0.48), CRIMSON, MAT, bevel=0.04),
-            part_box("hat_beanie_pom", (0, 0.24, 0), (0.12, 0.10, 0.12), WHITE, MAT, bevel=0.02),
+            part_box("hat_beanie_cuff", (0, -0.07, -0.005), (0.462, 0.095, 0.515), INK, MAT, bevel=0.04, segs=2, profile=0.5),
+            part_prism("hat_beanie_dome", (0, 0.06, 0.0), (0.45, 0.20, 0.49), CRIMSON, MAT, top_scale=(0.72, 0.74), bevel=0.06, segs=2),
+            part_ellipsoid("hat_beanie_pom", (0, 0.18, 0.0), (0.06, 0.05, 0.06), WHITE, MAT, segments=8, rings=4),
         ]),
         mesh_node("hat_cap", (0, 0, 0), [
-            part_box("hat_cap_crown", (0, 0.09, 0), (0.50, 0.16, 0.50), BLUE6, MAT, bevel=0.03),
-            part_box("hat_cap_brim", (0, 0.03, -0.28), (0.46, 0.04, 0.20), INK, MAT, bevel=0.01),
+            part_box("hat_cap_crown", (0, -0.01, 0.005), (0.43, 0.13, 0.45), BLUE6, MAT, bevel=0.065, segs=2, profile=0.5),
+            part_box("hat_cap_band", (0, -0.07, 0.005), (0.436, 0.03, 0.456), INK, MAT),
+            part_box("hat_cap_brim", (0, -0.068, -0.31), (0.40, 0.022, 0.20), INK, MAT, bevel=0.01, pitch=0.12),
+            part_cyl("hat_cap_button", (0, 0.06, 0.005), 0.022, 0.02, BLUE6, MAT, segments=6),
         ]),
         mesh_node("hat_tophat", (0, 0, 0), [
-            part_box("hat_tophat_brim", (0, 0.02, 0), (0.64, 0.04, 0.64), INK, MAT, bevel=0.01),
-            part_box("hat_tophat_band", (0, 0.08, 0), (0.46, 0.08, 0.46), GOLD, MAT, bevel=0.01),
-            part_box("hat_tophat_top", (0, 0.24, 0), (0.44, 0.28, 0.44), INK, MAT, bevel=0.02),
+            part_cyl("hat_tophat_brim", (0, -0.04, 0), 0.30, 0.025, INK, MAT, segments=16, scale_xz=(1.0, 1.08)),
+            part_cyl("hat_tophat_band", (0, 0.0, 0), 0.207, 0.06, GOLD, MAT, segments=16, caps=False),
+            part_cyl("hat_tophat_top", (0, 0.13, 0), 0.20, 0.30, INK, MAT, segments=16, radius_top=0.215),
         ]),
         mesh_node("hat_crown", (0, 0, 0), [
-            part_box("hat_crown_band", (0, 0.06, 0), (0.50, 0.10, 0.50), GOLD, MAT, bevel=0.015),
-            part_box("hat_crown_p1", (-0.18, 0.15, -0.18), (0.10, 0.10, 0.10), GOLD2, MAT, bevel=0.0),
-            part_box("hat_crown_p2", (0.18, 0.15, -0.18), (0.10, 0.10, 0.10), GOLD2, MAT, bevel=0.0),
-            part_box("hat_crown_p3", (-0.18, 0.15, 0.18), (0.10, 0.10, 0.10), GOLD2, MAT, bevel=0.0),
-            part_box("hat_crown_p4", (0.18, 0.15, 0.18), (0.10, 0.10, 0.10), GOLD2, MAT, bevel=0.0),
-            part_box("hat_crown_gem", (0, 0.07, -0.255), (0.09, 0.08, 0.02), RUBY, MAT, bevel=0.0),
+            part_annulus("hat_crown_band", (0, 0.0, 0), 0.19, 0.215, 0.09, GOLD, MAT, segments=12),
+        ] + [
+            part_prism(f"hat_crown_p{i}", (math.cos(math.tau * i / 5 - math.pi / 2) * 0.205, 0.09, math.sin(math.tau * i / 5 - math.pi / 2) * 0.205),
+                       (0.07, 0.10, 0.03), GOLD2, MAT, top_scale=(0.15, 0.6), yaw=-(math.tau * i / 5 - math.pi / 2) + math.pi / 2)
+            for i in range(5)
+        ] + [
+            part_octa("hat_crown_gem", (0, 0.0, -0.222), 0.032, RUBY, MAT),
+            part_octa("hat_crown_gem_l", (-0.222, 0.0, 0.0), 0.026, SAPPHIRE, MAT),
+            part_octa("hat_crown_gem_r", (0.222, 0.0, 0.0), 0.026, SAPPHIRE, MAT),
         ]),
         mesh_node("hat_hood", (0, 0, 0), [
-            part_box("hat_hood_wrap", (0, 0.08, 0.02), (0.54, 0.20, 0.54), PURPLE, MAT, bevel=0.03),
-            part_box("hat_hood_trim", (0, 0.02, -0.25), (0.44, 0.06, 0.04), CYAN, MAT, bevel=0.0),
+            part_box("hat_hood_shell", (0, -0.10, 0.04), (0.47, 0.34, 0.42), PURPLE, MAT, bevel=0.08, segs=2, profile=0.5),
+            part_box("hat_hood_trim_t", (0, 0.035, -0.17), (0.36, 0.025, 0.03), CYAN, MAT),
+            part_box("hat_hood_trim_l", (-0.222, -0.12, -0.17), (0.025, 0.24, 0.03), CYAN, MAT),
+            part_box("hat_hood_trim_r", (0.222, -0.12, -0.17), (0.025, 0.24, 0.03), CYAN, MAT),
         ]),
     ]
     return hats
@@ -2391,45 +2925,28 @@ def build_warden_siren(name, pos):
 
 
 def build_bot_torso(name, pos):
-    parts = [
-        part_box(name + "_jacket", (0, 0.02, 0), (0.72, 0.66, 0.38), WHITE7, MAT, bevel=0.035),
-        part_box(name + "_belt", (0, -0.29, 0), (0.72, 0.10, 0.38), INK, MAT, bevel=0.01),
-        part_box(name + "_buckle", (0, -0.29, -0.185), (0.14, 0.09, 0.015), GOLD, MAT, bevel=0.0),
-    ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, _thief_torso_parts(name, hi=False))
 
 
 def build_bot_head(name, pos):
-    parts = [
-        part_box(name + "_skull", (0, 0, 0), (0.48, 0.43, 0.48), SKIN, MAT, bevel=0.04),
-        part_box(name + "_eye_l", (-0.10, 0.03, -0.238), (0.06, 0.07, 0.012), INK, MAT, bevel=0.0),
-        part_box(name + "_eye_r", (0.10, 0.03, -0.238), (0.06, 0.07, 0.012), INK, MAT, bevel=0.0),
-        part_box(name + "_smile", (0, -0.09, -0.238), (0.16, 0.035, 0.012), INK, MAT, bevel=0.0),
-    ]
-    return mesh_node(name, pos, parts)
+    # Lobby bots get the same face decal as the player (LobbyBotManager), so no painted eyes here.
+    return mesh_node(name, pos, _thief_head_parts(name, hi=False))
 
 
 def build_bot_leg(name, pos):
-    parts = [
-        part_box(name + "_trouser", (0, -0.28, 0), (0.35, 0.56, 0.35), WHITE7, MAT, bevel=0.025),
-        part_box(name + "_boot", (0, -0.63, 0), (0.34, 0.18, 0.35), INK, MAT, bevel=0.02),
-    ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, _thief_leg_parts(name, hi=False))
 
 
 def build_bot_arm(name, pos):
-    parts = [
-        part_box(name + "_sleeve", (0, -0.26, 0), (0.33, 0.52, 0.33), WHITE7, MAT, bevel=0.025),
-        part_box(name + "_glove", (0, -0.60, 0), (0.30, 0.20, 0.30), SKIN, MAT, bevel=0.02),
-    ]
-    return mesh_node(name, pos, parts)
+    return mesh_node(name, pos, _thief_arm_parts(name, hi=False))
 
 
 def build_bot_hat(name, pos):
+    # Placed at the head top (world y=1.85); wraps down over the hair. Tinted per bot.
     parts = [
-        part_box(name + "_cuff", (0, 0.05, 0), (0.52, 0.10, 0.52), INK, MAT, bevel=0.015),
-        part_box(name + "_dome", (0, 0.16, 0), (0.48, 0.16, 0.48), WHITE7, MAT, bevel=0.03),
-        part_box(name + "_pom", (0, 0.25, 0), (0.10, 0.06, 0.10), WHITE, MAT, bevel=0.0),
+        part_box(name + "_cuff", (0, -0.07, -0.005), (0.462, 0.095, 0.515), INK, MAT, bevel=0.035),
+        part_prism(name + "_dome", (0, 0.06, 0.0), (0.45, 0.20, 0.49), WHITE7, MAT, top_scale=(0.72, 0.74), bevel=0.05),
+        part_octa(name + "_pom", (0, 0.18, 0.0), 0.055, WHITE, MAT, height=0.045),
     ]
     return mesh_node(name, pos, parts)
 
@@ -2562,16 +3079,16 @@ def build_pet_hydra(name, pos):
         part_box(name + "_body", (0, -0.10, 0.04), (0.52, 0.38, 0.56), INDIGO, MAT, bevel=0.04),
         part_box(name + "_belly", (0, -0.24, 0.02), (0.38, 0.10, 0.46), JADE, MAT, bevel=0.015),
         # Center tall neck & head
-        part_box(name + "_neck_c", (0, 0.26, -0.10), (0.16, 0.36, 0.16), FOREST, MAT, bevel=0.02),
+        part_box(name + "_neck_c", (0, 0.26, -0.10), (0.16, 0.36, 0.16), GREEN2, MAT, bevel=0.02),
         part_box(name + "_head_c", (0, 0.50, -0.20), (0.24, 0.20, 0.28), GREEN2, MAT, bevel=0.025),
         part_box(name + "_eye_c", (0, 0.52, -0.345), (0.14, 0.05, 0.02), CYAN, MAT, bevel=0.0),
         part_prism(name + "_horn_c", (0, 0.65, -0.16), (0.08, 0.12, 0.08), GOLD, MAT, top_scale=(0.1, 0.1)),
         # Left diverged neck & head
-        part_box(name + "_neck_l", (-0.28, 0.20, -0.06), (0.14, 0.32, 0.14), FOREST, MAT, bevel=0.02, roll=-0.35),
+        part_box(name + "_neck_l", (-0.28, 0.20, -0.06), (0.14, 0.32, 0.14), GREEN2, MAT, bevel=0.02, roll=-0.35),
         part_box(name + "_head_l", (-0.42, 0.38, -0.18), (0.22, 0.18, 0.26), MAGENTA, MAT, bevel=0.025, yaw=0.2),
         part_box(name + "_eye_l", (-0.44, 0.40, -0.31), (0.12, 0.05, 0.02), YELLOW, MAT, bevel=0.0, yaw=0.2),
         # Right diverged neck & head
-        part_box(name + "_neck_r", (0.28, 0.20, -0.06), (0.14, 0.32, 0.14), FOREST, MAT, bevel=0.02, roll=0.35),
+        part_box(name + "_neck_r", (0.28, 0.20, -0.06), (0.14, 0.32, 0.14), GREEN2, MAT, bevel=0.02, roll=0.35),
         part_box(name + "_head_r", (0.42, 0.38, -0.18), (0.22, 0.18, 0.26), CYAN, MAT, bevel=0.025, yaw=-0.2),
         part_box(name + "_eye_r", (0.44, 0.40, -0.31), (0.12, 0.05, 0.02), MAGENTA, MAT, bevel=0.0, yaw=-0.2),
         # Stance legs + twin tail prongs
@@ -2592,11 +3109,11 @@ def characters_main():
     nodes = [
         build_player_torso("player_torso", (0, 1.07, 0)),
         build_player_head("player_head", (0, 1.635, 0)),
-        build_player_arm("player_arm_l", (-0.535, 1.38, 0), "l"),
-        build_player_arm("player_arm_r", (0.535, 1.38, 0), "r"),
-        build_player_leg("player_leg_l", (-0.185, 0.72, 0), "l"),
-        build_player_leg("player_leg_r", (0.185, 0.72, 0), "r"),
-        build_player_backpack("player_backpack", (0, 1.06, 0.20)),
+        build_player_arm("player_arm_l", (-PLAYER_SHOULDER_X, 1.38, 0), "l"),
+        build_player_arm("player_arm_r", (PLAYER_SHOULDER_X, 1.38, 0), "r"),
+        build_player_leg("player_leg_l", (-PLAYER_HIP_X, PLAYER_HIP_Y, 0), "l"),
+        build_player_leg("player_leg_r", (PLAYER_HIP_X, PLAYER_HIP_Y, 0), "r"),
+        build_player_backpack("player_backpack", (0, 1.06, 0.17)),
         build_warden_torso("warden_torso", (0, 1.33, 0)),
         build_warden_head("warden_head", (0, 2.09, 0)),
         build_warden_arm("warden_arm_l", (-0.68, 1.70, 0), "l"),
@@ -2616,6 +3133,14 @@ def characters_main():
 
     for obj in nodes:
         assert_local_bbox(obj, CHAR_LOCAL_BBOX[obj.name], tol=0.04)
+
+    groups = {}
+    for obj in nodes + hats:
+        obj.data.calc_loop_triangles()
+        key = obj.name.split("_")[0]
+        groups[key] = groups.get(key, 0) + len(obj.data.loop_triangles)
+        print(f"[characters]   {obj.name:18s} {len(obj.data.loop_triangles):5d} tris  bbox={tuple(round(v, 3) for v in local_bbox_three(obj))}")
+    print(f"[characters] tris per group: {groups}")
 
     size_bytes = export_glb("characters.glb")
     tris = sum(len(o.data.loop_triangles) if hasattr(o.data, "loop_triangles") else 0 for o in bpy.data.objects if o.type == "MESH")
@@ -2647,6 +3172,132 @@ def pets_main():
 
     size_bytes = export_glb("pets.glb")
     print(f"[pets] meshes={len(pets)} tris={total_tris} bytes={size_bytes}")
+
+
+# ---------------------------------------------------------------------------
+# V3 A5 Guard Models (guards.glb): 3 distinct low-poly security archetypes
+# ---------------------------------------------------------------------------
+
+def build_guard_bot_parts():
+    """Vault Sentry Bot (<1k tris): armored biped patrol droid with cyan face quad & siren."""
+    arm_parts = lambda side: [
+        part_box(f"guard_bot_arm_{side}_pad", (0, -0.04, 0), (0.28, 0.14, 0.28), GOLD2, MAT, bevel=0.015),
+        part_box(f"guard_bot_arm_{side}_arm", (0, -0.34, 0), (0.22, 0.50, 0.22), NAVY, MAT, bevel=0.02),
+        part_box(f"guard_bot_arm_{side}_hand", (0, -0.66, 0), (0.22, 0.14, 0.24), SLATE_DARK, MAT, bevel=0.015),
+    ]
+    leg_parts = lambda side: [
+        part_box(f"guard_bot_leg_{side}_thigh", (0, -0.30, 0), (0.26, 0.56, 0.26), SLATE_MID, MAT, bevel=0.02),
+        part_box(f"guard_bot_leg_{side}_boot", (0, -0.66, -0.02), (0.28, 0.18, 0.34), INK, MAT, bevel=0.015),
+    ]
+    return [
+        mesh_node("guard_bot_torso", (0, 1.15, 0), [
+            part_box("gb_chest", (0, 0, 0), (0.78, 0.74, 0.44), NAVY, MAT, bevel=0.03),
+            part_box("gb_plate", (0, 0.12, -0.225), (0.48, 0.34, 0.03), GOLD2, MAT, bevel=0.0),
+            part_box("gb_core", (0, 0.12, -0.245), (0.18, 0.14, 0.02), CYAN, MAT, bevel=0.0),
+            part_box("gb_belt", (0, -0.28, 0), (0.79, 0.11, 0.45), INK, MAT, bevel=0.0),
+            part_box("gb_pack", (0, 0.06, 0.26), (0.46, 0.44, 0.14), SLATE_DARK, MAT, bevel=0.02),
+        ]),
+        mesh_node("guard_bot_head", (0, 1.80, 0), [
+            part_box("gb_helm", (0, 0, 0), (0.48, 0.44, 0.48), SLATE_MID, MAT, bevel=0.03),
+            part_box("gb_visor_trim", (0, 0.02, -0.242), (0.38, 0.16, 0.025), INK, MAT, bevel=0.0),
+            part_box("gb_face_quad", (0, 0.02, -0.258), (0.30, 0.10, 0.01), CYAN, MAT, bevel=0.0),
+            part_box("gb_cap_brim", (0, 0.20, -0.26), (0.46, 0.05, 0.12), INK, MAT, bevel=0.0),
+        ]),
+        mesh_node("guard_bot_arm_l", (-0.52, 1.48, 0), arm_parts("l")),
+        mesh_node("guard_bot_arm_r", (0.52, 1.48, 0), arm_parts("r")),
+        mesh_node("guard_bot_leg_l", (-0.20, 0.78, 0), leg_parts("l")),
+        mesh_node("guard_bot_leg_r", (0.20, 0.78, 0), leg_parts("r")),
+        mesh_node("guard_bot_siren", (0, 2.08, 0), [
+            part_box("gb_siren_base", (0, -0.02, 0), (0.18, 0.06, 0.18), INK, MAT, bevel=0.0),
+            part_cyl("gb_siren_bulb", (0, 0.05, 0), 0.075, 0.08, NEON_RED, MAT, segments=8, axis="y"),
+        ]),
+    ]
+
+
+def build_guard_dog_parts():
+    """Cyber Guard Hound (<900 tris): agile quadruped pursuer with spiked collar & glowing eyes."""
+    leg = lambda side: [
+        part_box(f"gd_leg_{side}_upper", (0, -0.18, 0), (0.16, 0.34, 0.16), SLATE_MID, MAT, bevel=0.015),
+        part_box(f"gd_leg_{side}_paw", (0, -0.38, -0.02), (0.18, 0.10, 0.22), GOLD2, MAT, bevel=0.01),
+    ]
+    return [
+        mesh_node("guard_dog_torso", (0, 0.62, 0), [
+            part_box("gd_body", (0, 0, 0.04), (0.46, 0.42, 0.88), CRIMSON, MAT, bevel=0.03),
+            part_box("gd_chest", (0, -0.04, -0.36), (0.48, 0.36, 0.18), SLATE_DARK, MAT, bevel=0.02),
+            part_box("gd_collar", (0, 0.06, -0.42), (0.50, 0.14, 0.10), GOLD, MAT, bevel=0.0),
+            part_box("gd_tail", (0, 0.22, 0.52), (0.10, 0.10, 0.30), CYAN, MAT, bevel=0.0, pitch=0.55),
+        ]),
+        mesh_node("guard_dog_head", (0, 0.86, -0.54), [
+            part_box("gd_skull", (0, 0, 0), (0.40, 0.34, 0.38), CRIMSON, MAT, bevel=0.025),
+            part_box("gd_snout", (0, -0.07, -0.24), (0.24, 0.18, 0.20), SLATE_DARK, MAT, bevel=0.02),
+            part_box("gd_nose", (0, -0.01, -0.35), (0.10, 0.07, 0.04), INK, MAT, bevel=0.0),
+            part_box("gd_face_quad", (0, 0.05, -0.195), (0.30, 0.09, 0.015), YELLOW, MAT, bevel=0.0),
+            part_prism("gd_ear_l", (-0.14, 0.24, 0.04), (0.12, 0.18, 0.10), INK, MAT, top_scale=(0.2, 0.2), bevel=0.0),
+            part_prism("gd_ear_r", (0.14, 0.24, 0.04), (0.12, 0.18, 0.10), INK, MAT, top_scale=(0.2, 0.2), bevel=0.0),
+        ]),
+        mesh_node("guard_dog_leg_fl", (-0.18, 0.44, -0.28), leg("fl")),
+        mesh_node("guard_dog_leg_fr", (0.18, 0.44, -0.28), leg("fr")),
+        mesh_node("guard_dog_leg_bl", (-0.18, 0.44, 0.28), leg("bl")),
+        mesh_node("guard_dog_leg_br", (0.18, 0.44, 0.28), leg("br")),
+        mesh_node("guard_dog_siren", (0, 0.90, -0.05), [
+            part_cyl("gd_siren", (0, 0.04, 0), 0.08, 0.09, NEON_RED, MAT, segments=8, axis="y"),
+        ]),
+    ]
+
+
+def build_guard_drone_parts():
+    """Hover Scanner Drone (<800 tris): compact floating turret pod with top rotor & wing fins."""
+    return [
+        mesh_node("guard_drone_torso", (0, 1.35, 0), [
+            part_cyl("gdr_pod", (0, 0, 0), 0.36, 0.38, Z3_WALL, MAT, segments=10, axis="y"),
+            part_annulus("gdr_ring", (0, -0.02, 0), 0.32, 0.42, 0.08, GOLD2, MAT, segments=10),
+            part_box("gdr_face_frame", (0, 0.02, -0.35), (0.34, 0.18, 0.04), INK, MAT, bevel=0.0),
+            part_box("gdr_face_quad", (0, 0.02, -0.375), (0.24, 0.10, 0.01), CYAN, MAT, bevel=0.0),
+            part_box("gdr_sensor", (0, -0.24, -0.04), (0.18, 0.10, 0.18), INK, MAT, bevel=0.0),
+        ]),
+        mesh_node("guard_drone_rotor", (0, 1.66, 0), [
+            part_cyl("gdr_hub", (0, -0.02, 0), 0.08, 0.10, GOLD, MAT, segments=8, axis="y"),
+            part_box("gdr_blade_a", (0, 0.02, 0), (1.05, 0.025, 0.10), WHITE7, MAT, bevel=0.0),
+            part_box("gdr_blade_b", (0, 0.025, 0), (0.10, 0.025, 1.05), WHITE7, MAT, bevel=0.0),
+        ]),
+        mesh_node("guard_drone_fin_l", (-0.48, 1.35, 0), [
+            part_box("gdr_wing_l", (0, 0, 0.04), (0.22, 0.10, 0.44), SLATE_MID, MAT, bevel=0.015),
+            part_box("gdr_jet_l", (0, -0.02, 0.28), (0.12, 0.08, 0.06), CYAN, MAT, bevel=0.0),
+        ]),
+        mesh_node("guard_drone_fin_r", (0.48, 1.35, 0), [
+            part_box("gdr_wing_r", (0, 0, 0.04), (0.22, 0.10, 0.44), SLATE_MID, MAT, bevel=0.015),
+            part_box("gdr_jet_r", (0, -0.02, 0.28), (0.12, 0.08, 0.06), CYAN, MAT, bevel=0.0),
+        ]),
+        mesh_node("guard_drone_siren", (0, 1.74, 0), [
+            part_cyl("gdr_siren_bulb", (0, 0.03, 0), 0.07, 0.07, MAGENTA, MAT, segments=8, axis="y"),
+        ]),
+    ]
+
+
+def guards_main():
+    clear_scene()
+    get_or_create_palette_material()
+
+    groups = {
+        "guard_bot": build_guard_bot_parts(),
+        "guard_dog": build_guard_dog_parts(),
+        "guard_drone": build_guard_drone_parts(),
+    }
+
+    bpy.context.view_layer.update()
+    total_tris = 0
+    for prefix, objs in groups.items():
+        g_tris = 0
+        for o in objs:
+            o.data.calc_loop_triangles()
+            g_tris += len(o.data.loop_triangles)
+        total_tris += g_tris
+        if g_tris >= 1500:
+            raise RuntimeError(f"Guard '{prefix}' has {g_tris} tris (budget < 1500)")
+        print(f"[guards] {prefix}: nodes={[o.name for o in objs]} tris={g_tris}")
+
+    size_bytes = export_glb("guards.glb")
+    print(f"[guards] total_tris={total_tris} bytes={size_bytes}")
 
 
 # ---------------------------------------------------------------------------
@@ -2832,6 +3483,9 @@ def build_relic_mythic_egg(name, pos):
         part_ellipsoid(name + "_shell", (0, 0, 0), (0.429, 0.48, 0.408), GOLD_WHITE, MAT, segments=16, rings=6),
         part_annulus(name + "_band_h", (0, 0, 0), 0.38, 0.429, 0.06, GOLD, MAT, segments=24, scale=(1.0, 0.951)),
         part_annulus(name + "_band_v", (0, 0, 0), 0.42, 0.48, 0.05, GOLD2, MAT, segments=24, plane="xy", scale=(0.894, 1.0)),
+        part_box(name + "_post_back_l", (-0.88, sy * 0.40, 0.88), (0.14, 1.15, 0.14), BROWN, MAT, bevel=0.0),
+        part_box(name + "_post_back_r", (0.88, sy * 0.40, 0.88), (0.14, 1.15, 0.14), BROWN, MAT, bevel=0.0),
+        part_box(name + "_sign_beam", (0, sy * 1.12, 0.88), (2.05, 0.24, 0.20), glow, MAT, bevel=0.0),
     ]
     for i in range(6):
         a = math.tau * i / 6
@@ -2918,7 +3572,7 @@ def main():
 
     # Optional: `blender -b -P build_assets.py -- arena` rebuilds only the named files.
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
-    targets = set(argv) or {"arena", "characters", "relics", "pets"}
+    targets = set(argv) or {"arena", "characters", "relics", "pets", "guards"}
     if "arena" in targets:
         arena_main()
     if "characters" in targets:
@@ -2927,6 +3581,8 @@ def main():
         relics_main()
     if "pets" in targets:
         pets_main()
+    if "guards" in targets:
+        guards_main()
     print(f"[assets] regenerated: {sorted(targets)}")
 
 
