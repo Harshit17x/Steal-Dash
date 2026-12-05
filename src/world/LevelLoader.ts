@@ -318,6 +318,24 @@ export class LevelLoader {
     };
   }
 
+  /**
+   * V4 D1: lazy-load the Vault-House room tiers (AG-3 house_tiers.glb). Returns
+   * node name → geometry with the node transform baked in (tower-local space).
+   */
+  async loadHouseTiers(): Promise<Map<string, THREE.BufferGeometry>> {
+    const gltf = await this.loadGLB('./assets/models/house_tiers.glb');
+    const out = new Map<string, THREE.BufferGeometry>();
+    gltf.scene.updateMatrixWorld(true);
+    gltf.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.name.startsWith('build_group_v4_base_')) return;
+      const g = mesh.geometry.clone();
+      g.applyMatrix4(mesh.matrixWorld);
+      out.set(mesh.name, g);
+    });
+    return out;
+  }
+
   private loadGLB(url: string): Promise<GLTF> {
     return new Promise((resolve, reject) => {
       this.gltfLoader.load(url, resolve, undefined, reject);

@@ -8,6 +8,8 @@ export interface TitleScreenOptions {
   hasSave: boolean;
   muted: boolean;
   onPlay: (claim2xOffline: boolean) => void | Promise<void>;
+  /** Show the "2× Ad" offline button (off for the no-ads launch). */
+  adsEnabled?: boolean;
   onOpenSettings: () => void;
   onToggleSound: () => boolean;
 }
@@ -62,7 +64,8 @@ export class TitleScreen {
         void this.triggerPlay(true);
       });
 
-      banner.append(textWrap, doubleBtn);
+      if (opts.adsEnabled) banner.append(textWrap, doubleBtn);
+      else banner.append(textWrap);
       card.appendChild(banner);
     } else if (opts.hasSave) {
       const banner = document.createElement('div');

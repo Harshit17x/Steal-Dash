@@ -12,11 +12,63 @@ import {
   rollRelicForZone,
   rollRelicForZoneWeighted,
   type MutationType,
+  type Rarity,
   type RelicConfig,
 } from '../data/lootConfig';
 import type { GameStore } from '../state/GameStore';
 import type { PlayerController } from '../entities/PlayerController';
 import type { ZoneId } from './LevelLoader';
+
+/**
+ * V4 D2: street slots are capped — the best relics live in the parkour vault
+ * cages. Z1 streets top out at uncommon, Z2 at rare, Z3 at epic.
+ */
+export const STREET_MAX_RANK: Record<1 | 2 | 3, number> = {
+  1: RARITY_RANK.uncommon,
+  2: RARITY_RANK.rare,
+  3: RARITY_RANK.epic,
+};
+
+/** Vault cage restock time after a theft (s). */
+export const VAULT_RESPAWN_BY_ZONE: Record<1 | 2 | 3, number> = { 1: 45, 2: 60, 3: 80 };
+
+/** Roll a street relic under the zone cap (re-rolls, then falls back to the best allowed). */
+export function rollStreetRelic(zone: 1 | 2 | 3, distFromHub: number, nightBoost: number, rng: () => number = Math.random): RelicConfig {
+  const cap = STREET_MAX_RANK[zone];
+  for (let i = 0; i < 12; i++) {
+    const r = rollRelicNightAware(zone, distFromHub, nightBoost, rng);
+    if (RARITY_RANK[r.rarity] <= cap) return r;
+  }
+  const allowed = RELICS.filter((r) => (r.zoneWeights[zone] ?? 0) > 0 && RARITY_RANK[r.rarity] <= cap);
+  return allowed[allowed.length - 1] ?? RELICS[0]!;
+}
+
+/**
+ * Roll a cage relic: any relic of the cage's rarities, weighted toward the
+ * lower listed rarity (3 : 1), and toward cheaper relics within a rarity.
+ */
+export function rollVaultRelic(rarities: readonly Rarity[], rng: () => number = Math.random, topBias = 1): RelicConfig {
+  const pool: { r: RelicConfig; w: number }[] = [];
+  rarities.forEach((rar, i) => {
+    const list = RELICS.filter((r) => r.rarity === rar).sort((a, b) => a.baseCashPerSec - b.baseCashPerSec);
+    list.forEach((r, j) => pool.push({ r, w: (i === 0 ? 3 : 1 * topBias) * (j === 0 ? 1.6 : 1) }));
+  });
+  if (pool.length === 0) return RELICS[0]!;
+  const total = pool.reduce((a, x) => a + x.w, 0);
+  let roll = rng() * total;
+  for (const x of pool) {
+    roll -= x.w;
+    if (roll <= 0) return x.r;
+  }
+  return pool[pool.length - 1]!.r;
+}
+
+export interface VaultSpawn {
+  zone: 1 | 2 | 3;
+  pos: THREE.Vector3;
+  courseId: string;
+  rarities: readonly Rarity[];
+}
 
 /** C3: at night (boost ≥ 0.5) roll twice and keep the rarer relic (~2× odds for rare tiers). */
 export function rollRelicNightAware(zone: 1 | 2 | 3, distFromHub: number, nightBoost: number, rng: () => number = Math.random): RelicConfig {
@@ -36,6 +88,8 @@ interface SpawnSlot {
   isTutorialTarget: boolean;
   relic: RelicConfig | null;
   mutation: MutationType;
+  /** V4 D2: set for relic cages inside parkour vaults. */
+  vault?: { courseId: string; rarities: readonly Rarity[] };
 }
 
 /** Read-only view of a relic spawn slot for the interaction system (C6). */
@@ -47,6 +101,8 @@ export interface RelicSlotView {
   relic: RelicConfig | null;
   mutation: MutationType;
   isTutorialTarget: boolean;
+  /** V4 D2: vault course id for cage slots (undefined on the street). */
+  vaultId?: string;
 }
 
 export interface DroppedRelic {
@@ -103,7 +159,8 @@ export class LootSpawner {
     spawnsZ2: THREE.Vector3[],
     spawnsZ3: THREE.Vector3[],
     relicGeometries: Map<string, THREE.BufferGeometry>,
-    paletteMaterial: THREE.MeshStandardMaterial
+    paletteMaterial: THREE.MeshStandardMaterial,
+    vaultSpawns: readonly VaultSpawn[] = []
   ): void {
     this.group.clear();
     this.slots = [];
@@ -111,10 +168,11 @@ export class LootSpawner {
     this.relicInstMeshes.clear();
     this.dropRingMesh = null;
 
-    const allSpawns: Array<{ zone: 1 | 2 | 3; pos: THREE.Vector3 }> = [
+    const allSpawns: Array<{ zone: 1 | 2 | 3; pos: THREE.Vector3; vault?: VaultSpawn }> = [
       ...spawnsZ1.map((pos) => ({ zone: 1 as const, pos })),
       ...spawnsZ2.map((pos) => ({ zone: 2 as const, pos })),
       ...spawnsZ3.map((pos) => ({ zone: 3 as const, pos })),
+      ...vaultSpawns.map((v) => ({ zone: v.zone, pos: v.pos, vault: v })),
     ];
 
     if (allSpawns.length === 0) return;
@@ -198,6 +256,7 @@ export class LootSpawner {
         isTutorialTarget: false,
         relic: null,
         mutation: 'normal',
+        vault: item.vault ? { courseId: item.vault.courseId, rarities: item.vault.rarities } : undefined,
       };
       this.spawnIntoSlot(slot, false);
       this.slots.push(slot);
@@ -257,6 +316,7 @@ export class LootSpawner {
       get relic() { return s.relic; },
       get mutation() { return s.mutation; },
       get isTutorialTarget() { return s.isTutorialTarget; },
+      get vaultId() { return s.vault?.courseId; },
     }));
   }
 
@@ -272,6 +332,23 @@ export class LootSpawner {
   tryPickupSlot(index: number): boolean {
     if (!this.isSlotStealable(index)) return false;
     this.pickupSlot(this.slots[index]!, this.lastOnZone3HighLoot);
+    return true;
+  }
+
+  /**
+   * V4 D2: put a cage relic back (the player fell or was zapped in the vault
+   * while carrying it). Returns false if the cage already restocked.
+   */
+  returnToVault(courseId: string, loot: HeldLoot): boolean {
+    const slot = this.slots.find((s) => s.vault?.courseId === courseId);
+    const relic = RELIC_BY_ID[loot.relicId];
+    if (!slot || !relic || slot.active) return false;
+    slot.relic = relic;
+    slot.mutation = loot.mutation;
+    slot.active = true;
+    slot.respawnTimer = 0;
+    this.slotColorsDirty = true;
+    this.syncVisuals();
     return true;
   }
 
@@ -320,6 +397,22 @@ export class LootSpawner {
   }
 
   triggerRaritySpawnWave(): void {
+    // V4 D2: the rare-relic wave refills the vault cages with their best rarity.
+    const cages = this.slots.filter((s) => s.vault && s.zone >= 2);
+    if (cages.length > 0) {
+      for (const slot of cages) {
+        const v = slot.vault!;
+        const relic = rollVaultRelic(v.rarities, Math.random, 3);
+        slot.relic = relic;
+        slot.mutation = rollMutation(Math.random, this.store.goldenHourRemaining > 0 ? 2.0 : 1.0);
+        slot.active = true;
+        slot.respawnTimer = 0;
+        this.slotColorsDirty = true;
+        this.bus.emit('RARE_LOOT_SPAWNED', { relicName: relic.name, rarity: relic.rarity, zone: slot.zone });
+      }
+      this.syncVisuals();
+      return;
+    }
     const candidates = this.slots.filter((s) => s.zone >= 2 && !s.isTutorialTarget);
     if (candidates.length === 0) return;
 
@@ -416,7 +509,7 @@ export class LootSpawner {
         continue;
       }
 
-      if (!slot.isTutorialTarget) {
+      if (!slot.isTutorialTarget && !slot.vault) {
         slot.despawnTimer -= dt;
         if (slot.despawnTimer <= 0) {
           this.spawnIntoSlot(slot, true);
@@ -442,7 +535,9 @@ export class LootSpawner {
   private spawnIntoSlot(slot: SpawnSlot, emitRareToast: boolean): void {
     const specialOddsMult = this.store.goldenHourRemaining > 0 ? 2.0 : 1.0;
     const distFromHub = Math.hypot(slot.position.x, slot.position.z - 12);
-    const relic = rollRelicNightAware(slot.zone, distFromHub, this.nightBoost);
+    const relic = slot.vault
+      ? rollVaultRelic(slot.vault.rarities, Math.random, this.nightBoost >= 0.5 ? 2 : 1)
+      : rollStreetRelic(slot.zone, distFromHub, this.nightBoost);
     const mutation = rollMutation(Math.random, specialOddsMult);
     slot.relic = relic;
     slot.mutation = mutation;
@@ -472,6 +567,7 @@ export class LootSpawner {
       weight: slot.relic.weight,
       effectiveCashPerSec,
       meshName: slot.relic.meshName,
+      ...(slot.vault ? { vaultId: slot.vault.courseId } : {}),
     };
 
     this.store.recordDiscoveredRelic(held.relicId, held.mutation);
@@ -480,7 +576,7 @@ export class LootSpawner {
 
     slot.active = false;
     slot.isTutorialTarget = false;
-    slot.respawnTimer = RESPAWN_BY_ZONE[slot.zone];
+    slot.respawnTimer = slot.vault ? VAULT_RESPAWN_BY_ZONE[slot.zone] : RESPAWN_BY_ZONE[slot.zone];
     this.slotColorsDirty = true;
 
     const mutLabel = slot.mutation !== 'normal' ? `${MUTATIONS[slot.mutation].label.toUpperCase()} ` : '';

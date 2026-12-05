@@ -10,6 +10,8 @@ export interface HeldLoot {
   weight: number;
   effectiveCashPerSec: number;
   meshName: string;
+  /** V4 D2: set when the relic came out of a parkour vault cage. */
+  vaultId?: string;
 }
 
 export interface WorldPoint {
@@ -35,6 +37,8 @@ export interface GameEventMap {
   };
   PLAYER_RESPAWNED: { savedLoot: boolean };
   PAD_PURCHASED: { padId: string; cost: number; position: WorldPoint };
+  /** V4 D1: a Vault-House room tier was bought. */
+  HOUSE_TIER_PURCHASED: { floor: number; room: number; tier: number; cost: number; vaultLevel: number; newFloor: boolean };
   REBIRTH_TRIGGERED: { newRebirths: number; newMultiplier: number };
   GOLDEN_HOUR_CHANGED: { active: boolean; remainingSeconds: number };
   QUEST_UPDATED: { claimableCount: number };

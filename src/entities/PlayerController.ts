@@ -58,6 +58,18 @@ export function stepHorizontalVelocity(
   return [vx + dx * scale, vz + dz * scale];
 }
 
+/** V4 D2: movement rules while inside a parkour course volume. */
+export interface CourseRules {
+  /** Horizontal air speed cap (m/s): speed upgrades don't shrink the gaps. */
+  airCap: number;
+  /** Ground speed multiplier (narrow beams). */
+  groundMult: number;
+}
+
+/** Auto-mantle: grab a ledge whose top is this far above the feet (near the apex). */
+export const MANTLE_UP = 0.7;
+const MANTLE_SEC = 0.22;
+
 export function simulateJumpArc(holdJump: boolean, dt = 1 / 60): { peakHeight: number; airTime: number } {
   let y = 0;
   let vy = JUMP_VELOCITY;
@@ -202,6 +214,9 @@ export class PlayerController {
 
   private petSpeedBonusProvider: () => number = () => 0;
   private petJumpBonusProvider: () => number = () => 0;
+  /** V4 D2: course rules (null = normal movement). */
+  private courseRulesProvider: () => CourseRules | null = () => null;
+  private mantle: { fromX: number; fromY: number; fromZ: number; toX: number; toY: number; toZ: number; t: number } | null = null;
   private petCarryBonusProvider: () => number = () => 0;
   private speedLevelProvider: () => number = () => this.store.state.speedLevel ?? 0;
 
@@ -240,6 +255,29 @@ export class PlayerController {
 
   setPetSpeedBonusProvider(fn: () => number): void {
     this.petSpeedBonusProvider = fn;
+  }
+
+  setCourseRulesProvider(fn: () => CourseRules | null): void {
+    this.courseRulesProvider = fn;
+  }
+
+  /** V4 D2: instant move (checkpoint respawn). Clears velocity and any mantle. */
+  teleportTo(x: number, y: number, z: number, yaw?: number): void {
+    this.position.set(x, y, z);
+    this.prevPosition.set(x, y, z);
+    this.group.position.set(x, y, z);
+    this.velocity.set(0, 0, 0);
+    this.mantle = null;
+    this.grappling = false;
+    this.launched = false;
+    this.grounded = false;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.6);
+    this.spawnPopTimer = 0.32;
+    if (yaw !== undefined) this.yaw = yaw;
+  }
+
+  isMantling(): boolean {
+    return this.mantle !== null;
   }
 
   setPetJumpBonusProvider(fn: () => number): void {
@@ -556,6 +594,10 @@ export class PlayerController {
     }
   }
 
+  getDashBoost(): number {
+    return this.dashSpeedBoost;
+  }
+
   setDashBoost(multiplier: number): void {
     this.dashSpeedBoost = multiplier;
   }
@@ -652,6 +694,45 @@ export class PlayerController {
     return dropped;
   }
 
+  /** Find a ledge the capsule is pressing into whose top is within reach; start the pull-up. */
+  private tryStartMantle(colliders: readonly AABB[], dirX: number, dirZ: number): void {
+    const r = 0.42;
+    const feet = this.position.y;
+    let best: AABB | null = null;
+    let bestD = Infinity;
+    for (const b of colliders) {
+      if (b.enabled === false) continue;
+      const top = b.maxY - feet;
+      if (top <= 0.2 || top > MANTLE_UP) continue;
+      const cx = Math.max(b.minX, Math.min(this.position.x, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(this.position.z, b.maxZ));
+      const dx = cx - this.position.x;
+      const dz = cz - this.position.z;
+      const d = Math.hypot(dx, dz);
+      if (d > r + 0.08) continue;
+      if (d > 1e-4 && (dx * dirX + dz * dirZ) / d < 0.35) continue; // must face the ledge
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    if (!best) return;
+    // Land a bit inside the ledge along the move direction.
+    const tx = Math.max(best.minX + r * 0.6, Math.min(this.position.x + dirX * (r + 0.35), best.maxX - r * 0.6));
+    const tz = Math.max(best.minZ + r * 0.6, Math.min(this.position.z + dirZ * (r + 0.35), best.maxZ - r * 0.6));
+    const ty = best.maxY + 0.01;
+    // Clearance: nothing overlapping the standing capsule on top.
+    for (const b of colliders) {
+      if (b === best || b.enabled === false) continue;
+      if (b.maxY <= ty + 0.02 || b.minY >= ty + 1.7) continue;
+      if (tx + r <= b.minX || tx - r >= b.maxX || tz + r <= b.minZ || tz - r >= b.maxZ) continue;
+      return;
+    }
+    this.mantle = { fromX: this.position.x, fromY: this.position.y, fromZ: this.position.z, toX: tx, toY: ty, toZ: tz, t: 0 };
+    this.velocity.set(0, 0, 0);
+    this.bus.emit('PARTICLE_BURST', { color: 0xe2e8f0, count: 4, position: { x: tx, y: ty + 0.05, z: tz } });
+  }
+
   completeRespawn(savedLoot = false): void {
     this.respawning = false;
     this.respawnTimer = 0;
@@ -662,6 +743,7 @@ export class PlayerController {
     this.position.copy(this.spawnPoint);
     this.prevPosition.copy(this.spawnPoint);
     this.velocity.set(0, 0, 0);
+    this.mantle = null;
     this.launched = false;
     this.visualRig.scale.set(1, 1, 1);
     this.group.position.copy(this.position);
@@ -701,6 +783,24 @@ export class PlayerController {
       this.triggerEmote();
     }
 
+    // V4 D2: auto-mantle pull-up overrides physics for ~0.2 s
+    if (this.mantle) {
+      const m = this.mantle;
+      m.t = Math.min(1, m.t + dt / MANTLE_SEC);
+      const up = Math.min(1, m.t / 0.6); // rise first, then roll forward
+      const fwd = m.t < 0.4 ? 0 : (m.t - 0.4) / 0.6;
+      this.position.set(m.fromX + (m.toX - m.fromX) * fwd, m.fromY + (m.toY - m.fromY) * (1 - (1 - up) * (1 - up)), m.fromZ + (m.toZ - m.fromZ) * fwd);
+      this.velocity.set(0, 0, 0);
+      if (m.t >= 1) {
+        this.mantle = null;
+        this.grounded = true;
+        this.squashY = 0.92;
+      }
+      this.group.position.copy(this.position);
+      this.updateVisuals(dt, 0);
+      return;
+    }
+
     // Grapple flight overrides standard physics briefly
     if (this.grappling) {
       this.grappleElapsed += dt;
@@ -736,9 +836,11 @@ export class PlayerController {
     const carryUpgrade = Math.min(0.85, getCarryUpgradeFromPads(this.store.state.unlockedPads) + this.petCarryBonusProvider());
     const petSpeedBonus = this.petSpeedBonusProvider();
     const speedLevel = this.speedLevelProvider();
+    const course = this.courseRulesProvider();
     const maxSpeed =
       computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade, speedLevel) *
-      this.dashSpeedBoost;
+      this.dashSpeedBoost *
+      (course && this.grounded ? course.groundMult : 1);
     this.lastMaxSpeed = maxSpeed;
 
     // Transform input relative to camera yaw
@@ -789,7 +891,8 @@ export class PlayerController {
 
     // Execute buffered/coyote jump (boosted by Cyber Falcon)
     if (!stunned && this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
-      const jumpMult = 1 + Math.min(0.35, this.petJumpBonusProvider());
+      // Courses use the locked jump (validator metrics): no pet jump bonus inside.
+      const jumpMult = course ? 1 : 1 + Math.min(0.35, this.petJumpBonusProvider());
       this.velocity.y = JUMP_VELOCITY * jumpMult;
       this.grounded = false;
       this.coyoteTimer = 0;
@@ -813,6 +916,17 @@ export class PlayerController {
     }
     this.velocity.y -= GRAVITY * gravityMult * dt;
     this.velocity.y = Math.max(-MAX_FALL_SPEED, this.velocity.y);
+
+    // V4 D2: inside a course, horizontal air speed is capped so speed upgrades
+    // help reach/escape vaults but never shrink their gaps.
+    if (course && !this.grounded) {
+      const hs = Math.hypot(this.velocity.x, this.velocity.z);
+      if (hs > course.airCap) {
+        const k = course.airCap / hs;
+        this.velocity.x *= k;
+        this.velocity.z *= k;
+      }
+    }
 
     // Integrate & resolve AABB collisions
     const startX = this.position.x;
@@ -856,6 +970,11 @@ export class PlayerController {
     }
     if (result.hitCeiling && this.velocity.y > 0) {
       this.velocity.y = 0;
+    }
+
+    // V4 D2: auto-mantle — pressing into a ledge near the top of a jump pulls up onto it.
+    if (!this.grounded && result.hitWall && this.velocity.y < 4 && inputLen > 0.3 && !stunned) {
+      this.tryStartMantle(colliders, moveWorldX / inputLen, moveWorldZ / inputLen);
     }
 
     // Fall out-of-bounds recovery

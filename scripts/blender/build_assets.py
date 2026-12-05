@@ -1022,10 +1022,10 @@ def build_wall(name, pos, size, merlons=False):
         p = (local_long, y, local_short) if along_x else (local_short, y, local_long)
         return part_box(name + "_" + tag, p, dims(dl, dy, ds), swatch, MAT, bevel=bevel, yaw=yaw)
 
-    parts.append(put("core", 0, -sy * 0.04, 0, core_long, sy * 0.72, core_short, wall_main, 0.05))
-    parts.append(put("plinth", 0, -sy * 0.43, 0, long, sy * 0.14, short, SLATE_MID if "_z3_" not in name else wall_main, 0.035))
+    parts.append(put("core", 0, -sy * 0.04, 0, core_long, sy * 0.72, core_short, wall_main, 0.0))
+    parts.append(put("plinth", 0, -sy * 0.43, 0, long, sy * 0.14, short, SLATE_MID if "_z3_" not in name else wall_main, 0.0))
     parts.append(put("plinth_cap", 0, -sy * 0.34, 0, long * 0.97, sy * 0.04, short * 0.97, accent, 0.0))
-    parts.append(put("cornice", 0, sy * 0.41, 0, long, sy * 0.08, short, wall_trim, 0.035))
+    parts.append(put("cornice", 0, sy * 0.41, 0, long, sy * 0.08, short, wall_trim, 0.0))
     parts.append(put("cornice_trim", 0, sy * 0.475, 0, long * 0.985, sy * 0.05, short * 1.0, accent, 0.0))
 
     offsets = []
@@ -1033,14 +1033,14 @@ def build_wall(name, pos, size, merlons=False):
         t = i / count
         offsets.append(-(long - rib_t) * 0.5 + t * (long - rib_t))
     for i, lo in enumerate(offsets):
-        parts.append(put(f"rib_{i}", lo, -sy * 0.03, 0, rib_t, sy * 0.76, short, wall_trim, 0.025))
+        parts.append(put(f"rib_{i}", lo, -sy * 0.03, 0, rib_t, sy * 0.76, short, wall_trim, 0.0))
 
     span = long - rib_t * 2
     bay = span / count
     panel_w = max(0.25, bay * 0.70)
     for i in range(count):
         lo = offsets[i] + rib_t * 0.5 + bay * 0.5
-        parts.append(put(f"panel_a_{i}", lo, sy * 0.04, 0, panel_w, sy * 0.40, short * 0.80, wall_main if i % 2 == 0 else wall_trim, 0.03))
+        parts.append(put(f"panel_a_{i}", lo, sy * 0.04, 0, panel_w, sy * 0.40, short * 0.80, wall_main if i % 2 == 0 else wall_trim, 0.0))
         parts.append(put(f"lite_{i}", lo, sy * 0.28, 0, panel_w * 0.46, sy * 0.035, short * 0.91, accent, 0.0))
     parts.append(put("shadow", 0, -sy * 0.235, 0, long * 0.94, sy * 0.14, short * 0.86, wall_main, 0.02))
 
@@ -1996,9 +1996,13 @@ ARENA_CONTRACT = [
     # The Lobby / Z1 (50x36: X -110..-60, Z 2..38)
     ('col_wall_z1_floor', [-85, -0.5, 20], {'zone': 'z1'}, [50, 1, 36]),
     ('col_wall_z1_west', [-109.5, 2, 20], {'zone': 'z1'}, [1, 4, 36]),
-    ('col_wall_z1_south', [-84.5, 2, 37.5], {'zone': 'z1'}, [49, 4, 1]),
+    # V4 K1: 4 m door at x -102..-98 into the Z1 Clocktower Vault (courseConfig z1v1).
+    ('col_wall_z1_south', [-79.0, 2, 37.5], {'zone': 'z1'}, [38, 4, 1]),
+    ('col_wall_z1_south_w', [-105.5, 2, 37.5], {'zone': 'z1'}, [7, 4, 1]),
     ('col_wall_z1_east_n', [-60.5, 2, 9.5], {'zone': 'z1'}, [1, 4, 13]),
-    ('col_wall_z1_east_s', [-60.5, 2, 30.5], {'zone': 'z1'}, [1, 4, 13]),
+    # V4 AG-8: 4 m door at z 26..30 into Z1 Foundry Climb vault (courseConfig z1v2).
+    ('col_wall_z1_east_s', [-60.5, 2, 25.0], {'zone': 'z1'}, [1, 4, 2]),
+    ('col_wall_z1_east_s2', [-60.5, 2, 33.5], {'zone': 'z1'}, [1, 4, 7]),
     ('col_wall_z1_north_w', [-95.5, 2, 2.5], {'zone': 'z1'}, [27, 4, 1]),
     ('col_wall_z1_north_e', [-67, 2, 2.5], {'zone': 'z1'}, [14, 4, 1]),
     ('col_wall_z1_pillar_1', [-72, 1.5, 12], {'zone': 'z1'}, [2.2, 3, 2.2]),
@@ -2010,8 +2014,12 @@ ARENA_CONTRACT = [
     ('col_wall_z2_floor', [-64, -0.5, -36], {'zone': 'z2'}, [56, 1, 40]),
     ('col_wall_z2_west', [-91.5, 2.2, -36], {'zone': 'z2'}, [1, 4.4, 40]),
     ('col_wall_z2_north', [-63.5, 2.2, -55.5], {'zone': 'z2'}, [55, 4.4, 1]),
-    ('col_wall_z2_south_w', [-86.5, 2.2, -16.5], {'zone': 'z2'}, [9, 4.4, 1]),
-    ('col_wall_z2_south_e', [-55, 2.2, -16.5], {'zone': 'z2'}, [38, 4.4, 1]),
+    # V4 AG-8: 4 m door at x -88.5..-84.5 into Z2 Pendulum Vault (courseConfig z2v2).
+    ('col_wall_z2_south_w', [-89.75, 2.2, -16.5], {'zone': 'z2'}, [2.5, 4.4, 1]),
+    ('col_wall_z2_south_w2', [-83.25, 2.2, -16.5], {'zone': 'z2'}, [2.5, 4.4, 1]),
+    # V4 K1: 4 m door at x -64..-60 into the Z2 Crane Yard Vault (courseConfig z2v1).
+    ('col_wall_z2_south_e', [-48.0, 2.2, -16.5], {'zone': 'z2'}, [24, 4.4, 1]),
+    ('col_wall_z2_south_m', [-69.0, 2.2, -16.5], {'zone': 'z2'}, [10, 4.4, 1]),
     ('col_wall_z2_east_n', [-36.5, 2.2, -40], {'zone': 'z2'}, [1, 4.4, 30]),
     ('col_wall_z2_catwalk', [-56, 2.75, -38], {'zone': 'z2'}, [6.5, 0.5, 13]),
     *[
@@ -2025,9 +2033,13 @@ ARENA_CONTRACT = [
     ('col_wall_z3_floor', [0, -0.5, -52], {'zone': 'z3'}, [60, 1, 44]),
     ('col_wall_z3_north', [0, 2.5, -73.5], {'zone': 'z3'}, [60, 5, 1]),
     ('col_wall_z3_west', [-29.5, 2.5, -52], {'zone': 'z3'}, [1, 5, 42]),
-    ('col_wall_z3_east', [29.5, 2.5, -52], {'zone': 'z3'}, [1, 5, 42]),
+    # V4 AG-8: 4 m door at z -48..-44 into Z3 Citadel Spire vault (courseConfig z3v2).
+    ('col_wall_z3_east', [29.5, 2.5, -60.5], {'zone': 'z3'}, [1, 5, 25]),
+    ('col_wall_z3_east2', [29.5, 2.5, -37.5], {'zone': 'z3'}, [1, 5, 13]),
     ('col_wall_z3_south_w', [-17, 2.5, -30.5], {'zone': 'z3'}, [26, 5, 1]),
-    ('col_wall_z3_south_e', [17, 2.5, -30.5], {'zone': 'z3'}, [26, 5, 1]),
+    # V4 K1: 4 m door at x 18..22 into the Z3 Beacon Vault (courseConfig z3v1).
+    ('col_wall_z3_south_e', [26.0, 2.5, -30.5], {'zone': 'z3'}, [8, 5, 1]),
+    ('col_wall_z3_south_m', [11.0, 2.5, -30.5], {'zone': 'z3'}, [14, 5, 1]),
     ('col_wall_z3_dais', [0, 0.25, -54], {'zone': 'z3'}, [10, 0.5, 10]),
     ('col_wall_z3_pillar_1', [-14, 2.2, -43], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
     ('col_wall_z3_pillar_2', [14, 2.2, -43], {'zone': 'z3'}, [2.6, 4.4, 2.6]),
@@ -2329,6 +2341,35 @@ def build_map_dressing():
         part_box("z3_bullion_e_top", (7.8, 1.10, -54.0), (0.85, 0.36, 0.75), GOLD, MAT, bevel=0.0),
     ]
     mesh_node("deco_z3_biome", (0, 0, 0), z3_biome, {"zone": "z3"})
+
+    # 9. V4 AG-4: Street edge props & zone identity crates/lamps/trees (0 extra draw calls; < 600 tris)
+    hub_street = []
+    for idx, (lx, lz) in enumerate(((-30, 8), (30, 8), (-30, 32), (30, 32))):
+        hub_street.append(part_box(f"lamp_post_{idx}", (lx, 1.6, lz), (0.24, 3.2, 0.24), SLATE_DARK, MAT, bevel=0.0))
+        hub_street.append(part_box(f"lamp_head_{idx}", (lx, 3.3, lz), (0.55, 0.32, 0.55), GOLD2, MAT, bevel=0.0))
+    for idx, (tx, tz) in enumerate(((-38, 16), (-38, 44), (38, 4), (38, 48))):
+        hub_street.append(part_box(f"tree_trunk_{idx}", (tx, 0.75, tz), (0.45, 1.5, 0.45), WOOD_DARK, MAT, bevel=0.0))
+        hub_street.append(part_box(f"tree_crown_{idx}", (tx, 2.10, tz), (1.7, 1.6, 1.7), GREEN2, MAT, bevel=0.0))
+    mesh_node("deco_v4_street_hub", (0, 0, 0), hub_street, {"zone": "hub"})
+
+    # Z1 warm brick/orange street crates & banners, Z2 industrial teal bollards, Z3 dark marble & gold urns
+    z1_street = []
+    for idx, (cx, cz) in enumerate(((-74, 6), (-98, 18), (-82, 34), (-64, 18))):
+        z1_street.append(part_box(f"z1_crate_{idx}", (cx, 0.48, cz), (0.96, 0.96, 0.96), RUST, MAT, bevel=0.0))
+        z1_street.append(part_box(f"z1_lid_{idx}", (cx, 1.02, cz), (1.06, 0.14, 1.06), ORANGE, MAT, bevel=0.0))
+    mesh_node("deco_v4_street_z1", (0, 0, 0), z1_street, {"zone": "z1"})
+
+    z2_street = []
+    for idx, (bx, bz) in enumerate(((-86, -22), (-74, -42), (-46, -22), (-42, -46))):
+        z2_street.append(part_box(f"z2_bollard_{idx}", (bx, 0.55, bz), (0.56, 1.1, 0.56), TEAL, MAT, bevel=0.0))
+        z2_street.append(part_box(f"z2_cap_{idx}", (bx, 1.16, bz), (0.64, 0.14, 0.64), CYAN, MAT, bevel=0.0))
+    mesh_node("deco_v4_street_z2", (0, 0, 0), z2_street, {"zone": "z2"})
+
+    z3_street = []
+    for idx, (ux, uz) in enumerate(((-22, -36), (22, -36), (-22, -66), (22, -66))):
+        z3_street.append(part_box(f"z3_urn_{idx}", (ux, 0.55, uz), (0.78, 1.1, 0.78), Z3_WALL, MAT, bevel=0.0))
+        z3_street.append(part_box(f"z3_urn_gold_{idx}", (ux, 1.18, uz), (0.90, 0.18, 0.90), GOLD2, MAT, bevel=0.0))
+    mesh_node("deco_v4_street_z3", (0, 0, 0), z3_street, {"zone": "z3"})
 
 
 def arena_main():
@@ -3583,6 +3624,18 @@ def main():
         pets_main()
     if "guards" in targets:
         guards_main()
+    if "house" in targets:
+        blender_dir = str(Path(__file__).resolve().parent)
+        if blender_dir not in sys.path:
+            sys.path.insert(0, blender_dir)
+        import v4_house
+        v4_house.house_main()
+    if "vaults" in targets:
+        blender_dir = str(Path(__file__).resolve().parent)
+        if blender_dir not in sys.path:
+            sys.path.insert(0, blender_dir)
+        import v4_vaults
+        v4_vaults.vaults_main()
     print(f"[assets] regenerated: {sorted(targets)}")
 
 

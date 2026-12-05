@@ -197,8 +197,10 @@ export function isPadAvailable(padId: string, unlockedPads: readonly string[]): 
 }
 
 export function getNextRebirthCost(rebirths: number): number {
-  // 1.6M, 12.8M, 102M … — first rebirth ≈ 50 min; later cycles stretch (Zone 3 + multiplier snowball).
-  return Math.round(1_600_000 * Math.pow(8, rebirths));
+  // 1.6M, 6.4M, 25.6M … (V4: ×4 per rebirth, was ×8). First rebirth ≈ 50 min.
+  // ×8 left 5–7 h with nothing to buy after the 4th rebirth (EconomySim, V4 D1);
+  // the permanent Vault-House now carries the long tail between rebirths.
+  return Math.round(1_600_000 * Math.pow(4, rebirths));
 }
 
 export function getRebirthMultiplier(rebirths: number): number {

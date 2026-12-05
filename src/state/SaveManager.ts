@@ -20,7 +20,7 @@ export interface CloudStorageAdapter {
 const SAVE_STORAGE_KEY = 'steal_dash_vault_tycoon_save_v1';
 const AUTO_SAVE_INTERVAL_MS = 30_000;
 
-export const CURRENT_SAVE_VERSION = 6;
+export const CURRENT_SAVE_VERSION = 7;
 
 function migrateQuests(rawQuests: unknown): QuestSaveState {
   const defaults = createDefaultSaveData().quests;
@@ -89,6 +89,17 @@ function migrateCosmetics(rawCosmetics: unknown): CosmeticSaveState {
   };
 }
 
+function sanitizeHouse(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^f\d+_r[0-3]$/.test(k) || typeof v !== 'number' || !Number.isFinite(v)) continue;
+    const tier = Math.max(0, Math.min(5, Math.floor(v)));
+    if (tier > 0) out[k] = tier;
+  }
+  return out;
+}
+
 export function sanitizeSaveData(raw: unknown): PlayerSaveData {
   const defaults = createDefaultSaveData();
   if (!raw || typeof raw !== 'object') return defaults;
@@ -150,6 +161,8 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
       typeof obj.speedLevel === 'number' && Number.isFinite(obj.speedLevel)
         ? Math.max(0, Math.min(MAX_SPEED_LEVEL, Math.floor(obj.speedLevel)))
         : 0,
+    dashCharges:
+      typeof obj.dashCharges === 'number' && Number.isFinite(obj.dashCharges) ? Math.max(0, Math.min(3, Math.floor(obj.dashCharges))) : 0,
     plotStage:
       typeof obj.plotStage === 'number' && Number.isFinite(obj.plotStage)
         ? Math.max(0, Math.min(3, Math.floor(obj.plotStage)))
@@ -196,6 +209,8 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
             slots: obj.blackMarket.slots.filter((s) => Boolean(s && typeof s.label === 'string')),
           }
         : defaults.blackMarket,
+    // V4 D1 (v7): permanent Vault-House tiers. Older saves start with an empty house.
+    house: sanitizeHouse(obj.house),
     incubators: Array.isArray(obj.incubators)
       ? obj.incubators.filter((i) => Boolean(i && typeof i.uid === 'string' && typeof i.readyAt === 'number'))
       : [],

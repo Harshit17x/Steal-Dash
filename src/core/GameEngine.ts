@@ -294,6 +294,9 @@ export class GameEngine {
   private dashFovTimer = 0;
   private slowMoScale = 1.0;
   private slowMoTimer = 0;
+  private pullBackTimer = 0;
+  private pullBackDuration = 1.5;
+  private pullBackExtra = 0;
   private reduceFlashing = false;
   private goldenHourActive = false;
 
@@ -324,8 +327,8 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(
       56,
       Math.max(1, window.innerWidth) / Math.max(1, window.innerHeight),
-      0.5,
-      180
+      0.15,
+      220
     );
 
     this.renderer = new THREE.WebGLRenderer({
@@ -498,6 +501,11 @@ export class GameEngine {
     }
   }
 
+  /** Current follow distance (shrinks when a wall is behind the player). */
+  getCameraFollowDistance(): number {
+    return this.currentCamDistance;
+  }
+
   setStaticColliders(colliders: readonly AABB[]): void {
     this.staticColliders = colliders;
   }
@@ -560,6 +568,13 @@ export class GameEngine {
   triggerDashFovKick(extraDeg = 4, duration = 1.5): void {
     this.dashFovTimer = Math.max(this.dashFovTimer, duration);
     void extraDeg;
+  }
+
+  /** Smooth temporary camera pull-back (e.g. 1.5 s floor-built celebration). */
+  triggerCameraPullBack(durationSec = 1.5, extraDistance = 5.5): void {
+    this.pullBackDuration = Math.max(0.2, durationSec);
+    this.pullBackTimer = this.pullBackDuration;
+    this.pullBackExtra = Math.max(0, extraDistance);
   }
 
   triggerSlowMo(scale = 0.4, duration = 0.15): void {
@@ -954,7 +969,8 @@ export class GameEngine {
       const d = this.cloudDummy;
       for (let i = 0; i < islandCount; i++) {
         const angle = (i / islandCount) * Math.PI * 2 + 0.18;
-        const dist = 82 + (i % 3) * 14;
+        // Ring sits well outside the V4 playfield (vaults reach |x| ≈ 110).
+        const dist = 140 + (i % 3) * 12;
         const ix = Math.cos(angle) * dist;
         const iz = Math.sin(angle) * dist - 14;
         const iy = -7 + (i % 4) * 3.5;
@@ -1034,11 +1050,18 @@ export class GameEngine {
 
     const lookPos = this.lookPosTmp.copy(this.camLookSmooth).add(this.camLookAheadSmooth);
 
+    let desiredDist = this.camDistance;
+    if (this.pullBackTimer > 0 && !this.titleMode) {
+      this.pullBackTimer = Math.max(0, this.pullBackTimer - dt);
+      const t = 1 - this.pullBackTimer / this.pullBackDuration;
+      desiredDist += this.pullBackExtra * Math.sin(t * Math.PI);
+    }
+
     const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
     const dirY = Math.sin(this.camPitch);
     const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
 
-    let safeDistance = this.camDistance;
+    let safeDistance = desiredDist;
     if (!this.titleMode && this.staticColliders.length > 0) {
       const hitDist = raycastCollidersDistance(
         lookPos.x,
@@ -1047,18 +1070,20 @@ export class GameEngine {
         dirX,
         dirY,
         dirZ,
-        this.camDistance,
+        desiredDist,
         this.staticColliders
       );
-      if (hitDist < this.camDistance) {
-        safeDistance = Math.max(2.0, hitDist - 0.3);
+      if (hitDist < desiredDist) {
+        // Hug the obstacle instead of clamping to 2 m (which pushed the camera
+        // through walls / lobby buildings when the player stood next to them).
+        safeDistance = Math.max(0.25, hitDist - 0.35);
       }
     }
 
     if (safeDistance < this.currentCamDistance) {
       this.currentCamDistance = safeDistance;
     } else if (safeDistance > this.currentCamDistance) {
-      const recoverRate = Math.max(4.0, (this.camDistance - 2.0) / 0.25);
+      const recoverRate = Math.max(4.0, (desiredDist - 0.25) / 0.25);
       this.currentCamDistance = Math.min(safeDistance, this.currentCamDistance + recoverRate * dt);
     }
 

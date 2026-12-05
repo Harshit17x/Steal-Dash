@@ -31,10 +31,30 @@ import {
 } from '../data/petConfig';
 import { getNextRebirthCost, getRebirthMultiplier } from '../data/tycoonConfig';
 import {
+  floorComplete,
+  floorDef,
+  houseBonuses,
+  isFloorUnlocked,
+  MAX_TIER,
+  MILESTONE_EVERY,
+  MILESTONE_INCOME,
+  NAMED_FLOORS,
+  roomTierCost,
+  roomTierEffect,
+  TIER_NAMES,
+  tierOf,
+  topFloor,
+  vaultLevel,
+  type HouseTiers,
+  type RoomEffectKind,
+} from '../data/baseTierConfig';
+import {
   getDisplayedSpeed,
   getRealSpeedMultiplier,
   getSpeedUpgradeCost,
   MAX_SPEED_LEVEL,
+  MAX_DASH_CHARGES,
+  getDashChargeCost,
 } from '../data/speedConfig';
 import type { LeaderboardEntry } from '../entities/LobbyBotManager';
 import type { AdManager } from '../sdk/AdManager';
@@ -87,8 +107,33 @@ export interface SettingsExtraHandlers {
   onToggleInvertY?: () => void;
 }
 
+/** No-ads launch: boost prices in coins and the incubator skip in diamonds. */
+export const BOOST_COIN_COST = { cash: 60, vip: 90 } as const;
+export const INCUBATOR_SKIP_DIAMONDS = 3;
+
+export interface HouseShopOptions {
+  house?: HouseTiers;
+  getHouse?: () => HouseTiers;
+  onBuyRoom: (floor: number, room: number) => boolean | { ok: boolean } | Promise<boolean | { ok: boolean }>;
+  initialFloor?: number;
+  focusRoom?: number;
+  onCelebrateFloor?: (floor: number) => void;
+}
+
+/** Trigger the AG-2 1.5 s camera pull-back + confetti burst when a house floor completes. */
+export function triggerHouseFloorCelebration(opts: {
+  confetti?: { burst: (x: number, y: number, z: number, count?: number, power?: number) => void };
+  cameraPullBack?: (durationSec?: number, extraDistance?: number) => void;
+  origin?: { x: number; y: number; z: number };
+}): void {
+  opts.cameraPullBack?.(1.5, 5.5);
+  const p = opts.origin ?? { x: 0, y: 1.5, z: 0 };
+  opts.confetti?.burst(p.x, p.y, p.z, 85, 1.15);
+}
+
 export interface MoreMenuActions {
   onOpenShop: () => void;
+  onOpenHouse?: () => void;
   onOpenShoes: () => void;
   onOpenAuras?: () => void;
   onOpenQuests: () => void;
@@ -125,6 +170,7 @@ const HEADER_ART: Record<string, IconName> = {
   save_loot: 'ill-inventory',
   aura_shop: 'ill-aura-shop',
   shoe_shop: 'ill-shoe-shop',
+  house_shop: 'ill-vault-house',
   settings: 'ill-settings',
   more_menu: 'ill-inventory',
 };
@@ -430,9 +476,11 @@ export class ModalManager {
             const cashBoostBtn = document.createElement('button');
             cashBoostBtn.type = 'button';
             cashBoostBtn.className = 'sd-btn sd-btn--gold sd-btn--sm sd-btn--wide';
-            cashBoostBtn.append(createIcon('bolt'), document.createTextNode('Watch Ad (2× Cash)'));
+            const ads = this.adManager.adsEnabled;
+            cashBoostBtn.append(createIcon(ads ? 'bolt' : 'coin'), document.createTextNode(ads ? 'Watch Ad (2× Cash)' : `Buy · ${BOOST_COIN_COST.cash} Coins`));
             cashBoostBtn.onclick = async () => {
-              const ok = await this.adManager.showRewarded('shop_2x_cash');
+              const ok = ads ? await this.adManager.showRewarded('shop_2x_cash') : this.store.spendCoins(BOOST_COIN_COST.cash);
+              if (!ok && !ads) this.triggerInsufficientShake(cashBoostBtn, `Need ${BOOST_COIN_COST.cash - this.store.state.coins} more coins!`);
               if (ok) {
                 this.economy.activate2xCashBoost(180);
                 this.close();
@@ -454,9 +502,10 @@ export class ModalManager {
             const vipBtn = document.createElement('button');
             vipBtn.type = 'button';
             vipBtn.className = 'sd-btn sd-btn--purple sd-btn--sm sd-btn--wide';
-            vipBtn.append(createIcon('crown'), document.createTextNode('Watch Ad (VIP Cloak)'));
+            vipBtn.append(createIcon(ads ? 'crown' : 'coin'), document.createTextNode(ads ? 'Watch Ad (VIP Cloak)' : `Buy · ${BOOST_COIN_COST.vip} Coins`));
             vipBtn.onclick = async () => {
-              const ok = await this.adManager.showRewarded('shop_vip_trial');
+              const ok = ads ? await this.adManager.showRewarded('shop_vip_trial') : this.store.spendCoins(BOOST_COIN_COST.vip);
+              if (!ok && !ads) this.triggerInsufficientShake(vipBtn, `Need ${BOOST_COIN_COST.vip - this.store.state.coins} more coins!`);
               if (ok) {
                 this.gadgetSystem?.activateVipTrial('cloak', 180);
                 this.close();
@@ -636,11 +685,14 @@ export class ModalManager {
             incBtn.className = `sd-btn ${ready ? 'sd-btn--cash' : 'sd-btn--purple'} sd-btn--sm`;
             incBtn.textContent = ready
               ? `Claim ${EGG_TIERS[inc.tier].name}!`
-              : `${EGG_TIERS[inc.tier].name}: ${formatCountdownMmSs(remMs)} (Ad Skip)`;
+              : `${EGG_TIERS[inc.tier].name}: ${formatCountdownMmSs(remMs)} (${this.adManager.adsEnabled ? 'Ad Skip' : `Skip · ${INCUBATOR_SKIP_DIAMONDS} 💎`})`;
             incBtn.onclick = async () => {
               if (!ready) {
-                const ok = await this.adManager.showRewarded('incubator_skip');
-                if (!ok) return;
+                const ok = this.adManager.adsEnabled ? await this.adManager.showRewarded('incubator_skip') : this.store.spendDiamonds(INCUBATOR_SKIP_DIAMONDS);
+                if (!ok) {
+                  if (!this.adManager.adsEnabled) this.triggerInsufficientShake(incBtn, `Need ${INCUBATOR_SKIP_DIAMONDS} diamonds!`);
+                  return;
+                }
               }
               this.store.removeIncubatorEgg(inc.uid);
               const rolled = rollPetFromEgg(inc.tier);
@@ -863,15 +915,21 @@ export class ModalManager {
           footer.innerHTML = '';
           const p = document.createElement('p');
           p.className = 'modal-sub';
-          p.textContent = `${egg.name} placed in Incubator! Watch an Ad to hatch immediately or check back later in Pets.`;
+          const ads = this.adManager.adsEnabled;
+          p.textContent = ads
+            ? `${egg.name} placed in Incubator! Watch an Ad to hatch immediately or check back later in Pets.`
+            : `${egg.name} placed in Incubator! Hatch it now for ${INCUBATOR_SKIP_DIAMONDS} diamonds, or check back later in Pets.`;
           body.appendChild(p);
           const skipAdBtn = document.createElement('button');
           skipAdBtn.type = 'button';
           skipAdBtn.className = 'sd-btn sd-btn--purple sd-btn--wide';
-          skipAdBtn.textContent = 'Watch Ad to Hatch Now!';
+          skipAdBtn.textContent = ads ? 'Watch Ad to Hatch Now!' : `Hatch Now · ${INCUBATOR_SKIP_DIAMONDS} 💎`;
           skipAdBtn.onclick = async () => {
-            const ok = await this.adManager.showRewarded('incubator_skip');
-            if (!ok) return;
+            const ok = ads ? await this.adManager.showRewarded('incubator_skip') : this.store.spendDiamonds(INCUBATOR_SKIP_DIAMONDS);
+            if (!ok) {
+              if (!ads) this.triggerInsufficientShake(skipAdBtn, `Need ${INCUBATOR_SKIP_DIAMONDS} diamonds!`);
+              return;
+            }
             const latest = [...this.store.state.incubators].reverse().find((i) => i.tier === tier);
             if (latest) this.store.removeIncubatorEgg(latest.uid);
             const rolled = rollPetFromEgg(tier);
@@ -1267,6 +1325,10 @@ export class ModalManager {
               <div class="modal-tile-meta">${slot.cost} ${slot.currency.toUpperCase()}</div>
             </div>
           `;
+          // SVG art per stock kind (eggs / cosmetics / vouchers / mystery boosts).
+          card.classList.add('has-art');
+          const marketArt: Record<string, IconName> = { egg: 'art-paw', cosmetic: 'art-shirt', voucher: 'art-cash', mystery: 'art-question' };
+          card.prepend(tileArt(marketArt[slot.kind] ?? 'art-market'));
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `sd-btn ${bought ? 'sd-btn--muted' : slot.isLegendary ? 'sd-btn--gold' : 'sd-btn--cash'} sd-btn--sm sd-btn--wide`;
@@ -1414,7 +1476,11 @@ export class ModalManager {
           this.close();
         };
 
-        row.append(claimBtn, doubleBtn);
+        if (this.adManager.adsEnabled) row.append(claimBtn, doubleBtn);
+        else {
+          claimBtn.className = 'sd-btn sd-btn--cash sd-btn--wide';
+          row.append(claimBtn);
+        }
         footer.appendChild(row);
       }
     );
@@ -1595,7 +1661,7 @@ export class ModalManager {
       ${iconHtml('art-shoe', 'modal-item-art')}
       <div class="modal-item-text">
         <div class="item-title">Turbo Sneakers · Lv ${lv}/${MAX_SPEED_LEVEL}</div>
-        <div class="item-meta">Speed Stat: ${curDisplay}${isMax ? ' (MAX)' : ` → ${nextDisplay}`} · Real Move: +${realPct}%${isMax ? '' : ` → +${nextRealPct}%`}</div>
+        <div class="item-meta">Speed ${curDisplay}${isMax ? ' (MAX)' : ` → ${nextDisplay}`} · +${realPct}%${isMax ? '' : ` → +${nextRealPct}%`} move</div>
       </div>
     `;
 
@@ -1625,6 +1691,46 @@ export class ModalManager {
     }
 
     card.appendChild(buyBtn);
+    container.appendChild(card);
+    if (isMax) this.renderDashChargeCard(container, onRefresh);
+  }
+
+  /** V4 D4 late speed sink: Dash charges (Q) once the sneakers are maxed. */
+  private renderDashChargeCard(container: HTMLElement, onRefresh: () => void): void {
+    const owned = this.store.state.dashCharges ?? 0;
+    const full = owned >= MAX_DASH_CHARGES;
+    const cost = getDashChargeCost(owned);
+    const card = document.createElement('div');
+    card.className = 'modal-item modal-item--art';
+    card.style.borderColor = '#a78bfa';
+    card.innerHTML = `
+      ${iconHtml('art-shoe', 'modal-item-art')}
+      <div class="modal-item-text">
+        <div class="item-title">Dash Charges · ${owned}/${MAX_DASH_CHARGES}</div>
+        <div class="item-meta">Press Q for a burst of speed. Charges refill over time. No dashing inside vaults.</div>
+      </div>
+    `;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    if (full) {
+      btn.className = 'sd-btn sd-btn--muted sd-btn--sm';
+      btn.textContent = 'MAXED';
+      btn.disabled = true;
+    } else {
+      setPriceButton(btn, `Buy ${formatCash(cost)}`, this.store.state.cash >= cost, 'sd-btn--sm');
+      btn.onclick = () => {
+        const res = this.store.buyDashCharge();
+        if (!res.ok) {
+          this.triggerInsufficientShake(btn, `Need ${formatCash(Math.max(1, res.cost - this.store.state.cash))}!`);
+          return;
+        }
+        this.audio?.playSpeedWhoosh();
+        this.triggerPurchaseFeedback(btn, `DASH ×${res.charges}!`, '#a78bfa');
+        this.bus.emit('SAVE_REQUESTED', { immediate: true });
+        onRefresh();
+      };
+    }
+    card.appendChild(btn);
     container.appendChild(card);
   }
 
@@ -1935,6 +2041,20 @@ export class ModalManager {
         }
 
         const cards: MoreCard[] = [
+          ...(actions.onOpenHouse
+            ? [
+                {
+                  id: 'house',
+                  title: 'Vault House',
+                  meta: 'Upgrade F1–F5 & Wings',
+                  icon: 'art-build' as IconName,
+                  art: 'ill-vault-house' as IconName,
+                  accent: 'var(--c-primary)',
+                  btnClass: 'sd-btn--primary',
+                  run: () => actions.onOpenHouse!(),
+                },
+              ]
+            : []),
           {
             id: 'shop',
             title: 'Vault Shop',
@@ -2109,6 +2229,222 @@ export class ModalManager {
         }
 
         body.appendChild(grid);
+      }
+    );
+  }
+
+  /**
+   * V4 AG-2: House Shop Panel (F1–F5 + Wing tabs, Earn/Defend cards, Vault Level bar & rebirth gates).
+   */
+  openHouseModal(opts: HouseShopOptions): void {
+    const readHouse = (): HouseTiers => opts.getHouse?.() ?? opts.house ?? {};
+    let activeFloor = Math.max(1, opts.initialFloor ?? Math.max(1, topFloor(readHouse())));
+
+    this.openPanel(
+      'house_shop',
+      { title: 'Vault House', icon: 'art-build', art: 'ill-vault-house', headerBg: 'var(--c-primary)' },
+      (body) => {
+        const summaryBar = document.createElement('div');
+        summaryBar.className = 'house-vault-summary';
+
+        const tabs = document.createElement('div');
+        tabs.className = 'modal-tabs house-floor-tabs';
+
+        const content = document.createElement('div');
+        body.append(summaryBar, tabs, content);
+
+        const formatEffect = (kind: RoomEffectKind, amount: number, curTier: number): string => {
+          const curTotal = amount * curTier;
+          if (kind === 'income') {
+            return `+${Math.round(amount * 100)}% All Income/tier (Now +${Math.round(curTotal * 100)}%)`;
+          }
+          if (kind === 'deposit') {
+            return `+${amount}s Deposit Bonus/tier (Now +${curTotal}s)`;
+          }
+          if (kind === 'lock') {
+            return `+${amount}s Base Lock/tier (Now +${curTotal}s)`;
+          }
+          return `+${Math.round(amount * 100)}% Raid Repel/tier (Now ${Math.round(curTotal * 100)}%)`;
+        };
+
+        const render = () => {
+          const house = readHouse();
+          const rebirths = this.store.state.rebirths ?? 0;
+          const cash = this.store.state.cash ?? 0;
+          const bonuses = houseBonuses(house, rebirths);
+          const lvl = vaultLevel(house);
+          const step = lvl % MILESTONE_EVERY;
+          const nextMs = Math.floor(lvl / MILESTONE_EVERY + 1) * MILESTONE_EVERY;
+
+          summaryBar.innerHTML = '';
+          const lvRow = document.createElement('div');
+          lvRow.className = 'house-vault-row';
+          const lvTitle = document.createElement('span');
+          lvTitle.className = 'house-vault-title';
+          lvTitle.textContent = `Vault Level ${lvl}`;
+          const msHint = document.createElement('span');
+          msHint.className = 'house-vault-ms';
+          msHint.textContent = `Milestone ★ Lv ${nextMs} (+${Math.round(MILESTONE_INCOME * 100)}% Income)`;
+          lvRow.append(lvTitle, msHint);
+
+          const track = document.createElement('div');
+          track.className = 'hud-vault-track';
+          const fill = document.createElement('div');
+          fill.className = 'hud-vault-fill';
+          fill.style.width = `${Math.round((step / MILESTONE_EVERY) * 100)}%`;
+          track.appendChild(fill);
+          for (let i = 1; i < MILESTONE_EVERY; i++) {
+            const tick = document.createElement('span');
+            tick.className = 'hud-vault-tick';
+            tick.style.left = `${(i / MILESTONE_EVERY) * 100}%`;
+            track.appendChild(tick);
+          }
+
+          const bonusRow = document.createElement('div');
+          bonusRow.className = 'house-vault-bonuses';
+          bonusRow.textContent =
+            `Income ${bonuses.incomeMult.toFixed(2)}× · Deposit +${bonuses.depositSec}s · Lock ${bonuses.lockSec}s · Resist ${Math.round(bonuses.resist * 100)}%`;
+
+          summaryBar.append(lvRow, track, bonusRow);
+
+          const maxShownFloor = Math.max(NAMED_FLOORS + 1, topFloor(house) + 1);
+          tabs.innerHTML = '';
+          for (let f = 1; f <= maxShownFloor; f++) {
+            const def = floorDef(f);
+            const unlocked = isFloorUnlocked(house, f, rebirths);
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = `modal-tab house-floor-tab${activeFloor === f ? ' is-active' : ''}${unlocked ? '' : ' is-locked'}`;
+            tab.setAttribute('data-floor', String(f));
+            tab.textContent = def.isWing ? `W${f - NAMED_FLOORS}` : `F${f}`;
+            if (!unlocked) {
+              tab.title = rebirths < def.rebirthReq ? `Rebirth ${def.rebirthReq}` : `Unlock F${f - 1} first`;
+            }
+            tab.addEventListener('click', () => {
+              activeFloor = f;
+              render();
+            });
+            tabs.appendChild(tab);
+          }
+
+          const def = floorDef(activeFloor);
+          const unlocked = isFloorUnlocked(house, activeFloor, rebirths);
+          content.innerHTML = '';
+
+          const floorHeader = document.createElement('div');
+          floorHeader.className = 'house-floor-head';
+          const floorName = document.createElement('span');
+          floorName.className = 'house-floor-name';
+          floorName.textContent = def.isWing ? def.name : `Floor ${def.id} · ${def.name}`;
+          floorHeader.appendChild(floorName);
+
+          if (!unlocked) {
+            const gate = document.createElement('span');
+            gate.className = 'house-floor-lock-pill';
+            gate.append(
+              createIcon('art-lock'),
+              document.createTextNode(
+                rebirths < def.rebirthReq ? `Rebirth ${def.rebirthReq}` : `Need F${activeFloor - 1} T1`
+              )
+            );
+            floorHeader.appendChild(gate);
+          }
+          content.appendChild(floorHeader);
+
+          const grid = document.createElement('div');
+          grid.className = 'modal-grid house-room-grid';
+
+          for (const room of def.rooms) {
+            const curTier = tierOf(house, activeFloor, room.index);
+            const maxed = curTier >= MAX_TIER;
+            const nextTier = Math.min(MAX_TIER, curTier + 1);
+            const cost = maxed ? 0 : roomTierCost(activeFloor, room.index, nextTier);
+            const eff = roomTierEffect(activeFloor, room.index);
+            const affordable = unlocked && !maxed && cash >= cost;
+
+            const tile = document.createElement('div');
+            tile.className = `modal-card-tile house-room-card${opts.focusRoom === room.index ? ' is-focused' : ''}${curTier > 0 ? ' has-built' : ''}`;
+            tile.setAttribute('data-room', `${activeFloor}_${room.index}`);
+
+            const top = document.createElement('div');
+            top.className = 'house-room-top';
+
+            const tag = document.createElement('span');
+            tag.className = `house-role-tag house-role--${room.role}`;
+            tag.append(
+              createIcon(room.role === 'earn' ? 'art-cash' : 'art-shield'),
+              document.createTextNode(room.role === 'earn' ? 'Earn' : 'Defend')
+            );
+
+            const tierLabel = document.createElement('span');
+            tierLabel.className = 'house-tier-badge';
+            const curName = curTier > 0 ? TIER_NAMES[curTier - 1]! : 'Empty';
+            const nextName = maxed ? 'MAX' : TIER_NAMES[curTier]!;
+            tierLabel.textContent = maxed ? `${curName} · MAX` : `${curName} → ${nextName}`;
+            top.append(tag, tierLabel);
+
+            const title = document.createElement('div');
+            title.className = 'modal-tile-title';
+            title.textContent = room.name;
+
+            const pips = document.createElement('div');
+            pips.className = 'house-tier-pips';
+            for (let t = 1; t <= MAX_TIER; t++) {
+              const pip = document.createElement('span');
+              pip.className = `house-tier-pip house-tier-pip--t${t}${t <= curTier ? ' is-owned' : ''}`;
+              pip.title = TIER_NAMES[t - 1]!;
+              pips.appendChild(pip);
+            }
+
+            const effectEl = document.createElement('div');
+            effectEl.className = 'modal-tile-meta house-room-effect';
+            effectEl.textContent = formatEffect(eff.kind, eff.amount, curTier);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            if (!unlocked) {
+              btn.className = 'sd-btn sd-btn--muted sd-btn--sm sd-btn--wide';
+              btn.append(
+                createIcon('art-lock', 'sd-price-icon'),
+                document.createTextNode(
+                  rebirths < def.rebirthReq ? `Rebirth ${def.rebirthReq}` : `Need F${activeFloor - 1}`
+                )
+              );
+              btn.disabled = true;
+            } else if (maxed) {
+              btn.className = 'sd-btn sd-btn--cash sd-btn--sm sd-btn--wide';
+              btn.append(createIcon('art-check'), document.createTextNode('Maxed (Neon)'));
+              btn.disabled = true;
+            } else {
+              setPriceButton(btn, formatCash(cost), affordable);
+              btn.addEventListener('click', async () => {
+                if (this.store.state.cash < cost) {
+                  this.triggerInsufficientShake(btn, `Need ${formatCash(Math.max(1, cost - this.store.state.cash))}!`);
+                  return;
+                }
+                const wasFloorComplete = floorComplete(readHouse(), activeFloor, 1);
+                const result = await opts.onBuyRoom(activeFloor, room.index);
+                const ok = typeof result === 'boolean' ? result : result.ok;
+                if (!ok) {
+                  this.triggerInsufficientShake(btn, 'Locked!');
+                  return;
+                }
+                this.triggerPurchaseFeedback(btn, `${room.name} → ${TIER_NAMES[nextTier - 1]}!`, '#2fa4ff');
+                if (!wasFloorComplete && floorComplete(readHouse(), activeFloor, 1)) {
+                  opts.onCelebrateFloor?.(activeFloor);
+                }
+                render();
+              });
+            }
+
+            tile.append(top, title, pips, effectEl, btn);
+            grid.appendChild(tile);
+          }
+
+          content.appendChild(grid);
+        };
+
+        render();
       }
     );
   }

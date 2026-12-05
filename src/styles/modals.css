@@ -883,3 +883,121 @@
     transition: none;
   }
 }
+
+/* V4 AG-2 — House Shop Panel */
+.house-vault-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-m);
+  border: 3px solid var(--panel-stroke);
+  background: #fffbeb;
+}
+.house-vault-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.house-vault-title {
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--panel-ink);
+}
+.house-vault-ms {
+  font-family: var(--font-display);
+  font-size: 12px;
+  color: #b45309;
+}
+.house-vault-bonuses {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+.house-floor-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.house-floor-tab {
+  flex: 1 1 auto;
+  min-width: 52px;
+  padding: 6px 10px;
+}
+.house-floor-tab.is-locked {
+  opacity: 0.72;
+  background: #e2e8f0;
+}
+.house-floor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.house-floor-name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  color: var(--panel-ink);
+}
+.house-floor-lock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 2px solid var(--panel-stroke);
+  background: #fee2e2;
+  color: #9f1239;
+  font-family: var(--font-display);
+  font-size: 12px;
+}
+.house-room-card.is-focused {
+  border-color: #0e7490;
+  box-shadow: 0 0 0 3px rgba(47, 214, 255, 0.35);
+}
+.house-room-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.house-role-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 2px solid var(--panel-stroke);
+  font-family: var(--font-display);
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.house-role-tag .sd-icon { width: 14px; height: 14px; }
+.house-role--earn { background: #dcfce7; color: #166534; }
+.house-role--defend { background: #dbeafe; color: #1e40af; }
+.house-tier-badge {
+  font-family: var(--font-display);
+  font-size: 11px;
+  color: #475569;
+}
+.house-tier-pips {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.house-tier-pip {
+  height: 7px;
+  border-radius: 999px;
+  border: 1.5px solid var(--panel-stroke);
+  background: #e2e8f0;
+  opacity: 0.45;
+}
+.house-tier-pip.is-owned { opacity: 1; }
+.house-tier-pip--t1.is-owned { background: #c68a4f; }
+.house-tier-pip--t2.is-owned { background: #e86b3a; }
+.house-tier-pip--t3.is-owned { background: #9fd2ff; }
+.house-tier-pip--t4.is-owned { background: #ffc531; }
+.house-tier-pip--t5.is-owned { background: #2fd6ff; }

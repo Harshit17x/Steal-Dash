@@ -8,7 +8,17 @@ const MIDGAME_MIN_INTERVAL_MS = 3 * 60 * 1000;
 /** No midgame ad in a player's first minutes: an ad on the very first death kills retention. */
 const MIDGAME_FIRST_AD_GRACE_MS = 2 * 60 * 1000;
 
+/**
+ * Launch switch: the first CrazyGames release ships WITHOUT ads. With this off
+ * every ad call resolves `false` immediately and the UI hides / replaces every
+ * ad button (coins / diamonds instead).
+ */
+export const ADS_ENABLED = false;
+
 export class AdManager {
+  /** UI checks this before showing any "Watch Ad" button. */
+  /** Launch build: ads off. Tests flip this to exercise the ad-safety guards. */
+  adsEnabled = ADS_ENABLED;
   private adInFlight = false;
   private lastSaveLootOfferMs = -SAVE_LOOT_COOLDOWN_MS;
   private readonly sessionStartMs = Date.now();
@@ -26,6 +36,7 @@ export class AdManager {
   }
 
   canOfferSaveLoot(nowMs = Date.now()): boolean {
+    if (!this.adsEnabled) return false;
     return nowMs - this.lastSaveLootOfferMs >= SAVE_LOOT_COOLDOWN_MS;
   }
 
@@ -54,7 +65,7 @@ export class AdManager {
   }
 
   private runAd(adType: 'rewarded' | 'midgame', placement: string): Promise<boolean> {
-    if (this.adInFlight) return Promise.resolve(false);
+    if (!this.adsEnabled || this.adInFlight) return Promise.resolve(false);
     this.adInFlight = true;
 
     return new Promise((resolve) => {

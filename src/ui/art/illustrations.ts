@@ -199,4 +199,22 @@ export const ILLUSTRATIONS = {
     <path d="M15.4 22.4c1.6-4.4 5.4-7.6 10.6-9" ${hi(2.6, 0.8)}/>
     ${sparkle(53, 9.6, 4.2, '#fff', 1.6)}
   `),
+
+  /** Vault House (AG-2): stepped multi-floor tower with marble columns & neon crown. */
+  'ill-vault-house': def(`
+    ${shadow(32, 25)}
+    <rect x="10" y="36" width="44" height="20" rx="3" fill="#e0843f" ${O}/>
+    <rect x="14" y="21" width="36" height="16" rx="2.5" fill="#dfe7f1" ${O}/>
+    <rect x="20" y="9" width="24" height="13" rx="2.5" fill="${GOLD}" ${O}/>
+    <path d="M18 9h28l-3-4.6H21z" fill="#2fd6ff" ${O}/>
+    <rect x="26" y="42" width="12" height="14" rx="5.5" fill="#1d2433"/>
+    <circle cx="34.5" cy="49" r="1.5" fill="${GOLD}"/>
+    <rect x="14.5" y="41" width="7" height="7" rx="1.5" fill="#7ee8ff" ${ol(1.8)}/>
+    <rect x="42.5" y="41" width="7" height="7" rx="1.5" fill="#7ee8ff" ${ol(1.8)}/>
+    <rect x="19" y="25" width="7" height="7" rx="1.5" fill="#ffd966" ${ol(1.8)}/>
+    <rect x="38" y="25" width="7" height="7" rx="1.5" fill="#ffd966" ${ol(1.8)}/>
+    <circle cx="32" cy="15.5" r="3.6" fill="#fff" ${ol(1.8)}/>
+    ${sparkle(54, 12, 4, '#2fd6ff', 1.5)}
+    ${sparkle(10, 18, 3.2, '#fff3a0', 1.4)}
+  `),
 } satisfies Record<string, ArtDef>;

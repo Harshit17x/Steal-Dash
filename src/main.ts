@@ -1,3 +1,9 @@
+import { courseRoute, doorApproach, pieceIndexAt } from './advanced/parkour/CourseRoute';
+import { activeMutators, DECOY_CAGE_CHANCE, DRONE_PATROL_ALERTNESS, HEAT_INFO, HEAT_LADDER, heatTier, MOTION_SENSOR_RANGE_MULT, TIMED_DOOR } from './data/heatConfig';
+import { DashSystem } from './systems/DashSystem';
+import { SecurityDirector, SecurityVisuals, buildSecurityDef } from './advanced/security/SecurityDirector';
+import { VaultRuntime } from './advanced/parkour/VaultRuntime';
+import { COURSES } from './data/courseConfig';
 import './styles/tokens.css';
 import './styles/components.css';
 import './styles/loading.css';
@@ -5,13 +11,15 @@ import './styles/hud.css';
 import './styles/modals.css';
 import * as THREE from 'three';
 import { injectIconSprite } from './ui/icons';
-import { Toasts } from './ui/Toasts';
+import { Toasts, toastSink } from './ui/Toasts';
+import { NotificationLog } from './ui/NotificationLog';
+import { NotificationDirector } from './ui/notify/NotificationDirector';
 import { AudioManager } from './core/AudioManager';
 import { EventBus } from './core/EventBus';
 import { GameEngine, type ZoneLightId } from './core/GameEngine';
 import { InputManager } from './core/InputManager';
 import type { AABB } from './core/Physics';
-import { MUTATIONS, RARITY_COLORS, RARITY_RANK, RELIC_BY_ID, isEpicOrHigher } from './data/lootConfig';
+import { MUTATIONS, RARITY_COLORS, RARITY_RANK, RELIC_BY_ID, isEpicOrHigher, type Rarity } from './data/lootConfig';
 import { HOLD_TIME_BY_RARITY, Interactions } from './advanced/interact/Interactions';
 import { StealPromptUI } from './ui/StealPromptUI';
 import { EGG_TIERS, type EggTierId } from './data/petConfig';
@@ -34,12 +42,14 @@ import { TycoonSystem } from './systems/TycoonSystem';
 import { FloatingText, type WorldLabelItem } from './ui/FloatingText';
 import { formatCash, HudController } from './ui/HudController';
 import { MobileControls } from './ui/MobileControls';
-import { ModalManager } from './ui/ModalManager';
+import { BOOST_COIN_COST, ModalManager, triggerHouseFloorCelebration } from './ui/ModalManager';
+import { ADS_ENABLED } from './sdk/AdManager';
 import { TitleScreen } from './ui/TitleScreen';
 import { ArenaDecor } from './world/ArenaDecor';
 import { BlobShadowPool, type BlobShadowEntry } from './world/BlobShadowPool';
 import { CoinPool } from './world/CoinPool';
 import { HazardManager } from './world/HazardManager';
+import { HouseTower } from './world/HouseTower';
 import {
   distanceToAABBXZ,
   LevelLoader,
@@ -51,6 +61,9 @@ import { LootSpawner } from './world/LootSpawner';
 import { ParticlePool } from './world/ParticlePool';
 import { installAdvancedFeatures } from './advanced/AdvancedFeatures';
 import { buildAdvancedAvoidPoints, buildHazardAvoidPoints } from './advanced/levelAvoid';
+import { availablePurchases, MILESTONE_EVERY, vaultLevel } from './data/baseTierConfig';
+import { HOUSE_TOWER } from './data/layoutV4';
+import { computeGoals, type Goal } from './systems/GoalDirector';
 import {
   getNextPlotExpansion,
   TYCOON_PADS,
@@ -61,6 +74,8 @@ import { canEnterZone, zoneLockedLabel } from './data/zoneAccessConfig';
 import { getCarryCapacity } from './advanced/carry/CarryStack';
 import { getSpeedUpgradeCost, MAX_SPEED_LEVEL } from './data/speedConfig';
 import type { GuideTarget } from './advanced/guide/GuideArrows';
+import { LOCATOR_SHOW_SEC } from './advanced/guide/GuideDirector';
+import { LocatorCompass } from './ui/LocatorCompass';
 
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -77,7 +92,10 @@ async function bootstrap(): Promise<void> {
   const loadingStatus = document.getElementById('loading-status') as HTMLElement;
 
   const loadingTips = [
-    'Heavier relics slow you down!',
+    'Hold JUMP into orange-trimmed ledges to auto-mantle up!',
+    'Vault checkpoints save your climb — don’t rush over beams.',
+    'Keep holding Interact to crack vault cages before guards converge!',
+    'Heavier relics emit louder footsteps and slow your escape!',
     'Rainbow relics earn 10× cash!',
     "The Warden can't enter Home Plaza.",
   ];
@@ -88,7 +106,24 @@ async function bootstrap(): Promise<void> {
   }, 2200);
 
   injectIconSprite();
-  const toasts = new Toasts(hudRoot);
+  const toasts = new Toasts(hudRoot, { maxVisible: 2 });
+  let onNotifySound: ((priority: 0 | 1) => void) | null = null;
+  const baseSink = toastSink(toasts);
+  // V4 D5: every popup goes through the director (priority, batching, quiet mode).
+  const notifier = new NotificationDirector({
+    showBanner: (n) => {
+      onNotifySound?.(0);
+      baseSink.showBanner(n);
+    },
+    showToast: (n) => {
+      onNotifySound?.(1);
+      baseSink.showToast(n);
+    },
+    showChip: (n) => baseSink.showChip(n),
+  });
+  notifier.on('quiet', () => toasts.setQuiet(notifier.isQuiet));
+  const notifyLog = new NotificationLog(hudRoot, notifier);
+  const locatorCompass = new LocatorCompass(hudRoot);
 
   const bus = new EventBus();
   const sdk = new CrazyGamesService(bus);
@@ -106,6 +141,9 @@ async function bootstrap(): Promise<void> {
 
   let inTitleScreen = true;
   let touchDetected = false;
+  onNotifySound = (priority) => {
+    if (!inTitleScreen) audio.playNotificationChime(priority);
+  };
   const mobileControls = new MobileControls(mobileRoot, input);
   input.attach(canvas, () => {
     touchDetected = true;
@@ -213,7 +251,101 @@ async function bootstrap(): Promise<void> {
     assets.level.launchPads,
     assets.paletteMaterial
   );
-  const allColliders: AABB[] = [...assets.level.staticColliders, ...crumbleColliders];
+  // V4 D2: parkour vaults (blockout geometry + colliders from courseConfig).
+  const vaults = new VaultRuntime(COURSES, {
+    onEnter: () => notifier.setQuiet('course', true),
+    onExit: () => notifier.setQuiet('course', false),
+    onCheckpoint: (_course, piece) => {
+      audio.playCheckpointChime();
+      bus.emit('FLOATING_TEXT_REQUEST', { text: 'CHECKPOINT!', color: '#22c55e', position: { x: piece.x, y: piece.y + 2.2, z: piece.z }, scale: 1.2 });
+      particlePool.spawnCheckpointPulse(piece.x, piece.y + 0.15, piece.z);
+    },
+    onFail: (course, reason) => {
+      const p = vaults.respawnPoint(course.id);
+      if (!p) return;
+      // A relic taken from this vault's cage goes back into the cage.
+      const returned = store.takeVaultLoot(course.id);
+      for (const loot of returned) lootSpawner.returnToVault(course.id, loot);
+      if (returned.length > 0) security.onLootReturned(course.id);
+      interactions.cancel();
+      player.teleportTo(p.x, p.y, p.z);
+      if (reason === 'laser') audio.playLaserSizzle();
+      else audio.playVoidRespawn();
+      particlePool.spawnVoidRespawnBurst(p.x, p.y + 0.3, p.z);
+      bus.emit('FLOATING_TEXT_REQUEST', { text: reason === 'laser' ? 'ZAPPED!' : 'TRY AGAIN!', color: '#fb923c', position: { x: p.x, y: p.y + 2.2, z: p.z }, scale: 1.1 });
+      const falls = vaults.fallsSinceCheckpoint(course.id);
+      if (falls === 3) notifier.notify({ key: 'vault_tip', priority: 0, text: 'Tip: hold JUMP for full height, and jump from the very edge', variant: 'info', icon: 'star' });
+    },
+  });
+  engine.scene.add(vaults.group);
+  player.setCourseRulesProvider(() => vaults.courseRules());
+  // V4 D1: persistent Vault-House tower (AG-3 house_tiers.glb, lazy-loaded after boot).
+  const houseTower = new HouseTower(assets.paletteMaterial);
+  engine.scene.add(houseTower.group);
+  const syncHouseTower = () => houseTower.sync(store.state.house ?? {}, store.state.rebirths);
+  levelLoader
+    .loadHouseTiers()
+    .then((g) => {
+      houseTower.setGeometries(g);
+      syncHouseTower();
+    })
+    .catch((e) => console.warn('[house] house_tiers.glb failed to load', e));
+  store.subscribe(syncHouseTower);
+  // V4 D3: vault security (camera + spotlight → suspicion; crack → alarm/lockdown shutter; vent).
+  const security = new SecurityDirector(COURSES.map(buildSecurityDef), {
+    onLevel: (def, level, prev) => {
+      vaults.setLaserSpeed(def.courseId, level >= 2 ? 1.25 : 1);
+      const inside = vaults.currentCourse()?.id === def.courseId;
+      if (level === 1 && prev === 0 && inside) {
+        audio.playAlertStinger(1);
+        notifier.notify({ key: `sec_spotted`, priority: 0, text: 'Spotted by security! Cracking the cage now means LOCKDOWN', variant: 'danger', icon: 'lock' });
+      } else if (level === 2) {
+        audio.playAlertStinger(2);
+        notifier.notify({ key: 'sec_alarm', priority: 0, text: `ALARM! Exit sealed for ${def.lockSec}s. Wait it out or take the vent`, variant: 'danger', icon: 'lock' });
+      } else if (level === 3) {
+        audio.playAlertStinger(3);
+        notifier.notify({ key: 'sec_alarm', priority: 0, text: 'LOCKDOWN! Exit sealed. Escape through the vent!', variant: 'danger', icon: 'lock' });
+      } else if (prev >= 2 && level <= 1) {
+        if (!inTitleScreen) audio.playRelockClunk();
+        if (prev === 2 && level === 1 && inside) {
+          notifier.notify({ key: 'sec_open', priority: 1, text: 'Exit shutter open. Go go go!', variant: 'success', icon: 'check' });
+        }
+      }
+    },
+    onShutter: (def, closed) => {
+      if (closed && !inTitleScreen && vaults.currentCourse()?.id === def.courseId) {
+        const cx = (def.shutter.minX + def.shutter.maxX) * 0.5;
+        const cz = (def.shutter.minZ + def.shutter.maxZ) * 0.5;
+        particlePool.spawnLockPickSparks(cx, def.shutter.minY + 1.2, cz, 16);
+      }
+    },
+  });
+  const securityVisuals = new SecurityVisuals(security);
+  // V4 D4 Heat tiers: each rebirth adds a security mutator (R5+ rotates daily).
+  let heatAlertness = 1;
+  let lastHeatRebirths = -1;
+  const applyHeat = () => {
+    const r = store.state.rebirths;
+    if (r === lastHeatRebirths) return;
+    const first = lastHeatRebirths < 0;
+    lastHeatRebirths = r;
+    const m = activeMutators(r);
+    security.camRangeMult = m.includes('motion_sensors') ? MOTION_SENSOR_RANGE_MULT : 1;
+    security.doorCycle = m.includes('timed_doors') ? TIMED_DOOR : null;
+    security.decoyChance = m.includes('decoy_cages') ? DECOY_CAGE_CHANCE : 0;
+    heatAlertness = m.includes('drone_patrol') ? DRONE_PATROL_ALERTNESS : 1;
+    if (!first && r >= 1) {
+      const newest = r <= HEAT_LADDER.length ? HEAT_LADDER[r - 1]! : null;
+      const text = newest ? `Heat ${heatTier(r)}: ${HEAT_INFO[newest].label}. ${HEAT_INFO[newest].text}` : `Heat ${heatTier(r)}: security mutators now rotate daily`;
+      notifier.notify({ key: 'heat_up', priority: 1, text, variant: 'purple', icon: 'lock' });
+    }
+  };
+  applyHeat();
+  store.subscribe(applyHeat);
+  let locatorHeld = false;
+  const dashSystem = new DashSystem(() => store.state.dashCharges ?? 0);
+  engine.scene.add(securityVisuals.group);
+  const allColliders: AABB[] = [...assets.level.staticColliders, ...crumbleColliders, ...vaults.colliders, ...security.colliders, ...security.doorColliders, houseTower.collider, houseTower.terminalCollider];
   engine.setStaticColliders(allColliders);
 
   wardenAI.init(assets.wardenParts, assets.level.wardenWaypoints, assets.paletteMaterial, assets.facesTexture);
@@ -222,7 +354,8 @@ async function bootstrap(): Promise<void> {
     assets.level.spawnsZ2,
     assets.level.spawnsZ3,
     assets.relicGeometries,
-    assets.paletteMaterial
+    assets.paletteMaterial,
+    vaults.cageSlots().map((c) => ({ zone: c.zone, pos: new THREE.Vector3(c.x, c.y, c.z), courseId: c.courseId, rarities: c.rarities as Rarity[] }))
   );
   tycoonSystem.init(
     assets.level.pads,
@@ -281,6 +414,28 @@ async function bootstrap(): Promise<void> {
     audio
   );
 
+  const openHouse = (focus?: { floor: number; room?: number }) =>
+    modalManager.openHouseModal({
+      getHouse: () => store.state.house ?? {},
+      initialFloor: focus?.floor,
+      focusRoom: focus?.room,
+      onBuyRoom: (floor, room) => {
+        const r = store.buyHouseTier(floor, room);
+        const lvl = vaultLevel(store.state.house ?? {});
+        if (r.ok && !r.newFloor && lvl % MILESTONE_EVERY !== 0) {
+          audio.playPadBuy();
+        }
+        return r.ok;
+      },
+      onCelebrateFloor: (floor) =>
+        triggerHouseFloorCelebration({
+          confetti: { burst: (x, y, z) => advancedRef.current?.confetti(x, y, z) },
+          cameraPullBack: (d, e) => engine.triggerCameraPullBack(d, e),
+          origin: { x: HOUSE_TOWER.x, y: floor * HOUSE_TOWER.floorHeight, z: HOUSE_TOWER.z - HOUSE_TOWER.depth / 2 },
+        }),
+    });
+  const advancedRef: { current: { confetti: (x: number, y: number, z: number) => void; guards: { onSteal: (zone: 1 | 2 | 3, x: number, z: number) => void } | null } | null } = { current: null };
+
   const marketHandlers = {
     onEggPurchased: (tier: EggTierId) => {
       modalManager.openEggModal(tier);
@@ -290,14 +445,11 @@ async function bootstrap(): Promise<void> {
       if (!cfg) return;
       store.addCash(cfg.baseCashPerSec * 25);
       store.recordDiscoveredRelic(cfg.id, 'normal');
-      toasts.show(`${cfg.name} Voucher! +${formatCash(cfg.baseCashPerSec * 25)}`, {
-        variant: 'gold',
-        icon: 'coin',
-      });
+      notifier.notify({ key: 'cash_gain', priority: 2, text: `${cfg.name} Voucher`, variant: 'gold', icon: 'coin', value: cfg.baseCashPerSec * 25, format: (t, n) => `+${formatCash(t)}${n > 1 ? ` ×${n}` : ''}` });
     },
     onBoostPurchased: () => {
       economySystem.activate2xCashBoost(180);
-      toasts.show('2× Cash Boost Active!', { variant: 'gold', icon: 'bolt' });
+      notifier.notify({ key: 'boost', priority: 1, text: '2× Cash Boost Active!', variant: 'gold', icon: 'bolt' });
     },
   };
 
@@ -314,14 +466,25 @@ async function bootstrap(): Promise<void> {
       openShoeShop();
     } else if (nearestInteractable.kind === 'aura_shop') {
       modalManager.openAuraShopModal();
-    } else if (nearestInteractable.kind === 'ad_2x') {
-      void adManager.showRewarded('booth_2x_cash').then((ok) => {
-        if (ok) economySystem.activate2xCashBoost(180);
-      });
-    } else if (nearestInteractable.kind === 'ad_vip') {
-      void adManager.showRewarded('booth_vip_trial').then((ok) => {
-        if (ok) gadgetSystem.activateVipTrial('cloak', 180);
-      });
+    } else if (nearestInteractable.kind === 'ad_2x' || nearestInteractable.kind === 'ad_vip') {
+      const isCash = nearestInteractable.kind === 'ad_2x';
+      const grant = () => (isCash ? economySystem.activate2xCashBoost(180) : gadgetSystem.activateVipTrial('cloak', 180));
+      if (adManager.adsEnabled) {
+        void adManager.showRewarded(isCash ? 'booth_2x_cash' : 'booth_vip_trial').then((ok) => {
+          if (ok) grant();
+        });
+      } else {
+        // No-ads launch: the booths sell the same boosts for coins.
+        const cost = isCash ? BOOST_COIN_COST.cash : BOOST_COIN_COST.vip;
+        if (store.spendCoins(cost)) {
+          grant();
+          audio.playPadBuy();
+          notifier.notify({ key: 'booth', priority: 1, text: isCash ? '2× Cash for 3 minutes!' : 'Ghost Cloak trial for 3 minutes!', variant: 'gold', icon: 'bolt' });
+        } else {
+          audio.playErrorBuzz();
+          notifier.notify({ key: 'booth', priority: 1, text: `Need ${cost} coins. Coins drop from relics and quests.`, variant: 'danger', icon: 'coin' });
+        }
+      }
     }
   };
 
@@ -347,10 +510,7 @@ async function bootstrap(): Promise<void> {
   const openDailyModal = () =>
     modalManager.openDailyChestModal((rewardCash, streak) => {
       audio.playFanfare();
-      toasts.show(`Daily Day ${streak}! +${formatCash(rewardCash)} claimed!`, {
-        variant: 'gold',
-        icon: 'gift',
-      });
+      notifier.notify({ key: 'daily_claim', priority: 1, text: `Daily Day ${streak}! +${formatCash(rewardCash)} claimed!`, variant: 'gold', icon: 'gift' });
     });
 
   const openLeaderboard = () =>
@@ -429,6 +589,7 @@ async function bootstrap(): Promise<void> {
     onOpenMore: () =>
       modalManager.openMoreMenuModal({
         onOpenShop: () => modalManager.openShopModal('gadgets'),
+        onOpenHouse: () => openHouse(),
         onOpenShoes: openShoeShop,
         onOpenAuras: () => modalManager.openAuraShopModal(),
         onOpenQuests: () => modalManager.openQuestsModal(),
@@ -444,6 +605,7 @@ async function bootstrap(): Promise<void> {
     onTriggerInteract: triggerNearbyInteract,
     onTriggerEmote: () => player.triggerEmote(),
   });
+  hud.mountTopRightControl(notifyLog.bellEl);
   let lastObservedSpeedLv = store.state.speedLevel ?? 0;
   store.subscribe(() => {
     const curLv = store.state.speedLevel ?? 0;
@@ -455,20 +617,68 @@ async function bootstrap(): Promise<void> {
   hud.setQuestDot(questSystem.getClaimableCount() > 0);
   hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
 
+  // V4 AG-2: feed GoalDirector Short/Mid/Long goals + Vault Level bar onto HUD top-left.
+  const openGoalTarget = (g: Goal) => {
+    if (g.target.kind === 'house') openHouse({ floor: g.target.floor, room: g.target.room });
+    else if (g.target.kind === 'floor') openHouse({ floor: g.target.floor });
+    else if (g.target.kind === 'rebirth') modalManager.openRebirthModal();
+    else openHouse();
+  };
+  let lastGoalSig = '';
+  const syncV4HudProgress = () => {
+    const s = store.state;
+    const house = s.house ?? {};
+    // Hidden during the tutorial (it owns the objective line).
+    if (tutorialSystem.isActive()) {
+      if (lastGoalSig !== 'tut') hud.setGoalStack(null);
+      lastGoalSig = 'tut';
+      return;
+    }
+    const goals = computeGoals({
+      cash: s.cash,
+      rebirths: s.rebirths,
+      house,
+      unlockedPads: s.unlockedPads,
+      plotStage: s.plotStage ?? 0,
+    });
+    // store.subscribe fires on every cash tick: only rebuild the DOM when something visible changed.
+    const sig = goals.map((g) => `${g.id}|${g.label}|${Math.round(g.progress * 50)}|${g.affordable ? 1 : 0}`).join(';') + `#${vaultLevel(house)}`;
+    if (sig === lastGoalSig) return;
+    lastGoalSig = sig;
+    hud.setGoalStack(
+      goals.map((g) => ({
+        id: g.id,
+        tier: g.tier,
+        label: g.label,
+        progress: g.progress,
+        costText: formatCash(g.cost),
+        affordable: g.affordable,
+        onSelect: () => openGoalTarget(g),
+      }))
+    );
+    hud.setVaultLevel(vaultLevel(house));
+  };
+  syncV4HudProgress();
+  store.subscribe(syncV4HudProgress);
+
+  bus.on('HOUSE_TIER_PURCHASED', ({ floor, newFloor }) => {
+    if (!newFloor) return;
+    particlePool.spawnFloorFountain(HOUSE_TOWER.x, floor * HOUSE_TOWER.floorHeight, HOUSE_TOWER.z - HOUSE_TOWER.depth / 2);
+    engine.triggerCameraPullBack(1.5, 5.5);
+  });
+
   bus.on('QUEST_UPDATED', ({ claimableCount }) => {
     hud.setQuestDot(claimableCount > 0);
   });
   bus.on('TUTORIAL_STEP_CHANGED', () => {
     hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
+    syncV4HudProgress();
   });
   bus.on('GOLDEN_HOUR_CHANGED', ({ active }) => {
     engine.setSkyGoldenHour(active);
     if (active) {
       audio.playFanfare();
-      toasts.show('GOLDEN HOUR! Sky turns gold — 2× Mutation Luck for 60s!', {
-        variant: 'gold',
-        icon: 'star',
-      });
+      notifier.notify({ key: 'golden_hour', priority: 1, text: 'GOLDEN HOUR! 2× Mutation Luck for 60s', variant: 'gold', icon: 'star' });
     }
   });
 
@@ -478,33 +688,26 @@ async function bootstrap(): Promise<void> {
     const now = performance.now();
     if (now - lastRaidToastAt < 35_000) return;
     lastRaidToastAt = now;
-    toasts.show('A rival raided a base!', { variant: 'info', icon: 'star' });
+    notifier.notify({ key: 'rival_raid', priority: 3, text: 'A rival raided a base', variant: 'info', icon: 'star' });
   });
 
   bus.on('PAD_PURCHASED', ({ padId }) => {
-    toasts.show(`${padId.replace('pad_', '').toUpperCase()} unlocked!`, {
-      variant: 'success',
-      icon: 'check',
-    });
+    // The pad already shows world text; the log keeps the record.
+    notifier.notify({ key: `pad_${padId}`, priority: 3, text: `${padId.replace('pad_', '').toUpperCase()} unlocked`, variant: 'success', icon: 'check' });
   });
   bus.on('LOOT_PICKED_UP', ({ zone, position }) => {
     coinPool.spawnBurst(position, zone === 3 ? 12 : zone === 2 ? 7 : 4, 1, zone === 3 ? 0.01 : 0);
   });
   blackMarket.setOnLegendaryStocked((countdownLabel) => {
-    toasts.show(`A LEGENDARY item is in the Black Market for ${countdownLabel}!`, {
-      variant: 'gold',
-      icon: 'star',
-    });
+    notifier.notify({ key: 'black_market', priority: 1, text: `Legendary in the Black Market for ${countdownLabel}!`, variant: 'gold', icon: 'star' });
   });
   coinPool.setOnDiamondFound(() => {
-    toasts.show('Found a DIAMOND gem!', { variant: 'purple', icon: 'star' });
+    notifier.notify({ key: 'diamond', priority: 3, text: 'Found a DIAMOND gem', variant: 'purple', icon: 'star' });
   });
   bus.on('RARE_LOOT_SPAWNED', ({ rarity, zone }) => {
     const zoneName = zone === 3 ? 'Deep Vault' : zone === 2 ? 'Laser Hall' : 'The Lobby';
-    toasts.show(`A ${rarity.toUpperCase()} relic appeared in ${zoneName}!`, {
-      variant: rarity === 'mythic' ? 'purple' : 'gold',
-      icon: 'star',
-    });
+    const big = rarity === 'legendary' || rarity === 'mythic';
+    notifier.notify({ key: `rare_spawn_${zone}`, priority: big ? 1 : 3, text: `${rarity.toUpperCase()} relic in ${zoneName}!`, variant: rarity === 'mythic' ? 'purple' : 'gold', icon: 'star' });
   });
 
   // Catch resolution: lasers/saws stun + drop relic in-place for 8s; Warden/Fall capture sends home (Save-Loot option)
@@ -556,10 +759,7 @@ async function bootstrap(): Promise<void> {
           });
         });
         if (extra.length > 0) store.notify();
-        toasts.show(`${what} ${dropped.name}${extra.length ? ` (+${extra.length} more)` : ''}! Grab it within 8s!`, {
-          variant: 'info',
-          icon: 'star',
-        });
+        notifier.notify({ key: 'dropped', priority: 0, text: `${what} ${dropped.name}${extra.length ? ` (+${extra.length} more)` : ''}! Grab it within 8s!`, variant: 'danger', icon: 'star' });
       }
       return;
     }
@@ -616,8 +816,10 @@ async function bootstrap(): Promise<void> {
   const titleScreen = new TitleScreen(titleRoot, {
     offlineAmount: offlinePending,
     savedCash: store.state.cash,
-    vaultStatusText: formatVaultRemainingText(store.getVaultCapHours(), offlineElapsedSec),
+    // Only meaningful once the player has relics earning on pedestals.
+    vaultStatusText: store.state.pedestals.length > 0 ? formatVaultRemainingText(store.getVaultCapHours(), offlineElapsedSec) : undefined,
     hasSave,
+    adsEnabled: adManager.adsEnabled,
     muted: store.state.settings.muted,
     onOpenSettings: () =>
       modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing, settingsExtraHandlers),
@@ -633,10 +835,7 @@ async function bootstrap(): Promise<void> {
         offlinePending = 0;
         store.addCash(award);
         void saveManager.save();
-        toasts.show(`Welcome back! +${formatCash(award)} claimed!`, {
-          variant: 'gold',
-          icon: 'coin',
-        });
+        notifier.notify({ key: 'welcome_back', priority: 1, text: `Welcome back! +${formatCash(award)} claimed!`, variant: 'gold', icon: 'coin' });
       }
       inTitleScreen = false;
       titleScreen.hide();
@@ -650,7 +849,7 @@ async function bootstrap(): Promise<void> {
         lootSpawner.forceTutorialGoldBar();
         engine.startIntroSwoop(new THREE.Vector3(0, 22, -64), 2.0);
       } else if (getDailyChestStatus(store).canClaim) {
-        toasts.show('Daily Chest ready to claim!', { variant: 'gold', icon: 'gift' });
+        notifier.notify({ key: 'daily_ready', priority: 1, text: 'Daily Chest ready to claim!', variant: 'gold', icon: 'gift' });
       }
       analytics.startSession();
       sdk.gameplayStart();
@@ -769,6 +968,7 @@ async function bootstrap(): Promise<void> {
     });
   }
   lootSpawner.pickupMode = 'interact';
+  let lastCrackFxAt = 0;
   for (const slot of lootSpawner.getRelicSlots()) {
     interactions.register({
       id: `relic_${slot.index}`,
@@ -779,7 +979,8 @@ async function bootstrap(): Promise<void> {
       priority: 1,
       label: () => {
         const r = slot.relic;
-        if (!r) return 'Steal';
+        if (!r) return slot.vaultId ? 'Crack cage' : 'Steal';
+        if (slot.vaultId) return `Crack cage · ${slot.mutation !== 'normal' ? `${MUTATIONS[slot.mutation].label} ` : ''}${r.name}`;
         const mut = slot.mutation !== 'normal' ? `${MUTATIONS[slot.mutation].label} ` : '';
         return `Steal · ${mut}${r.name}`;
       },
@@ -787,15 +988,69 @@ async function bootstrap(): Promise<void> {
       holdTime: () => (slot.isTutorialTarget || !slot.relic ? 0.3 : HOLD_TIME_BY_RARITY[slot.relic.rarity]),
       canUse: () => lootSpawner.isSlotStealable(slot.index) && !player.isRespawning() && !player.isStunned(),
       locked: () => (zoneOpen(slot.zone) ? null : zoneLockedLabel(slot.zone)),
+      onProgress: (t) => {
+        if (!slot.vaultId || t <= 0 || t >= 1) return;
+        const nowSec = performance.now() / 1000;
+        audio.playCrackingTick(nowSec, t);
+        if (nowSec - lastCrackFxAt >= 0.24) {
+          lastCrackFxAt = nowSec;
+          particlePool.spawnLockPickSparks(slot.position.x, slot.position.y + 0.55, slot.position.z, 6);
+        }
+      },
       onComplete: () => {
-        lootSpawner.tryPickupSlot(slot.index);
+        const cracked = slot.vaultId;
+        if (lootSpawner.tryPickupSlot(slot.index) && cracked) {
+          particlePool.spawnLockPickSparks(slot.position.x, slot.position.y + 0.55, slot.position.z, 18);
+          security.onCrack(cracked);
+        }
       },
     });
   }
+  // V4 D3: escape vents (open on alarm/lockdown) drop you at the vault door, in the guarded street.
+  for (const def of security.defs) {
+    interactions.register({
+      id: `vent_${def.courseId}`,
+      position: new THREE.Vector3(def.vent.x, def.vent.y + 0.3, def.vent.z),
+      radius: 1.15,
+      maxDy: 1.6,
+      label: () => 'Escape vent',
+      color: '#38bdf8',
+      holdTime: 0.45,
+      canUse: () => security.level(def.courseId) >= 2 && !player.isRespawning(),
+      locked: () => (security.level(def.courseId) >= 2 ? null : 'Vent opens on alarm'),
+      onComplete: () => {
+        const o = security.useVent(def.courseId);
+        if (!o) return;
+        interactions.cancel();
+        player.teleportTo(o.x, o.y, o.z, o.yaw);
+        audio.playRelockClunk();
+        particlePool.spawnVoidRespawnBurst(o.x, o.y + 0.35, o.z, 18);
+        // Door guards turn to face the vent outlet; in Z3 the Warden comes running.
+        advancedRef.current?.guards?.onSteal(def.zone, o.x, o.z);
+        if (def.zone === 3) wardenAI.triggerExternalAlert();
+        notifier.notify({ key: 'sec_vent', priority: 1, text: 'Out of the vent. Guards incoming, run home!', variant: 'danger', icon: 'lock' });
+      },
+    });
+  }
+
+  // V4 D1: House terminal (opens the AG-2 House shop).
+  interactions.register({
+    id: 'house_terminal',
+    position: new THREE.Vector3(HOUSE_TOWER.terminal.x, HOUSE_TOWER.terminal.y + 0.5, HOUSE_TOWER.terminal.z),
+    radius: 2.4,
+    maxDy: 2.6,
+    label: () => {
+      const n = availablePurchases(store.state.house ?? {}, store.state.rebirths).filter((p) => p.cost <= store.state.cash).length;
+      return n > 0 ? `Vault House · ${n} upgrade${n > 1 ? 's' : ''} ready` : 'Vault House';
+    },
+    color: '#38bdf8',
+    holdTime: 0,
+    onComplete: () => openHouse(),
+  });
   bus.on('PLAYER_CAUGHT', () => interactions.cancel());
 
   // C2: live relic view for the rival planner (reuses objects; no per-frame allocs).
-  const rivalSlotsCache = lootSpawner.getRelicSlots().map((s) => ({ zone: s.zone, x: 0, y: 0, z: 0, active: false, rarityRank: 0, src: s }));
+  const rivalSlotsCache = lootSpawner.getRelicSlots().filter((s) => !s.vaultId).map((s) => ({ zone: s.zone, x: 0, y: 0, z: 0, active: false, rarityRank: 0, src: s }));
   const rivalSlotView = () => {
     for (const r of rivalSlotsCache) {
       r.x = r.src.position.x;
@@ -806,20 +1061,47 @@ async function bootstrap(): Promise<void> {
     }
     return rivalSlotsCache;
   };
-  const advanced = installAdvancedFeatures({
+  const advanced = (advancedRef.current = installAdvancedFeatures({
     scene: engine.scene,
     bus,
     input,
     colliders: allColliders,
-    avoid: buildAdvancedAvoidPoints(assets.level),
+    avoid: [
+      ...buildAdvancedAvoidPoints(assets.level),
+      // V4: no physics props inside vault shells or on the house footprint.
+      ...[...COURSES.map((c) => c.shell), { minX: HOUSE_TOWER.x - 8, maxX: HOUSE_TOWER.x + 8, minZ: HOUSE_TOWER.z - 6, maxZ: HOUSE_TOWER.z + 5 }].flatMap((b) => {
+        const pts: { x: number; z: number; r: number }[] = [];
+        for (let x = b.minX; x <= b.maxX + 3; x += 3) for (let z = b.minZ; z <= b.maxZ + 3; z += 3) pts.push({ x: Math.min(x, b.maxX), z: Math.min(z, b.maxZ), r: 2.6 });
+        return pts;
+      }),
+    ],
     isPaused: () => engine.isSimulationPaused(),
     highQuality: engine.renderer.shadowMap.enabled,
     getPlayer: () => player,
     getBotPositions: () => lobbyBots.getBotLabels().map((b) => b.position),
     getGuideTarget: pickGuideTarget,
     guideAvoid: buildHazardAvoidPoints(assets.level),
+    getHeatAlertness: () => heatAlertness,
+    guideRoute: (from, to, grid) => {
+      // V4 D6: through a vault, follow the course pieces (jump arcs) instead of the NavGrid.
+      const shellOf = (x: number, z: number) => COURSES.find((c) => x >= c.shell.minX && x <= c.shell.maxX && z >= c.shell.minZ && z <= c.shell.maxZ) ?? null;
+      const here = vaults.currentCourse();
+      const there = shellOf(to.x, to.z);
+      if (here) return [{ x: from.x, y: from.y, z: from.z }, ...courseRoute(here, pieceIndexAt(here, from.x, from.y, from.z), there === here ? 'cage' : 'exit')];
+      if (!there) return null;
+      const door = doorApproach(there);
+      const street = grid.findPath(from.x, from.y, from.z, door.x, 0, door.z);
+      if (!street.reached) return null;
+      return [...street.points, ...courseRoute(there, 0, 'cage')];
+    },
+    getLocatorHeld: () => locatorHeld,
+    isGuideRetired: () => store.state.tutorialDone && !tutorialSystem.isActive(),
     guards: {
-      slots: lootSpawner.getRelicSlots().map((s) => ({ zone: s.zone, x: s.position.x, y: s.position.y, z: s.position.z })),
+      slots: [
+        ...lootSpawner.getRelicSlots().filter((s) => !s.vaultId).map((s) => ({ zone: s.zone, x: s.position.x, y: s.position.y, z: s.position.z })),
+        // V4 D3: one guard post at every vault door (the vent outlet chokepoint).
+        ...security.defs.map((d) => ({ zone: d.zone, x: d.outlet.x, y: 0, z: d.outlet.z })),
+      ],
       parts: assets.guardParts,
       material: assets.paletteMaterial,
       getPlayerView: () => ({
@@ -852,21 +1134,47 @@ async function bootstrap(): Promise<void> {
       isHidden: () => inTitleScreen || player.isRespawning(),
     },
     getExtraChaser: () => (wardenAI.getState() === 'CHASE' ? wardenAI.group.position : null),
-  });
+  }));
 
   lobbyBots.setPlanner(advanced.rivals);
+  let prevVaultGrounded = true;
 
   engine.start({
     onFixedTick: (dt, snap) => {
+      locatorHeld = Boolean(snap.locatorHeld);
       store.carryCapacity = getCarryCapacity(store.state.unlockedPads); // C5
+      // V4 D5: quiet popups while in danger or on the title screen.
+      notifier.setQuiet('title', inTitleScreen);
+      notifier.setQuiet('chase', wardenAI.getState() === 'CHASE' || (advanced.guards?.guards.some((g) => g.state === 'chase') ?? false));
+      notifier.update(dt);
+      if (store.baseLockRemaining > 0) store.baseLockRemaining = Math.max(0, store.baseLockRemaining - dt);
       if (!inTitleScreen) {
         if (Math.abs(snap.moveX) > 0.05 || Math.abs(snap.moveZ) > 0.05 || snap.jumpPressed) {
           engine.skipIntroSwoop();
           tutorialSystem.skipSwoop();
         }
         gadgetSystem.update(dt, player, snap.gadgetPressed);
+        if (dashSystem.update(dt, Boolean(snap.dashPressed), !vaults.currentCourse() && !player.isStunned() && !player.isRespawning(), player)) {
+          audio.playSpeedWhoosh();
+          bus.emit('PARTICLE_BURST', { color: 0xa78bfa, count: 10, position: { x: player.position.x, y: player.position.y + 0.6, z: player.position.z } });
+        }
       }
       player.update(dt, snap, engine.getCameraYaw(), allColliders);
+      vaults.update(dt, player, engine.getCameraPosition(camPosTmp));
+      const inVaultNow = Boolean(vaults.currentCourse());
+      const nowGrounded = player.isGrounded();
+      if (inVaultNow && nowGrounded && !prevVaultGrounded && !inTitleScreen && !player.isRespawning()) {
+        particlePool.spawnLandingDust(player.position.x, player.position.y + 0.06, player.position.z);
+      }
+      prevVaultGrounded = inVaultNow ? nowGrounded : true;
+      security.update(dt, {
+        x: player.position.x,
+        y: player.position.y,
+        z: player.position.z,
+        insideCourseId: vaults.currentCourse()?.id ?? null,
+        hidden: player.isCloaked() || player.isRespawning(),
+        carrying: (cid) => store.heldLoot?.vaultId === cid || store.carryStack.some((l) => l.vaultId === cid),
+      });
       player.syncHeldVisual(assets.relicGeometries);
       engine.setAutoFollow(input.isTouchMode());
       engine.setPlayerMoveContext(
@@ -914,6 +1222,15 @@ async function bootstrap(): Promise<void> {
         playerPedestalPos: tycoonSystem.getPedestalPosition(0) ?? new THREE.Vector3(0, 0.5, 33),
         hasPlayerRelics: () => store.state.pedestals.length > 0,
         stealFromPlayerPedestal: () => {
+          // V4 D1: house defenses. Base lock (Door rooms) bounces every raid;
+          // Guard rooms repel a share of the rest.
+          const house = store.getHouseBonuses();
+          if (store.baseLockRemaining > 0 || (house.resist > 0 && Math.random() < house.resist)) {
+            const why = store.baseLockRemaining > 0 ? 'Base lock' : 'House guards';
+            notifier.notify({ key: 'raid_repelled', priority: 1, text: `${why} stopped a raider!`, variant: 'success', icon: 'check' });
+            lobbyBots.noteRaidOutcome(true);
+            return null;
+          }
           const target = store.state.pedestals[store.state.pedestals.length - 1];
           return target ? store.removePedestalRelic(target.slotIndex) : null;
         },
@@ -928,29 +1245,20 @@ async function bootstrap(): Promise<void> {
             const relicName = RELIC_BY_ID[stolen.relicId]?.name ?? 'relic';
             audio.playRaidAlert();
             bus.emit('RAID_STARTED', { raiderName, relicName, slotIndex: stolen.slotIndex });
-            toasts.show(`${raiderName} stole your ${relicName}! Catch them!`, {
-              variant: 'purple',
-              icon: 'star',
-            });
+            notifier.notify({ key: 'raid_started', priority: 0, text: `${raiderName} stole your ${relicName}! Catch them!`, variant: 'danger', icon: 'star' });
           }
         },
         onRaidResolved: (defended, raiderName, stolenBack, coinBonus) => {
           bus.emit('RAID_RESOLVED', { defended, raiderName, stolenBack, coinBonus });
           if (defended) {
             audio.playFanfare();
-            toasts.show(
-              stolenBack ? `Stole back from ${raiderName}! +${coinBonus} Coins` : `Raid stopped! +${coinBonus} Coins`,
-              { variant: 'gold', icon: 'check' }
-            );
+            notifier.notify({ key: 'raid_resolved', priority: 1, text: stolenBack ? `Stole back from ${raiderName}! +${coinBonus} Coins` : `Raid stopped! +${coinBonus} Coins`, variant: 'gold', icon: 'check' });
           } else {
-            toasts.show(`${raiderName} escaped! Visit their base to steal it back!`, {
-              variant: 'info',
-              icon: 'star',
-            });
+            notifier.notify({ key: 'raid_resolved', priority: 1, text: `${raiderName} escaped! Visit their base to steal it back!`, variant: 'info', icon: 'star' });
           }
         },
         onRareBotFind: (message) => {
-          if (!inTitleScreen) toasts.show(message, { variant: 'info', icon: 'star' });
+          if (!inTitleScreen) notifier.notify({ key: 'bot_find', priority: 3, text: message, variant: 'info', icon: 'star' });
         },
       });
       coinPool.update(dt, player.position, petFollower.getCoinMagnetBonus(), activeZones);
@@ -999,6 +1307,8 @@ async function bootstrap(): Promise<void> {
         store.gadgetCooldownRemaining,
         store.gadgetCooldownDuration
       );
+      const dashCap = store.state.dashCharges ?? 0;
+      mobileControls.setDashState(dashSystem.ready(), dashCap, dashSystem.charges - Math.floor(dashSystem.charges));
 
     },
     onInterpolate: (alpha) => {
@@ -1007,6 +1317,8 @@ async function bootstrap(): Promise<void> {
         const p = player.group.position;
         engine.setCameraTarget(p.x, p.y, p.z, false, player.velocity.x, player.velocity.z);
       }
+      // Camera squeezed against a wall: hide the avatar rather than render its insides.
+      player.group.visible = inTitleScreen || engine.getCameraFollowDistance() > 1.5;
     },
     onVisualUpdate: (visualDt) => {
       const zoneId: ZoneLightId = resolveZoneAtPoint(assets.level.zoneBounds, player.position);
@@ -1017,6 +1329,8 @@ async function bootstrap(): Promise<void> {
       }
 
       hud.tickVisual(visualDt);
+      houseTower.update(visualDt);
+      securityVisuals.update(visualDt, engine.camera.position);
       hud.setMarketCountdown(formatCountdownMmSs(blackMarket.getRemainingMs()));
       const activeRaid = lobbyBots.getActiveRaidTarget();
       if (activeRaid) {
@@ -1039,6 +1353,24 @@ async function bootstrap(): Promise<void> {
       petFollower.update(visualDt, player.group.position, player.getYaw(), nearestRelicPos);
       particlePool.update(visualDt, engine.camera.position);
       audio.update(visualDt, inTitleScreen, player.position.z);
+      const nearAlarmVault = !inTitleScreen && security.defs.some(
+        (d) =>
+          security.level(d.courseId) >= 2 &&
+          (vaults.currentCourse()?.id === d.courseId || Math.hypot(d.cam.x - player.position.x, d.cam.z - player.position.z) < 35)
+      );
+      audio.updateSecuritySiren(visualDt, nearAlarmVault);
+
+      engine.camera.updateMatrixWorld();
+      const compassTarget = advanced.guideDirector.lastTarget ?? pickGuideTarget();
+      locatorCompass.update({
+        camera: engine.camera,
+        target: compassTarget,
+        playerPos: player.position,
+        hidden: inTitleScreen || modalManager.isOpen() || !compassTarget,
+        touch: input.isTouchMode(),
+        locatorRemaining: advanced.guideDirector.locatorRemaining,
+      });
+      mobileControls.setLocateState(advanced.guideDirector.locatorRemaining, LOCATOR_SHOW_SEC);
 
       const useBlobShadows = !engine.isShadowsEnabled();
       if (useBlobShadows) {
@@ -1146,6 +1478,32 @@ async function bootstrap(): Promise<void> {
           }
         : undefined,
     getMetrics: () => engine.getMetrics(),
+    /** V4 QA: camera yaw, house tower + vault security state. */
+    setCameraYaw: (yaw: number) => engine.setCameraYaw(yaw),
+    /** QA: open a modal by name for screenshot audits. */
+    qaOpen: (name: string) => {
+      const m: Record<string, () => void> = {
+        shop: () => modalManager.openShopModal('gadgets'),
+        pets: () => modalManager.openPetIndexModal(),
+        quests: () => modalManager.openQuestsModal(),
+        collection: () => modalManager.openCollectionBookModal(),
+        daily: () => modalManager.openDailyChestModal(),
+        market: () => modalManager.openBlackMarketModal(marketHandlers),
+        rebirth: () => modalManager.openRebirthModal(),
+        shoes: () => modalManager.openShoeShopModal(),
+        settings: () => modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing, settingsExtraHandlers),
+        house: () => openHouse(),
+        egg: () => modalManager.openEggModal('common'),
+      };
+      m[name]?.();
+    },
+    getGuideDebug: () => {
+      const t = pickGuideTarget();
+      return { enabled: advanced.guide.enabled, alpha: advanced.guideDirector.alpha, mode: advanced.guideDirector.mode, target: t ? { kind: t.kind, x: t.position.x, y: t.position.y, z: t.position.z } : null, arrows: advanced.guide.arrowCount, path: advanced.guide.currentPath.length, reached: advanced.guide.lastReached };
+    },
+    getHouseDebug: () => ({ loaded: houseTower.isLoaded(), collider: { ...houseTower.collider }, house: { ...(store.state.house ?? {}) } }),
+    getSecurity: () => security.defs.map((d) => ({ id: d.courseId, level: security.level(d.courseId), sealed: security.isSealed(d.courseId) })),
+    securityCrack: (courseId: string) => security.onCrack(courseId),
     /** C7: estimated draw calls by scene group (visible + in frustum, multi-material counted per group). */
     getDrawBreakdown: (depth = 1) => {
       const cam = engine.camera;
@@ -1198,11 +1556,15 @@ async function bootstrap(): Promise<void> {
     scene: () => engine.debugScene(),
     setCastShadow: (prefix: string, enabled: boolean) => engine.debugSetCastShadow(prefix, enabled),
     setVisible: (prefix: string, visible: boolean) => engine.debugSetVisible(prefix, visible),
-    showToast: (msg: string, variant?: 'info' | 'success' | 'gold' | 'danger' | 'purple') =>
-      toasts.show(msg, {
+    showToast: (msg: string, variant?: 'info' | 'success' | 'gold' | 'danger' | 'purple', priority: 0 | 1 | 2 | 3 = 1) =>
+      notifier.notify({
+        key: `debug_${msg}`,
+        priority,
+        text: msg,
         variant,
         icon: variant === 'gold' ? 'art-star' : variant === 'danger' ? 'art-alert' : variant === 'purple' ? 'art-gem' : 'art-check',
       }),
+    notifier,
   };
 }
 
@@ -1215,8 +1577,8 @@ function formatInteractLabel(node: InteractiveHubNode): string {
   if (node.kind === 'black_market') return 'Black Market Kiosk';
   if (node.kind === 'shoe_shop') return 'Shoe Shop (Speed Up)';
   if (node.kind === 'aura_shop') return 'Aura Shop (Coins)';
-  if (node.kind === 'ad_2x') return '2x Global Cash (Ad)';
-  return 'VIP Ghost Cloak Trial (Ad)';
+  if (node.kind === 'ad_2x') return ADS_ENABLED ? '2x Global Cash (Ad)' : `2x Global Cash (${BOOST_COIN_COST.cash} coins)`;
+  return ADS_ENABLED ? 'VIP Ghost Cloak Trial (Ad)' : `Ghost Cloak Trial (${BOOST_COIN_COST.vip} coins)`;
 }
 
 void bootstrap();

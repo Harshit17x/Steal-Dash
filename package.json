@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "sync-draco": "node scripts/sync-draco.mjs",
-    "check-budget": "node scripts/check-budget.mjs"
+    "check-budget": "node scripts/check-budget.mjs",
+    "courses:check": "vitest run tests/v4Parkour.test.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

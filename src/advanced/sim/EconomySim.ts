@@ -8,6 +8,8 @@
  * Player policy:
  *  - buys the cheapest available pad as soon as it is affordable;
  *  - rebirths once it can afford it and the next pad costs more than a rebirth;
+ *    while saving for that rebirth it only makes small (≤ 25 % of it) buys;
+ *  - V4: also buys Vault-House room tiers (cheapest first; they persist);
  *  - each trip picks the zone with the best expected income gain per second,
  *    discounted by catch risk; sees a few relics there and steals the best;
  *  - walks out at full speed, back at carry speed; can be caught (relic lost).
@@ -24,6 +26,7 @@ import {
 import { getRealSpeedMultiplier, getSpeedUpgradeCost, MAX_SPEED_LEVEL } from '../../data/speedConfig';
 import { canEnterZone } from '../../data/zoneAccessConfig';
 import { HOLD_TIME_BY_RARITY } from '../interact/Interactions';
+import { availablePurchases, houseBonuses, roomKey, type HouseTiers } from '../../data/baseTierConfig';
 
 export type Zone = 1 | 2 | 3;
 
@@ -50,6 +53,10 @@ export interface SimParams {
   speedCost?: (level: number) => number;
   /** Whether the player buys Shoe Shop speed levels. */
   buySpeed?: boolean;
+  /** V4 D1: whether the player buys Vault-House room tiers (persist through rebirth). */
+  buyHouse?: boolean;
+  /** While saving for a rebirth, the biggest buy allowed as a fraction of its cost. */
+  saveSpendFrac?: number;
 }
 
 export const DEFAULT_SIM: SimParams = {
@@ -67,7 +74,7 @@ export const DEFAULT_SIM: SimParams = {
 
 export interface SimEvent {
   t: number;
-  kind: 'pad' | 'rebirth' | 'trip';
+  kind: 'pad' | 'rebirth' | 'trip' | 'house';
   id: string;
   zone?: Zone;
   cash: number;
@@ -84,6 +91,26 @@ export interface SimResult {
   allPedestalsAt: number | null;
   events: SimEvent[];
   finalCps: number;
+  /** Times (s) of every rebirth. */
+  rebirthTimes: number[];
+  /** Times (s) of every purchase of any kind (pads, speed, house, rebirth). */
+  purchaseTimes: number[];
+  /** Final Vault Level (house tiers owned). */
+  vaultLevel: number;
+  house: Record<string, number>;
+}
+
+/** Longest stretch without any purchase inside [from, to) seconds of a run. */
+export function maxGapBetween(r: SimResult, from: number, to: number): number {
+  let prev = from;
+  let gap = 0;
+  for (const t of r.purchaseTimes) {
+    if (t < from) continue;
+    gap = Math.max(gap, Math.min(t, to) - prev);
+    if (t >= to) return gap;
+    prev = t;
+  }
+  return Math.max(gap, to - prev);
 }
 
 interface Placed {
@@ -154,11 +181,14 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
   const res: SimResult = {
     firstPadAt: null, firstZone2TripAt: null, firstZone3TripAt: null, firstRebirthAt: null,
     maxUpgradeGapSec: 0, allPedestalsAt: null, events, finalCps: 0,
+    rebirthTimes: [], purchaseTimes: [], vaultLevel: 0, house: {},
   };
+  const house: Record<string, number> = {};
+  const hb = () => houseBonuses(house as HouseTiers, rebirths);
   let lastPurchase = 0;
   let tutorialDone = false;
 
-  const cps = () => placed.reduce((s, x) => s + x.rate, 0) * getRebirthMultiplier(rebirths);
+  const cps = () => placed.reduce((s, x) => s + x.rate, 0) * getRebirthMultiplier(rebirths) * (p.buyHouse === false ? 1 : hb().incomeMult);
   const slots = () => getUnlockedPedestalIndices(pads).size;
   const advance = (dt: number) => {
     cash += cps() * dt;
@@ -178,7 +208,13 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
         .sort((a, b) => a.cost - b.cost)[0];
       const nextSpeed =
         p.buySpeed !== false && speedLevel < MAX_SPEED_LEVEL ? { id: `speed_${speedLevel + 1}`, cost: speedCost(speedLevel) } : undefined;
-      const next = [nextPad, nextSpeed].filter((x): x is { id: string; cost: number } => !!x).sort((a, b) => a.cost - b.cost)[0];
+      const nextHouse =
+        p.buyHouse === false
+          ? undefined
+          : availablePurchases(house as HouseTiers, rebirths)
+              .map((h) => ({ id: `house_${roomKey(h.floor, h.room)}`, cost: h.cost }))
+              .sort((a, b) => a.cost - b.cost)[0];
+      const next = [nextPad, nextSpeed, nextHouse].filter((x): x is { id: string; cost: number } => !!x).sort((a, b) => a.cost - b.cost)[0];
       const rebirthCost = (p.rebirthCost ?? getNextRebirthCost)(rebirths);
       const padsLeft = nextPad !== undefined;
       if (cash >= rebirthCost && (!padsLeft || nextPad!.cost > rebirthCost)) {
@@ -186,6 +222,8 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
         pads = [];
         placed = [];
         rebirths++;
+        res.rebirthTimes.push(t);
+        res.purchaseTimes.push(t);
         events.push({ t, kind: 'rebirth', id: `rebirth_${rebirths}`, cash, cps: cps() });
         if (res.firstRebirthAt === null) {
           res.firstRebirthAt = t;
@@ -195,7 +233,18 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
         continue;
       }
       if (!next || cash < next.cost) return;
+      // Saving for rebirth (pads done or the next pad costs more than rebirthing):
+      // only small "fun" buys, like a real player would.
+      const saving = !padsLeft || nextPad!.cost > rebirthCost;
+      if (saving && next.cost > (p.saveSpendFrac ?? 0.25) * rebirthCost) return;
       cash -= next.cost;
+      res.purchaseTimes.push(t);
+      if (next.id.startsWith('house_')) {
+        const k = next.id.slice(6);
+        house[k] = (house[k] ?? 0) + 1;
+        events.push({ t, kind: 'house', id: next.id, cash, cps: cps() });
+        continue;
+      }
       if (next.id.startsWith('speed_')) speedLevel++;
       else pads.push(next.id);
       events.push({ t, kind: 'pad', id: next.id, cash, cps: cps() });
@@ -264,6 +313,7 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
     const wasTutorial = !tutorialDone;
     tutorialDone = true;
 
+    if (p.buyHouse !== false) cash += rate * getRebirthMultiplier(rebirths) * hb().depositSec;
     if (placed.length < slots()) {
       placed.push({ relicId: pick.relic.id, mutation: pick.mutation, rate });
     } else {
@@ -285,6 +335,8 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
   }
   if (res.firstRebirthAt === null) res.maxUpgradeGapSec = Math.max(res.maxUpgradeGapSec, t - lastPurchase);
   res.finalCps = cps();
+  res.vaultLevel = Object.values(house).reduce((a, b) => a + b, 0);
+  res.house = house;
   return res;
 }
 
@@ -316,4 +368,28 @@ export function summarizeEconomy(runs = 40, over: Partial<SimParams> = {}): SimS
     allPedestalsAt: med((r) => r.allPedestalsAt),
     maxUpgradeGapP90: gaps[Math.floor(gaps.length * 0.9)]!,
   };
+}
+
+// ---------------------------------------------------------------- V4 D4 raid-time gate
+
+/**
+ * Modelled cost of each Heat mutator on one raid (assumptions, documented in
+ * md/V4_CLAUDE_PLAN.md): timed doors / sensor avoidance add waiting time;
+ * sensors and drones raise the catch chance.
+ */
+export const HEAT_RAID_OVERHEAD_SEC = 3;
+export const HEAT_RAID_CATCH_ADD = 0.02;
+
+/**
+ * Expected seconds per *successful* raid in `zone` (geometric retries: every
+ * attempt costs a round trip; a catch adds the respawn penalty).
+ */
+export function raidSecondsPerSuccess(
+  zone: Zone,
+  opts: { speedMult: number; mutators: number },
+  p: SimParams = DEFAULT_SIM
+): number {
+  const trip = (2 * p.tripMeters[zone]) / (p.baseSpeed * opts.speedMult) + p.overheadSec + opts.mutators * HEAT_RAID_OVERHEAD_SEC;
+  const catchP = Math.min(0.9, p.catchChance[zone] + opts.mutators * HEAT_RAID_CATCH_ADD);
+  return (trip + catchP * p.respawnPenaltySec) / (1 - catchP);
 }

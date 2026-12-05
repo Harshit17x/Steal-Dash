@@ -6,6 +6,10 @@ export interface InputSnapshot {
   gadgetPressed: boolean;
   interactPressed: boolean;
   emotePressed: boolean;
+  /** V4 D4: Dash (Q). */
+  dashPressed?: boolean;
+  /** V4 D6: hold R to show the guide locator line. */
+  locatorHeld?: boolean;
   /** Interact currently held (F / mobile USE / gamepad B) — drives hold-to-steal. */
   interactHeld?: boolean;
   cameraYawDelta: number;
@@ -24,6 +28,8 @@ export class InputManager {
   private pendingGadgetPress = false;
   private pendingInteractPress = false;
   private pendingEmotePress = false;
+  private pendingDashPress = false;
+  private pendingLocatorPress = false;
   private pendingYawDelta = 0;
   private pendingPitchDelta = 0;
   private pendingZoomDelta = 0;
@@ -141,6 +147,16 @@ export class InputManager {
     this.pendingEmotePress = true;
   }
 
+  /** V4 AG-9: pulse the Guide v3 locator from touch/UI controls. */
+  /** Mobile DASH button (same as pressing Q). */
+  triggerDash(): void {
+    this.pendingDashPress = true;
+  }
+
+  triggerLocator(): void {
+    this.pendingLocatorPress = true;
+  }
+
   setCameraSensitivity(value: number): void {
     this.sensitivity = Number.isFinite(value) ? Math.max(0.5, Math.min(2.0, value)) : 1.0;
   }
@@ -195,6 +211,8 @@ export class InputManager {
       gadgetPressed: this.pendingGadgetPress,
       interactPressed: this.pendingInteractPress,
       emotePressed: this.pendingEmotePress,
+      dashPressed: this.pendingDashPress,
+      locatorHeld: this.keys.has('KeyR') || this.pendingLocatorPress,
       interactHeld: this.keys.has('KeyF') || this.virtualInteractHeld,
       cameraYawDelta: this.pendingYawDelta,
       cameraPitchDelta: this.pendingPitchDelta,
@@ -205,6 +223,8 @@ export class InputManager {
     this.pendingGadgetPress = false;
     this.pendingInteractPress = false;
     this.pendingEmotePress = false;
+    this.pendingDashPress = false;
+    this.pendingLocatorPress = false;
     this.pendingYawDelta = 0;
     this.pendingPitchDelta = 0;
     this.pendingZoomDelta = 0;
@@ -213,6 +233,9 @@ export class InputManager {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    // CrazyGames runs the game in an iframe: Space / arrows must not scroll the host page.
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (e.code === 'Space' && !e.repeat) {
       this.pendingJumpPress = true;
     }
@@ -224,6 +247,9 @@ export class InputManager {
     }
     if (e.code === 'KeyG' && !e.repeat) {
       this.pendingEmotePress = true;
+    }
+    if (e.code === 'KeyQ' && !e.repeat) {
+      this.pendingDashPress = true;
     }
     this.keys.add(e.code);
   }

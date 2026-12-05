@@ -9,6 +9,7 @@ import {
   isPadAvailable,
   TYCOON_PADS,
 } from '../data/tycoonConfig';
+import { MILESTONE_EVERY, MILESTONE_INCOME } from '../data/baseTierConfig';
 import type { GameStore } from '../state/GameStore';
 import { getUtcDayKey } from '../systems/DailyChestSystem';
 import { rarityGem } from './art';
@@ -48,6 +49,16 @@ export interface HudObjective {
   text: string;
 }
 
+export interface HudGoalLine {
+  id: string;
+  tier: 'short' | 'mid' | 'long';
+  label: string;
+  progress: number;
+  costText: string;
+  affordable?: boolean;
+  onSelect?: () => void;
+}
+
 export class HudController {
   private cashChip: HTMLDivElement;
   private cashEl: HTMLSpanElement;
@@ -68,6 +79,15 @@ export class HudController {
   private objectiveLabelEl: HTMLSpanElement;
   private objectivePctEl: HTMLSpanElement;
   private objectiveFillEl: HTMLDivElement;
+
+  private topRightEl: HTMLDivElement;
+  private settingsBtnEl: HTMLButtonElement;
+  private goalStackEl: HTMLDivElement;
+  private vaultBarEl: HTMLButtonElement;
+  private vaultLevelValEl: HTMLSpanElement;
+  private vaultFillEl: HTMLDivElement;
+  private vaultMilestoneTagEl: HTMLSpanElement;
+  private vaultTooltipEl: HTMLDivElement;
 
   private moreDotEl: HTMLSpanElement;
   private petsDotEl: HTMLSpanElement;
@@ -199,6 +219,7 @@ export class HudController {
 
     const topRight = document.createElement('div');
     topRight.className = 'hud-right-top';
+    this.topRightEl = topRight;
 
     this.nightChipEl = document.createElement('div');
     this.nightChipEl.className = 'hud-night-chip hud-primary-item';
@@ -212,6 +233,7 @@ export class HudController {
     this.nightChipEl.append(this.nightIconWrap, this.nightLabelEl);
 
     const settingsBtn = document.createElement('button');
+    this.settingsBtnEl = settingsBtn;
     settingsBtn.type = 'button';
     settingsBtn.className = 'hud-top-btn hud-settings-btn hud-primary-item';
     settingsBtn.setAttribute('aria-label', 'Settings');
@@ -329,11 +351,54 @@ export class HudController {
     this.promptBtn.className = 'sd-btn sd-btn--gold hud-interact-prompt hidden';
     this.promptBtn.addEventListener('click', () => this.actions.onTriggerInteract());
 
+    // V4 AG-2: Top-left 3-line Goal Stack + Vault Level bar (hidden until GoalDirector/BaseTierSystem feeds them)
+    const topLeft = document.createElement('div');
+    topLeft.className = 'hud-top-left';
+
+    this.goalStackEl = document.createElement('div');
+    this.goalStackEl.className = 'hud-goal-stack hidden';
+    this.goalStackEl.setAttribute('aria-label', 'Progression Objectives');
+
+    this.vaultBarEl = document.createElement('button');
+    this.vaultBarEl.type = 'button';
+    this.vaultBarEl.className = 'hud-vault-bar hidden';
+    this.vaultBarEl.setAttribute('aria-label', 'Vault Level and Milestones');
+
+    const vaultTop = document.createElement('div');
+    vaultTop.className = 'hud-vault-top';
+    this.vaultLevelValEl = document.createElement('span');
+    this.vaultLevelValEl.className = 'hud-vault-lv';
+    this.vaultMilestoneTagEl = document.createElement('span');
+    this.vaultMilestoneTagEl.className = 'hud-vault-ms';
+    vaultTop.append(this.vaultLevelValEl, this.vaultMilestoneTagEl);
+
+    const vaultTrack = document.createElement('div');
+    vaultTrack.className = 'hud-vault-track';
+    this.vaultFillEl = document.createElement('div');
+    this.vaultFillEl.className = 'hud-vault-fill';
+    vaultTrack.appendChild(this.vaultFillEl);
+    for (let t = 1; t < MILESTONE_EVERY; t++) {
+      const tick = document.createElement('span');
+      tick.className = 'hud-vault-tick';
+      tick.style.left = `${(t / MILESTONE_EVERY) * 100}%`;
+      vaultTrack.appendChild(tick);
+    }
+
+    this.vaultTooltipEl = document.createElement('div');
+    this.vaultTooltipEl.className = 'hud-vault-tooltip';
+    this.vaultTooltipEl.setAttribute('role', 'tooltip');
+
+    this.vaultBarEl.append(vaultTop, vaultTrack, this.vaultTooltipEl);
+    this.vaultBarEl.addEventListener('click', () => this.vaultBarEl.classList.toggle('is-tip-open'));
+
+    topLeft.append(this.goalStackEl, this.vaultBarEl);
+
     hud.append(
       this.wardenVignette,
       this.speedLinesEl,
       this.screenFlashEl,
       topBar,
+      topLeft,
       leftRail,
       bottomLeft,
       this.marketChipEl,
@@ -374,6 +439,74 @@ export class HudController {
   setObjectiveOverride(objective: HudObjective | null): void {
     this.customObjective = objective;
     this.renderObjective();
+  }
+
+  /** Insert an extra top-right button cleanly beside Night Timer & Settings. */
+  mountTopRightControl(el: HTMLElement): void {
+    this.topRightEl.insertBefore(el, this.settingsBtnEl);
+  }
+
+  /** AG-2: Render Short / Mid / Long goal lines in the top-left tracker. */
+  setGoalStack(goals: readonly HudGoalLine[] | null): void {
+    this.goalStackEl.innerHTML = '';
+    if (!goals || goals.length === 0) {
+      this.goalStackEl.classList.add('hidden');
+      return;
+    }
+    this.goalStackEl.classList.remove('hidden');
+    for (const goal of goals.slice(0, 3)) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `hud-goal-line is-${goal.tier}${goal.affordable ? ' is-affordable' : ''}`;
+      btn.setAttribute('data-goal-id', goal.id);
+      btn.addEventListener('click', () => goal.onSelect?.());
+
+      const head = document.createElement('div');
+      head.className = 'hud-goal-head';
+
+      const tierTag = document.createElement('span');
+      tierTag.className = 'hud-goal-tier';
+      tierTag.textContent = goal.tier.toUpperCase();
+
+      const labelEl = document.createElement('span');
+      labelEl.className = 'hud-goal-label';
+      labelEl.textContent = goal.label;
+
+      const costEl = document.createElement('span');
+      costEl.className = 'hud-goal-cost';
+      costEl.textContent = goal.costText;
+
+      head.append(tierTag, labelEl, costEl);
+
+      const bar = document.createElement('div');
+      bar.className = 'hud-goal-bar';
+      const fill = document.createElement('div');
+      fill.className = 'hud-goal-fill';
+      const pct = Math.max(0, Math.min(1, goal.progress));
+      fill.style.width = `${Math.round(pct * 100)}%`;
+      bar.appendChild(fill);
+
+      btn.append(head, bar);
+      this.goalStackEl.appendChild(btn);
+    }
+  }
+
+  /** AG-2: Render Vault Level progress bar with a milestone marker every 5 levels. */
+  setVaultLevel(level: number | null, nextRewardText?: string): void {
+    if (level === null || level < 0) {
+      this.vaultBarEl.classList.add('hidden');
+      return;
+    }
+    this.vaultBarEl.classList.remove('hidden');
+    const clamped = Math.max(0, Math.floor(level));
+    const step = clamped % MILESTONE_EVERY;
+    const nextMs = Math.floor(clamped / MILESTONE_EVERY + 1) * MILESTONE_EVERY;
+    this.vaultLevelValEl.textContent = `VAULT LV ${clamped}`;
+    this.vaultMilestoneTagEl.textContent = `Next ★ Lv ${nextMs}`;
+    this.vaultFillEl.style.width = `${Math.round((step / MILESTONE_EVERY) * 100)}%`;
+    this.vaultTooltipEl.textContent =
+      nextRewardText ??
+      `Lv ${nextMs} Milestone: +${Math.round(MILESTONE_INCOME * 100)}% All Cash Income`;
   }
 
   setQuestDot(claimable: boolean): void {

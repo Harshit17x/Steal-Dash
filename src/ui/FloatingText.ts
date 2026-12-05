@@ -107,6 +107,10 @@ const TAG_FADE_END = 26;
 /** Pads / signs fade between these. */
 const PAD_FADE_START = 28;
 
+/** V4 D5: max simultaneous non-alert world popups. */
+const MAX_LIVE_POPUPS = 6;
+const _spawnTmp = new THREE.Vector3();
+
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 function setUse(use: SVGUseElement, name: string): void {
@@ -238,9 +242,29 @@ export class FloatingText {
   }
 
   spawn(text: string, color: string, x: number, y: number, z: number, scale = 1): void {
-    const slot = this.pool.find((item) => !item.active) ?? this.pool[0]!;
     const art = popupArt(text);
     const isAlert = art === 'art-alert' || art === 'art-question';
+    // V4 D5: collapse duplicates (same text, nearby, still young) and cap the
+    // number of non-alert popups on screen so pickups never carpet the view.
+    let live = 0;
+    for (const item of this.pool) {
+      if (!item.active) continue;
+      if (item.textEl.textContent === text && item.age < 0.45 && item.worldPos.distanceToSquared(_spawnTmp.set(x, y, z)) < 9) {
+        item.age = 0;
+        return;
+      }
+      if (!item.isAlert) live++;
+    }
+    if (!isAlert && live >= MAX_LIVE_POPUPS) {
+      // Recycle the oldest non-alert popup instead of adding another.
+      let oldest: FloatingEntry | null = null;
+      for (const item of this.pool) if (item.active && !item.isAlert && (!oldest || item.age > oldest.age)) oldest = item;
+      if (oldest) {
+        oldest.active = false;
+        oldest.el.classList.add('hidden');
+      }
+    }
+    const slot = this.pool.find((item) => !item.active) ?? this.pool[0]!;
     slot.active = true;
     slot.worldPos.set(x, y, z);
     slot.age = 0;

@@ -291,4 +291,29 @@ export const ICONS_24 = {
     ${sparkle(17.4, 8.2, 5, '#fff3a0', 1.6)}
     ${sparkle(6.6, 9.4, 2.2, '#fff', 1.1)}
   `),
+
+  /** Notification bell (AG-1 top-right log trigger). */
+  'art-bell': def(`
+    <circle cx="12" cy="4.2" r="1.8" fill="${GOLD}" ${ol(1.6)}/>
+    <path d="M6.4 10.6a5.6 5.6 0 0 1 11.2 0c0 3.4 1.8 5 2.4 6.2H4c.6-1.2 2.4-2.8 2.4-6.2z" fill="${GOLD}" ${ol()}/>
+    <path d="M5.4 16.8h13.2" stroke="${GOLD_DK}" stroke-width="2" stroke-linecap="round"/>
+    <path d="M9.6 18.4a2.4 2.4 0 0 0 4.8 0" fill="${GOLD_DK}" ${ol(1.6)}/>
+    <path d="M8.6 9.8a3.8 3.8 0 0 1 2.2-2.6" ${hi(1.4, 0.9)}/>
+  `),
+
+  /** Shield icon (AG-2 Defend room tag). */
+  'art-shield': def(`
+    <path d="M12 2.6 4.4 5.8v5.8c0 4.9 3.3 8.8 7.6 10.2 4.3-1.4 7.6-5.3 7.6-10.2V5.8z" fill="${BLUE}" ${ol()}/>
+    <path d="M12 5.4v13.6c2.8-1.2 4.8-4 4.8-7.4V7.4z" fill="${BLUE_DK}" opacity=".45"/>
+    <path d="M7.6 8.4 11 7" ${hi(1.4, 0.85)}/>
+  `),
+
+  /** Compass / locator reticle (AG-9 edge pip & mobile locate button). */
+  'art-locate': def(`
+    <circle cx="12" cy="12" r="8.2" fill="${BLUE}" ${ol()}/>
+    <circle cx="12" cy="12" r="5" fill="#1d2433" opacity=".32"/>
+    <polygon points="12,5.6 15,12 12,11 9,12" fill="${GOLD}"/>
+    <polygon points="12,18.4 15,12 12,13 9,12" fill="#ffffff"/>
+    <circle cx="12" cy="12" r="1.4" fill="#ffffff" stroke="${INK}" stroke-width="1.2"/>
+  `),
 } satisfies Record<string, ArtDef>;

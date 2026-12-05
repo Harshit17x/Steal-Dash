@@ -5,6 +5,12 @@
  */
 import * as THREE from 'three';
 import type { NavGrid, NavPoint } from './NavGrid';
+import { PEAK_HEIGHT } from '../parkour/JumpMetrics';
+
+/** V4 D6: route points may mark a jump segment (drawn as a dotted parabola). */
+export type GuidePoint = NavPoint & { jump?: boolean };
+/** Custom route (e.g. through a parkour course). Return null to use the NavGrid. */
+export type RouteOverride = (from: THREE.Vector3, to: THREE.Vector3, grid: NavGrid) => GuidePoint[] | null;
 
 const MAX_ARROWS = 28;
 const SPACING = 1.7;
@@ -48,12 +54,66 @@ function chevronGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+function makeChevronTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  // Ground-projected crisp ink-outlined chevron decal pointing along -Z (up on UV).
+  ctx.beginPath();
+  ctx.moveTo(32, 6);
+  ctx.lineTo(58, 44);
+  ctx.lineTo(44, 56);
+  ctx.lineTo(32, 34);
+  ctx.lineTo(20, 56);
+  ctx.lineTo(6, 44);
+  ctx.closePath();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#1d2433';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeParabolaDotTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.beginPath();
+  ctx.arc(32, 32, 22, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#1d2433';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(32, 32, 9, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff3b0';
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export class GuideArrows {
   readonly group = new THREE.Group();
   private arrows: THREE.InstancedMesh;
+  private jumpDots: THREE.InstancedMesh;
   private marker: THREE.Mesh;
   private mat: THREE.MeshBasicMaterial;
-  private path: NavPoint[] = [];
+  private dotMat: THREE.MeshBasicMaterial;
+  private chevronTex: THREE.CanvasTexture | null;
+  private dotTex: THREE.CanvasTexture | null;
+  private path: GuidePoint[] = [];
   private cum: number[] = [];
   private repathTimer = 0;
   private lastTarget = new THREE.Vector3(Infinity, 0, 0);
@@ -65,24 +125,48 @@ export class GuideArrows {
   alpha = 1;
   /** For tests/debug: whether the last search reached the target. */
   lastReached = false;
+  /** V4 D6: traversal links (courses) layered over the NavGrid. */
+  routeOverride: RouteOverride | null = null;
 
   constructor(private grid: NavGrid) {
     this.group.name = 'advanced_guide';
+    this.chevronTex = makeChevronTexture();
+    this.dotTex = makeParabolaDotTexture();
     this.mat = new THREE.MeshBasicMaterial({
       color: 0xffd34d,
+      map: this.chevronTex,
       transparent: true,
+      alphaTest: this.chevronTex ? 0.12 : 0,
       opacity: 0.92,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    this.arrows = new THREE.InstancedMesh(chevronGeometry(), this.mat, MAX_ARROWS);
+    const arrowGeo = this.chevronTex ? new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2) : chevronGeometry();
+    this.arrows = new THREE.InstancedMesh(arrowGeo, this.mat, MAX_ARROWS);
     this.arrows.name = 'advanced_guide_arrows';
     this.arrows.frustumCulled = false;
     this.arrows.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.arrows.count = 0;
     this.arrows.renderOrder = 2;
+
+    this.dotMat = new THREE.MeshBasicMaterial({
+      color: 0xffd34d,
+      map: this.dotTex,
+      transparent: true,
+      alphaTest: this.dotTex ? 0.12 : 0,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const dotGeo = this.dotTex ? new THREE.PlaneGeometry(0.46, 0.46).rotateX(-Math.PI / 2) : new THREE.SphereGeometry(0.16, 8, 6);
+    this.jumpDots = new THREE.InstancedMesh(dotGeo, this.dotMat, MAX_ARROWS);
+    this.jumpDots.name = 'advanced_guide_jump_dots';
+    this.jumpDots.frustumCulled = false;
+    this.jumpDots.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.jumpDots.count = 0;
+    this.jumpDots.renderOrder = 3;
 
     const shaft = new THREE.CylinderGeometry(0.12, 0.12, 0.6, 8).translate(0, 0.62, 0);
     const tip = new THREE.ConeGeometry(0.34, 0.5, 8).rotateX(Math.PI).translate(0, 0.08, 0);
@@ -103,14 +187,14 @@ export class GuideArrows {
     this.marker.name = 'advanced_guide_marker';
     this.marker.visible = false;
 
-    this.group.add(this.arrows, this.marker);
+    this.group.add(this.arrows, this.jumpDots, this.marker);
   }
 
   get arrowCount(): number {
-    return this.arrows.count;
+    return this.arrows.count + this.jumpDots.count;
   }
 
-  get currentPath(): readonly NavPoint[] {
+  get currentPath(): readonly GuidePoint[] {
     return this.path;
   }
 
@@ -118,16 +202,19 @@ export class GuideArrows {
     this.t += dt;
     if (!this.enabled || this.alpha <= 0.01 || !target || from.distanceTo(target.position) < HIDE_RADIUS) {
       this.arrows.count = 0;
+      this.jumpDots.count = 0;
       this.marker.visible = false;
       this.path = [];
       return;
     }
     this.mat.opacity = 0.92 * this.alpha;
+    this.dotMat.opacity = 0.92 * this.alpha;
     const markerMat = this.marker.material as THREE.MeshBasicMaterial;
     markerMat.transparent = this.alpha < 1;
     markerMat.opacity = this.alpha;
     if (target.color !== undefined) {
       this.mat.color.setHex(target.color);
+      this.dotMat.color.setHex(target.color);
       (this.marker.material as THREE.MeshBasicMaterial).color.setHex(target.color);
     }
 
@@ -154,7 +241,8 @@ export class GuideArrows {
     this.repathTimer = 0.35;
     this.lastTarget.copy(to);
     this.lastFrom.copy(from);
-    const res = this.grid.findPath(from.x, from.y, from.z, to.x, to.y, to.z);
+    const custom = this.routeOverride?.(from, to, this.grid) ?? null;
+    const res = custom ? { points: custom, reached: true } : this.grid.findPath(from.x, from.y, from.z, to.x, to.y, to.z);
     this.lastReached = res.reached;
     this.path = res.points;
     if (this.path.length > 0) {
@@ -172,6 +260,7 @@ export class GuideArrows {
     const total = this.cum[this.cum.length - 1] ?? 0;
     if (this.path.length < 2 || total < 0.5) {
       this.arrows.count = 0;
+      this.jumpDots.count = 0;
       return;
     }
     // Keep the path anchored to where the player is now.
@@ -183,9 +272,10 @@ export class GuideArrows {
     const len = Math.min(MAX_LENGTH, total + shift);
 
     this.flow = (this.flow + dt * FLOW_SPEED) % SPACING;
-    let count = 0;
+    let arrowCount = 0;
+    let dotCount = 0;
     let seg = 1;
-    for (let d = START_OFFSET + this.flow; d < len - 0.6 && count < MAX_ARROWS; d += SPACING) {
+    for (let d = START_OFFSET + this.flow; d < len - 0.6 && arrowCount + dotCount < MAX_ARROWS; d += SPACING) {
       // Find the segment containing distance d.
       while (seg < this.path.length - 1 && this.cumAt(seg, shift) < d) seg++;
       const pa = this.path[seg - 1]!, pb = this.path[seg]!;
@@ -194,7 +284,10 @@ export class GuideArrows {
       const t = Math.min(1, Math.max(0, (d - segStart) / segLen));
       const x = pa.x + (pb.x - pa.x) * t;
       const z = pa.z + (pb.z - pa.z) * t;
-      const y = (this.grid.heightAt(x, z) ?? pa.y + (pb.y - pa.y) * t) + LIFT;
+      // Jumps: dotted arc from the real jump apex; ground segments hug the floor.
+      const y = pb.jump
+        ? pa.y + (pb.y - pa.y) * t + 4 * PEAK_HEIGHT * 0.75 * t * (1 - t) + LIFT
+        : (this.grid.heightAt(x, z) ?? pa.y + (pb.y - pa.y) * t) + LIFT;
       const yaw = Math.atan2(-(pb.x - pa.x), -(pb.z - pa.z));
       // Fade in near the player, fade out at the far end.
       const fadeIn = Math.min(1, (d - START_OFFSET) / 1.2 + 0.25);
@@ -204,10 +297,16 @@ export class GuideArrows {
       _q.setFromAxisAngle(_up, yaw);
       _p.set(x, y, z);
       _s.set(sc, 1, sc);
-      this.arrows.setMatrixAt(count++, _m.compose(_p, _q, _s));
+      if (pb.jump) {
+        this.jumpDots.setMatrixAt(dotCount++, _m.compose(_p, _q, _s));
+      } else {
+        this.arrows.setMatrixAt(arrowCount++, _m.compose(_p, _q, _s));
+      }
     }
-    this.arrows.count = count;
+    this.arrows.count = arrowCount;
+    this.jumpDots.count = dotCount;
     this.arrows.instanceMatrix.needsUpdate = true;
+    this.jumpDots.instanceMatrix.needsUpdate = true;
   }
 
   /** Horizontal distance from a point to the current route polyline (skips the live first segment). */
@@ -234,7 +333,11 @@ export class GuideArrows {
 
   dispose(): void {
     this.arrows.geometry.dispose();
+    this.jumpDots.geometry.dispose();
     this.mat.dispose();
+    this.dotMat.dispose();
+    this.chevronTex?.dispose();
+    this.dotTex?.dispose();
     this.marker.geometry.dispose();
     (this.marker.material as THREE.Material).dispose();
   }

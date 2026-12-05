@@ -16,6 +16,8 @@ export const CHASED_COLOR = 0xff5a36;
 export const EXPERT_AFTER_SEC = 15 * 60;
 export const IDLE_SHOW_SEC = 20;
 export const NEW_KIND_SHOW_SEC = 12;
+/** V4 D6: hold the locator key → the line shows for this long, then fades. */
+export const LOCATOR_SHOW_SEC = 4;
 const FADE_PER_SEC = 1.6;
 
 export interface DirectorInput {
@@ -29,6 +31,10 @@ export interface DirectorInput {
   chaser: { x: number; z: number } | null;
   /** Safe points (home plot centre, hub). The nearest one is used. */
   safe: readonly { x: number; y: number; z: number }[];
+  /** V4 D6: locator key held (hold R / tap compass). */
+  locator?: boolean;
+  /** V4 D6: guide defaults off after the tutorial (arrows only on demand / idle / chased). */
+  retireAfterTutorial?: boolean;
 }
 
 export class GuideDirector {
@@ -36,6 +42,8 @@ export class GuideDirector {
   playTime: number;
   alpha = 1;
   mode: 'normal' | 'chased' | 'retired' = 'normal';
+  /** Most recent resolved guide target (including chased safe-point target). */
+  lastTarget: GuideTarget | null = null;
   private idle = 0;
   private showTimer = 0;
   private seenKinds = new Set<string>();
@@ -44,6 +52,11 @@ export class GuideDirector {
   constructor(playTime = 0, makeVec: (x: number, y: number, z: number) => GuideTarget['position']) {
     this.playTime = playTime;
     this.chasedTarget = { position: makeVec(0, 0, 0), color: CHASED_COLOR, kind: 'chased', avoid: [], repathEvery: 0.5 };
+  }
+
+  /** Remaining seconds on the active locator pulse (0..LOCATOR_SHOW_SEC). */
+  get locatorRemaining(): number {
+    return this.showTimer;
   }
 
   update(i: DirectorInput): GuideTarget | null {
@@ -62,18 +75,21 @@ export class GuideDirector {
       this.fadeTo(1, i.dt);
       this.chasedTarget.position.set(best.x, best.y, best.z);
       this.chasedTarget.avoid = [{ x: i.chaser.x, z: i.chaser.z, r: 7, cost: 16 }];
+      this.lastTarget = this.chasedTarget;
       return this.chasedTarget;
     }
 
+    if (i.locator) this.showTimer = Math.max(this.showTimer, LOCATOR_SHOW_SEC);
     const kind = i.base?.kind;
     if (kind && !this.seenKinds.has(kind)) {
       this.seenKinds.add(kind);
       if (this.playTime >= EXPERT_AFTER_SEC) this.showTimer = NEW_KIND_SHOW_SEC;
     }
-    const expert = this.playTime >= EXPERT_AFTER_SEC && kind !== 'tutorial';
+    const expert = (this.playTime >= EXPERT_AFTER_SEC || i.retireAfterTutorial === true) && kind !== 'tutorial';
     const show = !expert || this.idle >= IDLE_SHOW_SEC || this.showTimer > 0;
     this.mode = show ? 'normal' : 'retired';
     this.fadeTo(show ? 1 : 0, i.dt);
+    this.lastTarget = i.base;
     return i.base;
   }
 

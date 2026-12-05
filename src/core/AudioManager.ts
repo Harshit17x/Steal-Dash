@@ -1,4 +1,5 @@
 import type { EventBus } from './EventBus';
+import { MILESTONE_EVERY } from '../data/baseTierConfig';
 
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -11,6 +12,8 @@ export class AudioManager {
   private lastCashTime = 0;
   private wardenState: 'PATROL' | 'ALERT' | 'CHASE' | 'RETURN' = 'PATROL';
   private alarmCooldown = 0;
+  private securitySirenCooldown = 0;
+  private crackingCooldown = 0;
   private laserHumCooldown = 0;
   private ambientCooldown = 1.2;
   private ambientStep = 0;
@@ -262,6 +265,78 @@ export class AudioManager {
     });
   }
 
+  playCheckpointChime(): void {
+    const notes = [659.25, 830.61, 987.77];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.playTone(n, n * 1.03, 0.16, 'sine', 0.13), idx * 55);
+    });
+  }
+
+  playVoidRespawn(): void {
+    this.playTone(420, 140, 0.22, 'sine', 0.13);
+    setTimeout(() => this.playTone(320, 680, 0.11, 'triangle', 0.11), 95);
+  }
+
+  playFloorUnlockFanfare(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.playTone(n, n * 1.015, 0.28, idx % 2 === 0 ? 'triangle' : 'sine', 0.16), idx * 75);
+    });
+  }
+
+  playWingMilestoneJingle(): void {
+    const notes = [587.33, 739.99, 880, 1174.66];
+    notes.forEach((n, idx) => {
+      setTimeout(() => this.playTone(n, n * 1.02, 0.2, 'sine', 0.14), idx * 65);
+    });
+  }
+
+  playNotificationChime(priority: 0 | 1): void {
+    if (priority === 0) {
+      this.playTone(740, 880, 0.11, 'triangle', 0.13);
+      setTimeout(() => this.playTone(880, 1046.5, 0.14, 'triangle', 0.14), 105);
+    } else {
+      this.playTone(659.25, 880, 0.12, 'sine', 0.1);
+    }
+  }
+
+  playAlertStinger(tier: 1 | 2 | 3): void {
+    if (tier === 1) {
+      this.playTone(440, 466.16, 0.18, 'triangle', 0.11);
+    } else if (tier === 2) {
+      this.playTone(523.25, 698.46, 0.16, 'sawtooth', 0.12);
+      setTimeout(() => this.playTone(698.46, 783.99, 0.18, 'triangle', 0.11), 80);
+    } else {
+      this.playTone(659.25, 932.33, 0.18, 'sawtooth', 0.15);
+      setTimeout(() => this.playTone(880, 1174.66, 0.22, 'sawtooth', 0.14), 75);
+    }
+  }
+
+  updateSecuritySiren(dt: number, alarmActive: boolean): void {
+    if (!alarmActive || this.isEffectiveMuted() || !this.ctx || this.ctx.state !== 'running') {
+      if (!alarmActive) this.securitySirenCooldown = 0;
+      return;
+    }
+    this.securitySirenCooldown -= dt;
+    if (this.securitySirenCooldown > 0) return;
+    this.securitySirenCooldown = 0.72;
+    this.playTone(780, 520, 0.26, 'sawtooth', 0.085);
+  }
+
+  playCrackingTick(nowSec = performance.now() / 1000, progress = 0): void {
+    if (nowSec - this.crackingCooldown < 0.2) return;
+    this.crackingCooldown = nowSec;
+    const p = Math.max(0, Math.min(1, progress));
+    const startFreq = 820 + p * 680;
+    const endFreq = 480 + p * 340;
+    this.playTone(startFreq, endFreq, 0.055, 'square', 0.068);
+  }
+
+  playRelockClunk(): void {
+    this.playTone(95, 42, 0.16, 'triangle', 0.16);
+    setTimeout(() => this.playTone(310, 180, 0.07, 'square', 0.1), 25);
+  }
+
   private wireEvents(): void {
     if (!this.bus) return;
     this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
@@ -275,6 +350,13 @@ export class AudioManager {
       else this.playCashChime();
     });
     this.bus.on('PAD_PURCHASED', () => this.playPadBuy());
+    this.bus.on('HOUSE_TIER_PURCHASED', ({ newFloor, vaultLevel }) => {
+      if (newFloor) {
+        this.playFloorUnlockFanfare();
+      } else if (vaultLevel > 0 && vaultLevel % MILESTONE_EVERY === 0) {
+        this.playWingMilestoneJingle();
+      }
+    });
     this.bus.on('PLAYER_CAUGHT', () => this.playCaught());
     this.bus.on('GADGET_USED', () => this.playGadget());
     this.bus.on('WARDEN_STATE_CHANGED', ({ state }) => {

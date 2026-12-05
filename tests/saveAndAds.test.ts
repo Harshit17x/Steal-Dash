@@ -71,6 +71,7 @@ describe('AdManager mute/pause safety guards & Save-Loot cooldown', () => {
     const engine = { setAdPaused: vi.fn() };
     const audio = { setAdMute: vi.fn() };
     const adMgr = new AdManager(sdk, engine, audio, bus);
+    adMgr.adsEnabled = true; // exercise guards (launch build ships with ads off)
 
     const ok = await adMgr.showRewarded('test_error_recovery');
     expect(ok).toBe(false);
@@ -84,11 +85,23 @@ describe('AdManager mute/pause safety guards & Save-Loot cooldown', () => {
     const bus = new EventBus();
     const sdk = new CrazyGamesService(bus);
     const adMgr = new AdManager(sdk, { setAdPaused: () => {} }, { setAdMute: () => {} }, bus);
+    adMgr.adsEnabled = true;
 
     const t0 = 1_000_000;
     expect(adMgr.canOfferSaveLoot(t0)).toBe(true);
     adMgr.markSaveLootOffered(t0);
     expect(adMgr.canOfferSaveLoot(t0 + 60_000)).toBe(false);
     expect(adMgr.canOfferSaveLoot(t0 + 240_000)).toBe(true);
+  });
+});
+
+describe('Launch build: ads disabled', () => {
+  it('never offers or runs ads when ADS_ENABLED is false', async () => {
+    const bus = new EventBus();
+    const sdk = new CrazyGamesService(bus);
+    const adMgr = new AdManager(sdk, { setAdPaused: () => {} }, { setAdMute: () => {} }, bus);
+    expect(adMgr.adsEnabled).toBe(false);
+    expect(adMgr.canOfferSaveLoot(1_000_000)).toBe(false);
+    expect(await adMgr.showRewarded('x')).toBe(false);
   });
 });

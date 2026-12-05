@@ -1,9 +1,10 @@
+import { availablePurchases, houseBonuses, roomKey, tierOf, topFloor, vaultLevel, type HouseBonuses } from '../data/baseTierConfig';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
 import { RELICS, type MutationType } from '../data/lootConfig';
 import type { GadgetId } from '../data/gadgetConfig';
 import { MAX_EQUIPPED_PETS, type EggTierId, type PetVariant } from '../data/petConfig';
-import { getSpeedUpgradeCost, MAX_SPEED_LEVEL } from '../data/speedConfig';
+import { getDashChargeCost, getSpeedUpgradeCost, MAX_DASH_CHARGES, MAX_SPEED_LEVEL } from '../data/speedConfig';
 import { getNextPlotExpansion } from '../data/tycoonConfig';
 
 export interface CosmeticSaveState {
@@ -76,8 +77,12 @@ export interface PlayerSaveData {
   diamonds: number;
   vaultCapLevel: number;
   speedLevel: number;
+  /** V4 D4: Dash charge capacity bought past the speed cap (0..3). */
+  dashCharges?: number;
   plotStage: number;
   rebirths: number;
+  /** V4 D1: permanent Vault-House room tiers (`f<floor>_r<room>` → 0..5). Survives rebirth. */
+  house: Record<string, number>;
   unlockedPads: string[];
   pedestals: Array<{
     slotIndex: number;
@@ -127,7 +132,7 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8) <= 4);
 
   return {
-    version: 6,
+    version: 7,
     lastSavedTimestamp: now,
     cash: 0,
     totalCashEarned: 0,
@@ -135,8 +140,10 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
     diamonds: 0,
     vaultCapLevel: 0,
     speedLevel: 0,
+    dashCharges: 0,
     plotStage: 0,
     rebirths: 0,
+    house: {},
     unlockedPads: [],
     pedestals: [],
     pets: [],
@@ -194,6 +201,8 @@ export class GameStore {
   carryStack: HeldLoot[] = [];
   /** How many relics can be carried at once (1 + carry upgrades). */
   carryCapacity = 1;
+  /** V4 D1: seconds left on the base lock (rival raids bounce off). Set on deposit. */
+  baseLockRemaining = 0;
 
   /** Room for another relic? */
   canCarryMore(): boolean {
@@ -209,6 +218,18 @@ export class GameStore {
   /** Top relic was placed / lost: the next one moves up (or hands become empty). */
   popHeld(): void {
     this.heldLoot = this.carryStack.pop() ?? null;
+  }
+
+  /** V4 D2: remove every carried relic that came from vault `courseId` (fell in the vault). */
+  takeVaultLoot(courseId: string): HeldLoot[] {
+    const out: HeldLoot[] = [];
+    const keep: HeldLoot[] = [];
+    for (const l of [...this.carryStack, ...(this.heldLoot ? [this.heldLoot] : [])]) (l.vaultId === courseId ? out : keep).push(l);
+    if (out.length === 0) return out;
+    this.heldLoot = keep.pop() ?? null;
+    this.carryStack = keep;
+    this.notify();
+    return out;
   }
 
   /** Remove and return every relic under the top one (scatter on hit). */
@@ -316,6 +337,17 @@ export class GameStore {
     return true;
   }
 
+  /** V4 D4: after Lv 25 speed purchases become Dash charges (capacity 1 → 3). */
+  buyDashCharge(): { ok: boolean; charges: number; cost: number } {
+    const owned = this.data.dashCharges ?? 0;
+    if (this.data.speedLevel < MAX_SPEED_LEVEL || owned >= MAX_DASH_CHARGES) return { ok: false, charges: owned, cost: 0 };
+    const cost = getDashChargeCost(owned);
+    if (!this.spendCash(cost)) return { ok: false, charges: owned, cost };
+    this.data.dashCharges = owned + 1;
+    this.notify();
+    return { ok: true, charges: owned + 1, cost };
+  }
+
   buySpeedUpgrade(): { ok: boolean; newLevel: number; cost: number } {
     if (this.data.speedLevel >= MAX_SPEED_LEVEL) {
       return { ok: false, newLevel: this.data.speedLevel, cost: 0 };
@@ -327,6 +359,24 @@ export class GameStore {
     this.data.speedLevel += 1;
     this.notify();
     return { ok: true, newLevel: this.data.speedLevel, cost };
+  }
+
+  /** V4 D1: house bonuses (income ×, deposit seconds, base lock, raid resist). */
+  getHouseBonuses(): HouseBonuses {
+    return houseBonuses(this.data.house ?? {}, this.data.rebirths);
+  }
+
+  /** V4 D1: buy the next tier of a house room. */
+  buyHouseTier(floor: number, room: number): { ok: boolean; cost: number; tier: number; newFloor: boolean } {
+    const house = (this.data.house ??= {});
+    const offer = availablePurchases(house, this.data.rebirths).find((p) => p.floor === floor && p.room === room);
+    if (!offer) return { ok: false, cost: 0, tier: tierOf(house, floor, room), newFloor: false };
+    if (!this.spendCash(offer.cost)) return { ok: false, cost: offer.cost, tier: offer.tier - 1, newFloor: false };
+    const newFloor = topFloor(house) < floor;
+    house[roomKey(floor, room)] = offer.tier;
+    this.bus?.emit('HOUSE_TIER_PURCHASED', { floor, room, tier: offer.tier, cost: offer.cost, vaultLevel: vaultLevel(house), newFloor });
+    this.notify();
+    return { ok: true, cost: offer.cost, tier: offer.tier, newFloor };
   }
 
   buyPlotExpansion(): { ok: boolean; newStage: number; cost: number } {

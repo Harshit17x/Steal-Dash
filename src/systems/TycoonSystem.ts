@@ -9,6 +9,7 @@ import {
   PLOT_EXPANSION_BY_PAD_ID,
   TYCOON_PADS,
   TYCOON_PAD_BY_ID,
+  getRebirthMultiplier,
 } from '../data/tycoonConfig';
 import type { GameStore } from '../state/GameStore';
 import type { BuildGroup, PadNode, PedestalNode } from '../world/LevelLoader';
@@ -291,8 +292,14 @@ export class TycoonSystem {
 
           this.store.setPedestal(ped.slotIndex, placedLoot.relicId, placedLoot.mutation);
           this.store.popHeld(); // C5: next stacked relic moves up
-          if (evalResult.instantBonus > 0) {
-            this.store.addCash(evalResult.instantBonus);
+          // V4 D1: Treasury rooms pay N seconds of the relic's income on deposit;
+          // Door rooms lock the base against rival raids for a while.
+          const house = this.store.getHouseBonuses();
+          const depositBonus = Math.round(house.depositSec * placedLoot.effectiveCashPerSec * getRebirthMultiplier(this.store.state.rebirths));
+          if (house.lockSec > 0) this.store.baseLockRemaining = Math.max(this.store.baseLockRemaining, house.lockSec);
+          const instant = evalResult.instantBonus + depositBonus;
+          if (instant > 0) {
+            this.store.addCash(instant);
           } else {
             this.store.notify();
           }
@@ -310,8 +317,8 @@ export class TycoonSystem {
           });
           this.bus.emit('FLOATING_TEXT_REQUEST', {
             text:
-              evalResult.instantBonus > 0
-                ? `SWAP +$${Math.round(evalResult.instantBonus)}!`
+              instant > 0
+                ? `${evalResult.instantBonus > 0 ? 'SWAP' : 'DEPOSIT'} +$${Math.round(instant)}!`
                 : `+$${placedLoot.effectiveCashPerSec}/s`,
             color: evalResult.instantBonus > 0 ? MUTATIONS.golden.color : color,
             position: { x: ped.position.x, y: ped.topY + 1.4, z: ped.position.z },

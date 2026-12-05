@@ -62,14 +62,14 @@ describe('V3 Phase 1: A1 Shoe Shop & Speed, A9 Settings, A4 StealPromptUI', () =
   });
 
   it('migrates v5 saves to v6 preserving speedLevel and A9 settings', () => {
-    expect(CURRENT_SAVE_VERSION).toBe(6);
+    expect(CURRENT_SAVE_VERSION).toBe(7);
     const clean = sanitizeSaveData({
       version: 5,
       cash: 500,
       speedLevel: 4,
       settings: { cameraSensitivity: 1.75, invertX: true, invertY: true },
     });
-    expect(clean.version).toBe(6);
+    expect(clean.version).toBe(7);
     expect(clean.speedLevel).toBe(4);
     expect(clean.settings.cameraSensitivity).toBe(1.75);
     expect(clean.settings.invertX).toBe(true);

@@ -20,7 +20,7 @@ import { GamepadInput, type VirtualInputTarget } from './input/GamepadInput';
 import { Haptics } from './feedback/Haptics';
 import { PhysicsDebugOverlay } from './debug/PhysicsDebugOverlay';
 import { NavGrid } from './guide/NavGrid';
-import { GuideArrows, type GuideTarget } from './guide/GuideArrows';
+import { GuideArrows, type GuideTarget, type RouteOverride } from './guide/GuideArrows';
 import { GuideDirector } from './guide/GuideDirector';
 import { GuardSystem, type Guard, type GuardPlayerView, type GuardSlot } from './guards/GuardSystem';
 import { GuardVisuals } from './guards/GuardVisuals';
@@ -64,7 +64,15 @@ export interface AdvancedDeps {
   getGuideTarget?: () => GuideTarget | null;
   /** Hazard circles the guide path should avoid. */
   guideAvoid?: AvoidPoint[];
+  /** V4 D6: traversal links (parkour courses) layered over the NavGrid. */
+  guideRoute?: RouteOverride;
+  /** V4 D6: locator key held (hold R). */
+  getLocatorHeld?: () => boolean;
+  /** V4 D6: arrows default off after the tutorial (on demand / idle / chased only). */
+  isGuideRetired?: () => boolean;
   guards?: GuardDeps;
+  /** V4 D4: Heat multiplier on guard alertness (Drone Patrol mutator). */
+  getHeatAlertness?: () => number;
   /** C3: receives the smooth night factor (0 day … 1 night) every frame it changes. */
   onNightFactor?: (f: number) => void;
   /** C5: draw the relics carried under the held one. */
@@ -169,6 +177,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   // --- Guide arrows ------------------------------------------------------
   const nav = new NavGrid(deps.colliders, { avoid: deps.guideAvoid });
   const guide = new GuideArrows(nav);
+  guide.routeOverride = deps.guideRoute ?? null;
   guide.enabled = localStorage.getItem('sd_guide') !== '0';
   root.add(guide.group);
   let guideTarget: GuideTarget | null = null;
@@ -308,7 +317,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
       deps.onNightFactor?.(nf);
     }
     if (guards && gd) {
-      guards.alertness = 1 + 0.2 * nf;
+      guards.alertness = (1 + 0.2 * nf) * (deps.getHeatAlertness?.() ?? 1);
       guards.update(dt, { player: gd.getPlayerView(), enabled: gd.isEnabled(), decoy: gd.getDecoy?.() ?? null });
       guards.guards.forEach((g, i) => {
         const gp = guardPushers[i]!;
@@ -343,6 +352,8 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
       base: guideTarget,
       chaser: guideTarget ? chaser : null,
       safe: deps.getSafePoints?.() ?? [],
+      locator: deps.getLocatorHeld?.() ?? false,
+      retireAfterTutorial: deps.isGuideRetired?.() ?? false,
     });
     guide.alpha = director.alpha;
     guide.update(dt, pl.position, directed);

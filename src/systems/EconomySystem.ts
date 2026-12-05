@@ -13,14 +13,16 @@ export function computeCashPerSec(
   petIncomeBonus: number,
   rebirths: number,
   tempBoostMultiplier: number,
-  collectionMultiplier = 1.0
+  collectionMultiplier = 1.0,
+  /** V4 D1: Vault-House income multiplier. */
+  houseMultiplier = 1.0
 ): number {
   let baseSum = 0;
   for (const p of pedestals) {
     baseSum += getEffectiveCashPerSec(p.relicId, p.mutation);
   }
   const rebirthMult = getRebirthMultiplier(rebirths);
-  return baseSum * (1 + petIncomeBonus) * rebirthMult * tempBoostMultiplier * collectionMultiplier;
+  return baseSum * (1 + petIncomeBonus) * rebirthMult * tempBoostMultiplier * collectionMultiplier * houseMultiplier;
 }
 
 export function calculateOfflineEarnings(
@@ -89,7 +91,8 @@ export class EconomySystem {
       this.petIncomeBonusProvider(),
       this.store.state.rebirths,
       this.getActiveTempMultiplier(),
-      bookMult
+      bookMult,
+      this.store.getHouseBonuses().incomeMult
     );
     this.store.cashPerSec = rate;
     return rate;

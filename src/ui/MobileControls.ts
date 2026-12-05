@@ -13,6 +13,12 @@ export class MobileControls {
   private gadgetBtn: HTMLButtonElement;
   private gadgetLabel: HTMLSpanElement;
   private gadgetRingProg: SVGCircleElement;
+  private dashBtn: HTMLButtonElement;
+  private dashLabel: HTMLSpanElement;
+  private dashRingProg: SVGCircleElement;
+  private locateBtn: HTMLButtonElement;
+  private locateLabel: HTMLSpanElement;
+  private locateRingProg: SVGCircleElement;
   private interactBtn: HTMLButtonElement;
   private interactLabel: HTMLSpanElement;
   private interactRingProg: SVGCircleElement;
@@ -50,64 +56,53 @@ export class MobileControls {
     const actions = document.createElement('div');
     actions.className = 'mobile-action-cluster';
 
-    this.interactBtn = document.createElement('button');
-    this.interactBtn.type = 'button';
-    this.interactBtn.className = 'mobile-btn mobile-btn-interact hidden';
+    const interact = this.makeRingButton({
+      btnClass: 'mobile-btn mobile-btn-interact hidden',
+      icon: 'art-hand',
+      label: 'USE',
+      ringClass: 'mobile-interact-ring',
+      progClass: 'mobile-interact-ring-prog',
+      initialOffset: RING_CIRCUMFERENCE,
+    });
+    this.interactBtn = interact.btn;
+    this.interactLabel = interact.label;
+    this.interactRingProg = interact.prog;
 
-    const interactRingSvg = document.createElementNS(SVG_NS, 'svg');
-    interactRingSvg.setAttribute('class', 'mobile-interact-ring');
-    interactRingSvg.setAttribute('viewBox', '0 0 68 68');
-    interactRingSvg.setAttribute('aria-hidden', 'true');
+    const locate = this.makeRingButton({
+      btnClass: 'mobile-btn mobile-btn-locate',
+      icon: 'art-locate',
+      label: 'LOCATE',
+      ringClass: 'mobile-locate-ring',
+      progClass: 'mobile-locate-ring-prog',
+      initialOffset: 0,
+    });
+    this.locateBtn = locate.btn;
+    this.locateLabel = locate.label;
+    this.locateRingProg = locate.prog;
 
-    const interactTrack = document.createElementNS(SVG_NS, 'circle');
-    interactTrack.setAttribute('class', 'mobile-gadget-ring-track');
-    interactTrack.setAttribute('cx', '34');
-    interactTrack.setAttribute('cy', '34');
-    interactTrack.setAttribute('r', String(RING_RADIUS));
+    const dash = this.makeRingButton({
+      btnClass: 'mobile-btn mobile-btn-gadget mobile-btn-dash hidden',
+      icon: 'art-dash',
+      label: 'DASH',
+      ringClass: 'mobile-gadget-ring',
+      progClass: 'mobile-gadget-ring-prog',
+      initialOffset: 0,
+    });
+    this.dashBtn = dash.btn;
+    this.dashLabel = dash.label;
+    this.dashRingProg = dash.prog;
 
-    this.interactRingProg = document.createElementNS(SVG_NS, 'circle');
-    this.interactRingProg.setAttribute('class', 'mobile-interact-ring-prog');
-    this.interactRingProg.setAttribute('cx', '34');
-    this.interactRingProg.setAttribute('cy', '34');
-    this.interactRingProg.setAttribute('r', String(RING_RADIUS));
-    this.interactRingProg.style.strokeDasharray = `${RING_CIRCUMFERENCE}`;
-    this.interactRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE}`;
-    interactRingSvg.append(interactTrack, this.interactRingProg);
-
-    this.interactLabel = document.createElement('span');
-    this.interactLabel.className = 'mobile-btn-label';
-    this.interactLabel.textContent = 'USE';
-    this.interactBtn.append(interactRingSvg, createIcon('art-hand', 'mobile-btn-icon'), this.interactLabel);
-
-    this.gadgetBtn = document.createElement('button');
-    this.gadgetBtn.type = 'button';
-    this.gadgetBtn.className = 'mobile-btn mobile-btn-gadget';
-
-    const ringSvg = document.createElementNS(SVG_NS, 'svg');
-    ringSvg.setAttribute('class', 'mobile-gadget-ring');
-    ringSvg.setAttribute('viewBox', '0 0 68 68');
-    ringSvg.setAttribute('aria-hidden', 'true');
-
-    const track = document.createElementNS(SVG_NS, 'circle');
-    track.setAttribute('class', 'mobile-gadget-ring-track');
-    track.setAttribute('cx', '34');
-    track.setAttribute('cy', '34');
-    track.setAttribute('r', String(RING_RADIUS));
-
-    this.gadgetRingProg = document.createElementNS(SVG_NS, 'circle');
-    this.gadgetRingProg.setAttribute('class', 'mobile-gadget-ring-prog');
-    this.gadgetRingProg.setAttribute('cx', '34');
-    this.gadgetRingProg.setAttribute('cy', '34');
-    this.gadgetRingProg.setAttribute('r', String(RING_RADIUS));
-    this.gadgetRingProg.style.strokeDasharray = `${RING_CIRCUMFERENCE}`;
-    this.gadgetRingProg.style.strokeDashoffset = '0';
-
-    ringSvg.append(track, this.gadgetRingProg);
-
-    this.gadgetLabel = document.createElement('span');
-    this.gadgetLabel.className = 'mobile-btn-label';
-    this.gadgetLabel.textContent = 'GADGET';
-    this.gadgetBtn.append(ringSvg, createIcon('art-dash', 'mobile-btn-icon'), this.gadgetLabel);
+    const gadget = this.makeRingButton({
+      btnClass: 'mobile-btn mobile-btn-gadget hidden',
+      icon: 'art-grapple',
+      label: 'GADGET',
+      ringClass: 'mobile-gadget-ring',
+      progClass: 'mobile-gadget-ring-prog',
+      initialOffset: 0,
+    });
+    this.gadgetBtn = gadget.btn;
+    this.gadgetLabel = gadget.label;
+    this.gadgetRingProg = gadget.prog;
 
     this.jumpBtn = document.createElement('button');
     this.jumpBtn.type = 'button';
@@ -117,7 +112,7 @@ export class MobileControls {
     jumpLabel.textContent = 'JUMP';
     this.jumpBtn.append(createIcon('art-jump', 'mobile-btn-icon'), jumpLabel);
 
-    actions.append(this.interactBtn, this.gadgetBtn, this.jumpBtn);
+    actions.append(this.interactBtn, this.locateBtn, this.gadgetBtn, this.dashBtn, this.jumpBtn);
     this.container.append(leftZone, lookZone, actions);
     root.appendChild(this.container);
 
@@ -145,6 +140,8 @@ export class MobileControls {
     cooldownRemaining: number,
     cooldownDuration = 1
   ): void {
+    // No gadget equipped: hide the button instead of showing a dead "NONE" control.
+    this.gadgetBtn.classList.toggle('hidden', !enabled);
     this.gadgetLabel.textContent = cooldownRemaining > 0 ? `${Math.ceil(cooldownRemaining)}s` : label;
     this.gadgetBtn.disabled = !enabled || cooldownRemaining > 0;
 
@@ -155,6 +152,65 @@ export class MobileControls {
     const denom = Math.max(0.1, cooldownDuration);
     const readyPct = cooldownRemaining <= 0 ? 1 : Math.max(0, 1 - cooldownRemaining / denom);
     this.gadgetRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - readyPct)}`;
+  }
+
+  /** V4 D4: mobile DASH button — visible once the player owns Dash capacity. */
+  setDashState(ready: number, capacity: number, chargeFrac: number): void {
+    this.dashBtn.classList.toggle('hidden', capacity <= 0);
+    if (capacity <= 0) return;
+    this.dashLabel.textContent = `DASH ${ready}`;
+    this.dashBtn.disabled = ready < 1;
+    const p = ready >= capacity ? 1 : Math.max(0, Math.min(1, chargeFrac));
+    this.dashRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - p)}`;
+  }
+
+  /** V4 AG-9: mobile Locate button + 4 s cooldown ring synced to GuideDirector. */
+  setLocateState(cooldownRemaining: number, duration = 4): void {
+    const active = cooldownRemaining > 0.05;
+    this.locateLabel.textContent = active ? `${Math.ceil(cooldownRemaining)}s` : 'LOCATE';
+    this.locateBtn.disabled = active;
+    const denom = Math.max(0.1, duration);
+    const readyPct = !active ? 1 : Math.max(0, 1 - cooldownRemaining / denom);
+    this.locateRingProg.style.strokeDashoffset = `${RING_CIRCUMFERENCE * (1 - readyPct)}`;
+  }
+
+  private makeRingButton(cfg: {
+    btnClass: string;
+    icon: Parameters<typeof createIcon>[0];
+    label: string;
+    ringClass: string;
+    progClass: string;
+    initialOffset: number;
+  }): { btn: HTMLButtonElement; label: HTMLSpanElement; prog: SVGCircleElement } {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = cfg.btnClass;
+
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', cfg.ringClass);
+    svg.setAttribute('viewBox', '0 0 68 68');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const track = document.createElementNS(SVG_NS, 'circle');
+    track.setAttribute('class', 'mobile-gadget-ring-track');
+    track.setAttribute('cx', '34');
+    track.setAttribute('cy', '34');
+    track.setAttribute('r', String(RING_RADIUS));
+
+    const prog = document.createElementNS(SVG_NS, 'circle');
+    prog.setAttribute('class', cfg.progClass);
+    prog.setAttribute('cx', '34');
+    prog.setAttribute('cy', '34');
+    prog.setAttribute('r', String(RING_RADIUS));
+    prog.style.strokeDasharray = `${RING_CIRCUMFERENCE}`;
+    prog.style.strokeDashoffset = `${cfg.initialOffset}`;
+    svg.append(track, prog);
+
+    const lbl = document.createElement('span');
+    lbl.className = 'mobile-btn-label';
+    lbl.textContent = cfg.label;
+    btn.append(svg, createIcon(cfg.icon, 'mobile-btn-icon'), lbl);
+    return { btn, label: lbl, prog };
   }
 
   private bindStick(zone: HTMLElement): void {
@@ -261,6 +317,14 @@ export class MobileControls {
     this.gadgetBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.input.triggerGadget();
+    });
+    this.dashBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.triggerDash();
+    });
+    this.locateBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.input.triggerLocator();
     });
     // Hold-to-steal: the button reports held state, not just a tap.
     this.interactBtn.addEventListener('pointerdown', (e) => {
