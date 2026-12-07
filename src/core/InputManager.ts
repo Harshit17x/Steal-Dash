@@ -71,7 +71,11 @@ export class InputManager {
     this.virtualInteractHeld = false;
   };
 
-  attach(canvas: HTMLElement, onTouchDetected?: () => void): void {
+  attach(
+    canvas: HTMLElement,
+    onTouchDetected?: () => void,
+    deviceType?: 'desktop' | 'mobile' | 'tablet' | null
+  ): void {
     this.targetEl = canvas;
     this.onTouchDetectedCallback = onTouchDetected ?? null;
 
@@ -89,7 +93,16 @@ export class InputManager {
     canvas.addEventListener('wheel', this.boundWheel, { passive: true });
     canvas.addEventListener('contextmenu', this.boundContextMenu);
 
-    if (typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0)) {
+    if (deviceType === 'mobile' || deviceType === 'tablet') {
+      // Trust the SDK: a tablet/phone gets touch controls.
+      this.markTouchActive();
+    } else if (
+      deviceType !== 'desktop' &&
+      typeof window !== 'undefined' &&
+      // SDK unavailable (local dev): fall back to the touch heuristic. Never
+      // used when the SDK says desktop, since touchscreen laptops exist.
+      ('ontouchstart' in window || navigator.maxTouchPoints > 0)
+    ) {
       this.markTouchActive();
     }
   }

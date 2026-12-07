@@ -22,7 +22,12 @@ export interface CrazyGamesSDKInstance {
     setItem: (key: string, value: string) => Promise<void> | void;
   };
   user?: {
-    getUser: () => Promise<{ username: string } | null>;
+    getUser: () => Promise<{ username: string; profilePictureUrl?: string } | null>;
+    systemInfo?: {
+      device?: { type?: 'desktop' | 'mobile' | 'tablet' };
+      os?: { name?: string; version?: string };
+      browser?: { name?: string; version?: string };
+    };
   };
 }
 

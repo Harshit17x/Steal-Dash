@@ -24,6 +24,11 @@ export class AudioManager {
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', this.boundUnlock, { passive: true });
       window.addEventListener('touchstart', this.boundUnlock, { passive: true });
+      // iOS puts the AudioContext in `interrupted`/`suspended` when the app is
+      // backgrounded; per the CrazyGames technical docs it only revives on a
+      // direct user gesture, with `touchend` being the reliable one.
+      window.addEventListener('touchend', this.boundUnlock, { passive: true });
+      window.addEventListener('click', this.boundUnlock, { passive: true });
       window.addEventListener('keydown', this.boundUnlock, { passive: true });
     }
     this.wireEvents();
@@ -33,6 +38,8 @@ export class AudioManager {
     if (typeof window !== 'undefined') {
       window.removeEventListener('pointerdown', this.boundUnlock);
       window.removeEventListener('touchstart', this.boundUnlock);
+      window.removeEventListener('touchend', this.boundUnlock);
+      window.removeEventListener('click', this.boundUnlock);
       window.removeEventListener('keydown', this.boundUnlock);
     }
     void this.ctx?.close();

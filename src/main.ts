@@ -146,10 +146,14 @@ async function bootstrap(): Promise<void> {
     if (!inTitleScreen) audio.playNotificationChime(priority);
   };
   const mobileControls = new MobileControls(mobileRoot, input);
-  input.attach(canvas, () => {
-    touchDetected = true;
-    if (!inTitleScreen) mobileControls.show();
-  });
+  input.attach(
+    canvas,
+    () => {
+      touchDetected = true;
+      if (!inTitleScreen) mobileControls.show();
+    },
+    sdk.getDeviceType()
+  );
 
   const floatingText = new FloatingText(floatingRoot, bus);
   const particlePool = new ParticlePool(bus);

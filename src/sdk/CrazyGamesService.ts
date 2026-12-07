@@ -40,6 +40,7 @@ export class CrazyGamesService {
   private isLiveSDK = false;
   private gameplayActive = false;
   private resumeGameplayAfterModal = false;
+  private resumeGameplayAfterHidden = false;
 
   constructor(private bus: EventBus) {
     this.wireLifecycleEvents();
@@ -167,6 +168,17 @@ export class CrazyGamesService {
     }
   }
 
+  /**
+   * Reliable device type from the CrazyGames SDK (`user.systemInfo`).
+   * Returns null when the SDK can't tell us (local dev / disabled), so callers
+   * can fall back to a touch heuristic. The docs warn against deciding
+   * "mobile controls" from `ontouchstart` alone: many laptops have touchscreens.
+   */
+  getDeviceType(): 'desktop' | 'mobile' | 'tablet' | null {
+    const type = this.sdk.user?.systemInfo?.device?.type;
+    return type === 'desktop' || type === 'mobile' || type === 'tablet' ? type : null;
+  }
+
   private wireLifecycleEvents(): void {
     this.bus.on('MODAL_OPENED', () => {
       if (this.gameplayActive) {
@@ -180,6 +192,19 @@ export class CrazyGamesService {
         this.gameplayStart();
       }
     });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          if (this.gameplayActive) {
+            this.resumeGameplayAfterHidden = true;
+            this.gameplayStop();
+          }
+        } else if (this.resumeGameplayAfterHidden) {
+          this.resumeGameplayAfterHidden = false;
+          this.gameplayStart();
+        }
+      });
+    }
     this.bus.on('LOOT_PLACED', ({ isFirstMythic }) => {
       if (isFirstMythic) this.happytime();
     });
