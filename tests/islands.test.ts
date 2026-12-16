@@ -13,7 +13,11 @@ import { Interactions } from '../src/advanced/interact/Interactions';
 import { PlayerController } from '../src/entities/PlayerController';
 import { sunKeyHunt } from '../src/world/SunKeyHunt';
 import { RivalPlanner } from '../src/advanced/bots/RivalPlanner';
-import { CACHE_SITES, CREW_SAFE, DROP, HeistBoard, jobs } from '../src/systems/HeistBoard';
+import { GuardSystem } from '../src/advanced/guards/GuardSystem';
+import { buildSecurityDef } from '../src/advanced/security/SecurityDirector';
+import { WardenAI } from '../src/entities/WardenAI';
+import { showcaseCollider } from '../src/world/VaultShowcase';
+import { BOSS_GATE, CACHE_SITES, CREW_SAFE, DROP, HeistBoard, jobs } from '../src/systems/HeistBoard';
 import { heistSites } from '../src/world/HeistSites';
 import { TycoonSystem } from '../src/systems/TycoonSystem';
 import { RELICS } from '../src/data/lootConfig';
@@ -78,6 +82,67 @@ describe('island layout', () => {
     for (const { position } of level.pedestals) reachable(position.x, position.z);
     reachable(HOUSE_TOWER.terminal.x, HOUSE_TOWER.terminal.z);
     for (const x of [-40, 0, 50]) reachable(x, 61);
+  });
+
+  it('sends the bank patrol to an alarm even when the thief has no loot',()=>{
+    let tagged=false;
+    const guards=new GuardSystem(nav,[
+      ...level.spawnsZ1.map(({x,y,z})=>({zone:1 as const,x,y,z})),
+      ...COURSES.filter(c=>c.zone===1).map(buildSecurityDef).map(d=>({zone:d.zone,x:d.outlet.x,y:0,z:d.outlet.z})),
+    ],{onCatch:()=>{tagged=true;}});
+    const g=guards.guards[0]!;
+    const ctx = {enabled:true,player:{...CREW_SAFE,y:0,carrying:false,catchable:true,hidden:false,topSpeed:6,alarmZone:1 as const}};
+    for(let i=0;i<7*60 && !tagged;i++) guards.update(1/60,ctx);
+    expect(tagged,'patrol stopped at '+[g.x,g.z]+' from '+[g.postX,g.postZ]).toBe(true);
+    guards.dispose();
+  });
+
+  it('keeps all event stops and the display within reach on foot',()=>{
+    const grid = new NavGrid([...level.staticColliders,showcaseCollider]);
+    for (const [x,z] of [[5.5,45.4],[-69,17],[-83,9],[-91,29],[4,62],[-33,26],
+      ...Array.from({length:8},(_,i)=>[7.5*Math.sin(i*Math.PI/4),12+7.5*Math.cos(i*Math.PI/4)])]) {
+      expect(grid.findPath(sx,0,sz,x!,0,z!).reached, 'target '+x+','+z).toBe(true);
+      expect(grid.heightAt(x!,z!), 'terrain '+x+','+z).toBeCloseTo(0);
+    }
+  });
+
+  it.each([false,true])('can take the Crown on foot without any upgrades (touch=%s)',touch=>{
+    const bus = new EventBus(), store = new GameStore(bus), input = new InputManager();
+    if (touch) input.markTouchActive();
+    for (const key of SUN_KEYS) store.collectSunKey(key.id);
+    const board = new HeistBoard(store,()=>{});
+    const player = new PlayerController(store,bus);
+    const material = new THREE.MeshStandardMaterial();
+    const start = new THREE.Vector3(BOSS_GATE.x,.05,BOSS_GATE.z);
+    player.initVisuals(new Map(),new Map(),material,start);
+    const warden = new WardenAI(store,bus);
+    warden.init(new Map(),level.wardenWaypoints,material);
+    warden.setNavigation(nav);
+    const interactions = new Interactions();
+    const p=player.position;
+    const visuals = heistSites(new THREE.Group(),board,interactions,p,()=>true,()=>{},
+      {alert:()=>warden.triggerExternalAlert(),warden:warden.position});
+    const run = new IslandRun(nav,input);
+    const dt=1/60;
+    board.route='boss';
+    for (let tick=0;tick<60*48 && !board.carrying;tick++) {
+      const goal=board.target!;
+      const snap=input.poll();
+      run.tick(dt,snap,p,0,store.state,{target:{...goal,y:0},step:board.bossActive?'seal':'boss'});
+      board.tick(dt,p,warden.position);
+      player.update(dt,snap,0,level.staticColliders);
+      warden.wanted=board.wanted;
+      warden.sealPhase=board.seal;
+      warden.resting=board.recovery>0 || !!board.pulse;
+      if (warden.update(dt,player,level.safeZone,null,false,level.zoneBounds.z3)) {
+        if (!board.bossActive) break;
+        board.contact();
+      }
+      visuals(tick*dt);
+      interactions.update(dt,{x:p.x,y:p.y,z:p.z,yaw:player.getYaw(),held:!!snap.interactHeld,
+        pressed:snap.interactPressed,blocked:!player.isGrounded()});
+    }
+    expect(board.item,'stopped at '+p.toArray()+' seal '+board.seal).toBe('Crown');
   });
 
   it('leaves the spawn-to-bank sprint clear and every shop accessible', () => {

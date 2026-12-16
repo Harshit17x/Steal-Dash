@@ -188,6 +188,21 @@ export class VaultRuntime {
   private moverMesh: (THREE.InstancedMesh | null)[] = [];
   private crumbleMesh: (THREE.InstancedMesh | null)[] = [];
   private time = 0;
+  private elapsed = 0;
+  private running = false;
+  private startPosition = new THREE.Vector3();
+  private armed = false;
+  private landingIndex = 0;
+  private landing = new THREE.Mesh(new THREE.RingGeometry(.34,.46,20),
+    new THREE.MeshBasicMaterial({color:0x06f6cd,side:THREE.DoubleSide}));
+  get runTime() { return this.elapsed; }
+  get assisted() { return (this.inside?.fallsSinceCheckpoint ?? 0) >= 3; }
+  finishTrial(id:string) {
+    const v = this.inside;
+    if (!this.running || !v || v.course.id !== id) return 0;
+    this.running = false;
+    return this.elapsed;
+  }
   private overviewZone: number | null = null;
 
   setOverview(zone: number | null): void {
@@ -199,6 +214,9 @@ export class VaultRuntime {
 
   constructor(readonly courses: readonly CourseDef[], private events: VaultEvents = {}) {
     this.group.name = 'v4_vaults_root';
+    this.landing.rotation.x = -Math.PI/2;
+    this.landing.visible = false;
+    this.group.add(this.landing);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.05 });
     const flagCount = courses.reduce((n, c) => n + c.pieces.filter((p) => p.checkpoint).length, 0);
     const flagGeo = mergeGeometries([coloredBox(0.08, 2.0, 0.08, 0xffffff, 0, 1.0, 0), coloredBox(0.7, 0.42, 0.05, 0xffffff, 0.37, 1.75, 0)], false)!;
@@ -378,7 +396,7 @@ export class VaultRuntime {
   /** Course rules for the player's current position (null outside vaults). */
   courseRules(): CourseRules | null {
     if (!this.inside) return null;
-    return { airCap: COURSE_AIR_SPEED_CAP, groundMult: this.onBeam ? 0.7 : 1 };
+    return { airCap: COURSE_AIR_SPEED_CAP, groundMult: this.onBeam ? 0.7 : 1, assist:this.assisted };
   }
 
   currentCourse(): CourseDef | null {
@@ -431,7 +449,17 @@ export class VaultRuntime {
         this.events.onEnter?.(now.course);
       }
       this.inside = now;
+      this.landingIndex = this.elapsed = 0;
+      this.armed = false;
+      this.running = false;
     }
+
+    this.landing.visible = false;
+    if (this.armed && this.startPosition.distanceToSquared(pp) > .09) {
+      this.armed = false;
+      this.running = true;
+    }
+    if (this.running) this.elapsed += dt;
 
     // Movers (carry the player when standing on top).
     this.vaults.forEach((v, vi) => {
@@ -468,7 +496,7 @@ export class VaultRuntime {
       for (const c of v.crumbles) {
         if (c.state === 'idle' && this.standingOn(player, c.col)) {
           c.state = 'shaking';
-          c.timer = c.piece.crumbleSec ?? 0.8;
+          c.timer = (c.piece.crumbleSec ?? 0.8) + (v.fallsSinceCheckpoint >= 3 ? .55 : 0);
         } else if (c.state === 'shaking') {
           c.timer -= dt;
           if (c.timer <= 0) {
@@ -497,7 +525,7 @@ export class VaultRuntime {
     });
 
     // Lasers (per-vault clock: security alarm speeds them up).
-    for (const v of this.vaults) v.laserTime += dt * v.laserSpeed;
+    for (const v of this.vaults) v.laserTime += dt * v.laserSpeed * (v.fallsSinceCheckpoint >= 3 ? .72 : 1);
     if (this.laserMesh) {
       for (const L of this.lasers) {
         const cyc = L.def.onSec + L.def.offSec;
@@ -549,6 +577,11 @@ export class VaultRuntime {
       const col = p.kind === 'moving' ? v.movers.find((m) => m.piece === p)?.col : p.kind === 'crumble' ? v.crumbles.find((c) => c.piece === p)?.col : undefined;
       const box = col ?? pieceAABB(p);
       if (!this.standingOn(player, box)) return;
+      if (i === 0 && !this.armed && this.elapsed === 0) {
+        this.startPosition.copy(pp);
+        this.armed = true;
+      }
+      this.landingIndex = i;
       if (p.kind === 'beam') this.onBeam = true;
       if (p.checkpoint && i > v.checkpoint) {
         v.checkpoint = i;
@@ -558,6 +591,15 @@ export class VaultRuntime {
         this.events.onCheckpoint?.(v.course, p, i);
       }
     });
+    const next = v.course.pieces[this.landingIndex+1];
+    if (next && this.overviewZone === null && next.kind !== 'exit') {
+      const mover = v.movers.find(m => m.piece === next);
+      const crumble = v.crumbles.find(c => c.piece === next);
+      this.landing.visible = crumble?.state !== 'fallen';
+      this.landing.position.set(mover?.x ?? next.x,(mover?.y ?? next.y)+.055,mover?.z ?? next.z);
+      this.landing.scale.setScalar(Math.min(1,next.w,next.d));
+      this.landing.material.color.setHex(next.kind === 'crumble' ? 0xff702e : next.kind === 'ledge' ? 0xffcf26 : 0x06f6cd);
+    }
     if (pp.y < v.course.shell.voidY) {
       this.fail(v, 'fall');
       return;
@@ -574,6 +616,7 @@ export class VaultRuntime {
   }
 
   private fail(v: VaultState, reason: VaultFailReason): void {
+    this.landingIndex = v.checkpoint;
     v.fallsSinceCheckpoint++;
     this.events.onFail?.(v.course, reason, v.course.pieces[v.checkpoint]!);
   }
@@ -596,6 +639,7 @@ export class VaultRuntime {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry.dispose();
     });
+    this.landing.material.dispose();
     this.group.clear();
   }
 }

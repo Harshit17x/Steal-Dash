@@ -30,7 +30,7 @@ export function showBoard(body:HTMLElement, board:HeistBoard, track:(route:Route
     run.className = 'run-options';
     if (board.bossActive) {
       run.innerHTML = '<strong>Warden · Seal '+(board.seal+1)+'/3 · '+Math.ceil(board.seconds)+'s</strong>'+
-        '<p>Hold Use at each seal. Leave the red circle before it closes or lose 6 seconds. Escape with the crown.</p>';
+        '<p>Hold F or Use at each seal. Run out of the ring, sidestep the lane and jump the shockwave. Red attacks cost 6s. A tag costs 4s.</p>';
       run.append(action('Back to the seals', () => track('boss')));
     } else {
       run.innerHTML = '<strong>'+board.item+' · '+board.payout+' coins at risk</strong>'+
@@ -115,13 +115,14 @@ export function showBoard(body:HTMLElement, board:HeistBoard, track:(route:Route
   const boss = document.createElement('section');
   boss.className = 'boss-brief';
   boss.innerHTML = '<strong>Eclipse Crown · Solo boss</strong><p>Deep Vault · Activate three seals in '+BOSS_SECONDS+
-    ' seconds while the Warden hunts you. Dodge the rings and deliver the crown to the Plaza.</p><b>'+
+    ' seconds while the Warden hunts you. Dodge the ring, sidestep the lane, jump the shockwave. Bank the crown in the Plaza.</p><b>'+
     (s.bossWins ? s.bossWins+' wins this week · +80 coins per replay' : 'First win this week · 200 coins + 5 diamonds')+'</b>';
   if (!board.busy) {
     const active = board.route === 'boss';
     boss.append(action(active ? 'Stop tracking' : 'Track Eclipse Crown', () => track(active ? null : 'boss'), active?'muted':'primary'));
   }
-  body.append(boss,action('Sun Keys · 4/4',journal));
+  if (!board.busy) intro.after(boss);
+  body.append(action('Sun Keys · 4/4',journal));
 }
 
 export function twinPanel(body: HTMLElement, win: () => void, fail: () => void = () => {}) {

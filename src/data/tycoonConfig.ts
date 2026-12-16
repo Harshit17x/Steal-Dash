@@ -189,6 +189,13 @@ export function getNextPlotExpansion(plotStage: number): PlotExpansionConfig | n
   return PLOT_EXPANSIONS.find((p) => p.stage === plotStage + 1) ?? null;
 }
 
+export const PAD_HOLD_SECONDS = .45;
+
+/** The first deposit covers any shortfall on the tutorial pad once. */
+export function firstHeistBonus(cash:number, cost=TYCOON_PAD_BY_ID.pad_ped2!.cost):number {
+  return Math.max(0,cost-cash);
+}
+
 export function isPadAvailable(padId: string, unlockedPads: readonly string[]): boolean {
   const pad = TYCOON_PAD_BY_ID[padId];
   if (!pad) return false;

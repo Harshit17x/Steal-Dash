@@ -318,7 +318,9 @@ function z2Vault2(): CourseDef {
     door: { side: 'n', center: -86.5, width: 4, bottom: 0, height: 3.2 },
     exit: { side: 's', center: b.last.x, width: 3, bottom: b.last.y, height: 3 },
     pieces: b.pieces,
-    hazards: [],
+    hazards: b.pieces.filter(piece => piece.kind === 'beam').map(piece => ({
+      kind:'laser', x:piece.x, y:piece.y+.9, z:piece.z, axis:'x', len:2.6, onSec:1, offSec:2.1, phase:0,
+    })),
     landmark: { kind: 'crane_mast', x: -98, z: -8, height: 25 },
     cageRarities: ['epic', 'legendary'],
   };
@@ -357,8 +359,8 @@ function z3Vault2(): CourseDef {
     exit: { side: 'w', center: b.last.z, width: 3, bottom: b.last.y, height: 3 },
     pieces: b.pieces,
     hazards: [
-      { kind: 'laser', x: beam1.x, y: beam1.y + 0.9, z: beam1.z, axis: 'z', len: 2.4, onSec: 1.2, offSec: 1.4, phase: 0.2 },
-      { kind: 'laser', x: beam2.x, y: beam2.y + 0.9, z: beam2.z, axis: 'z', len: 2.4, onSec: 1.0, offSec: 1.5, phase: 0.8 },
+      { kind: 'laser', x: beam1.x, y: beam1.y + 0.9, z: beam1.z, axis: 'z', len: 2.4, onSec: 1.35, offSec: 1.25, phase: 0.2 },
+      { kind: 'laser', x: beam2.x, y: beam2.y + 0.9, z: beam2.z, axis: 'z', len: 2.4, onSec: 1.3, offSec: 1.25, phase: 0.8 },
     ],
     landmark: { kind: 'beacon_spire', x: 50, z: -36, height: 30 },
     cageRarities: ['legendary', 'mythic'],

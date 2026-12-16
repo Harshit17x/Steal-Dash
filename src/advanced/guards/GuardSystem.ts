@@ -72,7 +72,8 @@ export interface GuardPlayerView {
   x: number;
   y: number;
   z: number;
-  /** Holding a relic. Guards only chase carriers. */
+  /** A ringing vault or console calls its own zone's patrol, even without loot. */
+  alarmZone?: ZoneId;
   carrying: boolean;
   wanted?: number;
   /** Not respawning / stunned / invulnerable. */
@@ -226,12 +227,13 @@ export class GuardSystem {
       const dy = Math.abs(p.y - g.y);
       const fromPost = Math.hypot(p.x - g.postX, p.z - g.postZ);
       const vision = t.vision * this.alertness;
-      const leash = t.leash + 1.8 * heat;
+      const alarm = p.alarmZone === g.zone;
+      const leash = alarm ? 46 : t.leash + 1.8 * heat;
       const hearing = t.hear + .6 * heat;
       const visible = ctx.enabled && !p.hidden && dy < 3.5;
       const sees = visible && dist <= vision && this.inFov(g, dx, dz) && this.lineOfSight(g.x, g.y, g.z, p.x, p.y, p.z);
-      const hears = visible && dist <= hearing && dy < 2;
-      const threat = ctx.enabled && p.carrying && p.catchable && !p.hidden && g.cooldown <= 0 && fromPost <= leash;
+      const hears = visible && (alarm || dist <= hearing) && dy < 2;
+      const threat = ctx.enabled && (p.carrying || alarm) && p.catchable && !p.hidden && g.cooldown <= 0 && fromPost <= leash;
       const decoy = ctx.enabled ? ctx.decoy ?? null : null;
 
       switch (g.state) {
@@ -312,7 +314,9 @@ export class GuardSystem {
             tx = g.postX + ((p.x - g.postX) / fromPost) * lim;
             tz = g.postZ + ((p.z - g.postZ) / fromPost) * lim;
           }
-          const speed = clamp(p.topSpeed * t.speedRatio * this.alertness, t.minSpeed, t.maxSpeed + .32 * heat);
+          // A dispatched dog has a long run from the treasury. Leave room to outrun it on foot.
+          const speed = alarm ? Math.min(5.7, p.topSpeed * .94) :
+            clamp(p.topSpeed * t.speedRatio * this.alertness, t.minSpeed, t.maxSpeed + .32 * heat);
           this.moveTo(g, tx, p.y, tz, speed, dt, dist < 7);
           break;
         }
@@ -323,7 +327,7 @@ export class GuardSystem {
           break;
         }
         case 'return': {
-          if (threat && sees && g.cooldown <= 0) {
+          if (threat && (sees || (alarm && hears)) && g.cooldown <= 0) {
             this.setState(g, 'spotting');
             g.spot = 0.4;
             break;

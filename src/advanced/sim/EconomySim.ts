@@ -16,7 +16,7 @@
  */
 import { MUTATIONS, RELICS, getEffectiveCashPerSec, type MutationType, type RelicConfig } from '../../data/lootConfig';
 import {
-  TYCOON_PADS,
+  TYCOON_PADS, firstHeistBonus, PAD_HOLD_SECONDS,
   getCarryUpgradeFromPads,
   getNextRebirthCost,
   getRebirthMultiplier,
@@ -320,10 +320,9 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
       }
     }
     if (wasTutorial) {
-      // Tutorial step "Buy Pedestal #2": the player waits at home until it's affordable.
-      const ped2 = TYCOON_PADS.find((x) => x.id === 'pad_ped2');
-      const need = ped2 ? padCost(ped2.id, ped2.cost) - cash : 0;
-      if (need > 0 && cps() > 0) advance(Math.min(45, need / cps()) + 0.5);
+      const ped2 = TYCOON_PADS.find((x) => x.id === 'pad_ped2')!;
+      cash += firstHeistBonus(cash,padCost(ped2.id,ped2.cost));
+      advance(PAD_HOLD_SECONDS);
     }
   }
   // Include room purchases, and only count time inside the simulated window.

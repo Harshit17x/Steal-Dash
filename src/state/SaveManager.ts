@@ -1,3 +1,4 @@
+import {readCollection} from '../data/vaultCollection';
 import type { EventBus } from '../core/EventBus';
 import { restoreKeys } from '../data/sunKeys';
 import { readWeek } from '../systems/HeistBoard';
@@ -137,6 +138,13 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
     discoveredSet.add(`${p.relicId}:${p.mutation}`);
   }
 
+  const weekly = readWeek(obj.weekly);
+  const collection = readCollection(obj.collection);
+  // Give returning players credit for heists already on this save.
+  collection.rubies = Math.max(collection.rubies,weekly.escapes);
+  collection.crowns = Math.max(collection.crowns,weekly.bossWins);
+  if (!Array.isArray(obj.pets) || !obj.pets.some(p=>p?.uid===collection.pet && typeof p.petId==='string')) collection.pet = '';
+
   const inferredTutorialDone =
     typeof obj.tutorialDone === 'boolean'
       ? obj.tutorialDone
@@ -203,7 +211,8 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
     dailyChest: migrateDailyChest(obj.dailyChest),
     discoveredRelics: Array.from(discoveredSet),
     sunKeys: restoreKeys(obj.sunKeys),
-    weekly: readWeek(obj.weekly),
+    weekly,
+    collection,
     blackMarket:
       obj.blackMarket && typeof obj.blackMarket === 'object' && Array.isArray(obj.blackMarket.slots)
         ? {

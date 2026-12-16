@@ -23,7 +23,7 @@ export class IslandRun {
     const index = save.sunKeys.length;
     const key = SUN_KEYS[index];
     const phase = heist?.step ?? index;
-    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg', 'crew', 'drop', 'cache', 'donate', 'relic', 'home'].includes(heist.step)
+    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg', 'crew', 'drop', 'cache', 'donate', 'relic', 'home', 'boss', 'seal', 'event'].includes(heist.step)
       ? { ...heist.target, name: heist.step } : null : key;
     if (!goal && this.last === phase) return;
     this.elapsed += dt;

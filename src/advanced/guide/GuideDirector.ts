@@ -79,7 +79,7 @@ export class GuideDirector {
       this.chasedTarget.avoid = [{ x: i.chaser.x, z: i.chaser.z, r: 7, cost: 16 }];
       // A generic safe point cannot bank cargo. Keep the marked hand-in and route around the guard.
       if (i.base && (i.base.kind === 'drop' || i.base.kind === 'donate' ||
-          (i.base.pinned && ['home','seal','bonus','tunnel','roof'].includes(i.base.kind ?? '')))) {
+          (i.base.pinned && ['home','seal','bonus','tunnel','roof','event'].includes(i.base.kind ?? '')))) {
         this.lastTarget = { ...i.base, avoid: this.chasedTarget.avoid, repathEvery: 0.5 };
         return this.lastTarget;
       }

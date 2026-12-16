@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { EventBus } from '../core/EventBus';
 import type { GameStore } from '../state/GameStore';
-import { TYCOON_PAD_BY_ID } from '../data/tycoonConfig';
+import { firstHeistBonus, TYCOON_PAD_BY_ID } from '../data/tycoonConfig';
 
 export type TutorialStep =
   | 'swoop'
@@ -99,11 +99,16 @@ export class TutorialSystem {
           this.setStep('grab_gold_bar');
         }
       }),
-      this.bus.on('LOOT_PLACED', () => {
+      this.bus.on('LOOT_PLACED', ({position}) => {
         if (this.step === 'return_home' || this.step === 'grab_gold_bar' || this.step === 'swoop') {
           if (this.store.state.unlockedPads.includes('pad_ped2')) {
             this.setStep('laser_hall_hint');
           } else {
+            const grant = firstHeistBonus(this.store.state.cash);
+            if (grant > 0) {
+              this.store.addCash(grant);
+              this.bus.emit('FLOATING_TEXT_REQUEST', {text: 'First heist +$' + grant, color:'#ffd34d', position, scale:1.25});
+            }
             this.setStep('buy_pad_2');
           }
         }
@@ -154,7 +159,7 @@ export class TutorialSystem {
       const remaining = cost - this.store.state.cash;
       const seconds = this.store.cashPerSec > 0 ? Math.ceil(remaining / this.store.cashPerSec) : 0;
       return {
-        label: seconds > 0 ? 'Pedestal #2 ready in ' + seconds + 's' : 'Stand on the Pedestal #2 pad',
+        label: seconds > 0 ? 'Pedestal #2 ready in ' + seconds + 's' : 'Hold F or Buy on the Pedestal #2 pad',
         progress: Math.max(0, Math.min(1, this.store.state.cash / cost)),
         text: `$${Math.min(cost, Math.floor(this.store.state.cash))}/$${cost}`,
       };

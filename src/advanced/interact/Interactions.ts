@@ -23,6 +23,8 @@ export interface InteractableDef {
   maxDy?: number;
   /** Higher wins ties (e.g. relics over kiosks). */
   priority?: number;
+  /** Spending requires a new press after entering the pad. */
+  requirePress?: boolean;
   canUse?: () => boolean;
   /** If this returns a string the target is shown but locked (prompt shows the reason, no progress). */
   locked?: () => string | null;
@@ -107,6 +109,7 @@ export class Interactions {
     if (next !== this.focus) {
       if (this.progress > 0) this.focus?.onProgress?.(0);
       this.focus = next;
+      if (next?.requirePress && ctx.held && !ctx.pressed) this.needRelease = true;
       this.progress = 0;
     }
 
@@ -122,6 +125,7 @@ export class Interactions {
     const lockReason = f.locked?.() ?? null;
     st.locked = lockReason !== null;
     if (lockReason !== null) {
+      if (f.requirePress && ctx.held) this.needRelease = true;
       st.focusId = f.id;
       st.label = lockReason;
       st.color = '#8a94a6';
@@ -146,7 +150,7 @@ export class Interactions {
       complete = this.progress >= 1;
     } else if (this.progress > 0) {
       // Released early: drain quickly instead of snapping (reads better).
-      this.progress = Math.max(0, this.progress - dt * 4);
+      this.progress = f.requirePress ? 0 : Math.max(0, this.progress - dt * 4);
       f.onProgress?.(this.progress);
     }
 

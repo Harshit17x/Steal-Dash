@@ -120,3 +120,47 @@
  .lock-controls {padding:6px}
  .lock-cue {margin:4px}
 }
+
+.island-event:not([hidden]) {
+  pointer-events:auto;display:flex;align-items:center;justify-content:center;gap:6px;
+  min-height:38px;border-radius:13px;border:2px solid #663b19;box-shadow:0 3px #663b1959;
+  background:linear-gradient(#fff4bf,#ffce62);color:#532d0d;cursor:pointer;
+  font:inherit;font-weight:800;font-size:14px;line-height:1.1;padding:5px 8px;
+}
+.island-event svg {width:21px;height:21px;flex:none}
+.island-event[aria-pressed=true] {background:#c1ffde;color:#086244;border-color:#097951}
+.gallery-open {width:100%;margin:8px 0;white-space:normal}
+.gallery-options {color:#372b39;font-size:15px;line-height:1.35}
+.gallery-options h3 {margin:16px 0 6px;font-size:17px}
+.gallery-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}
+.gallery-choices button {
+  display:flex;align-items:center;justify-content:center;flex-direction:column;
+  min-height:85px;gap:4px;border:2px solid #dfd3d1;border-radius:14px;background:#fff9ef;
+  color:#413247;font:inherit;font-weight:700;line-height:1.18;cursor:pointer;padding:7px;
+}
+.gallery-choices button[aria-pressed=true] {background:#daffed;border-color:#078858;color:#06583a}
+.gallery-choices button:disabled {background:#f3f2f6;color:#615568;cursor:default}
+.gallery-choices button svg,.gallery-choices .pet-portrait {width:36px;height:36px}
+.gallery-choices small {font-size:12px;font-weight:500}
+.gallery-records>div {display:grid;grid-template-columns:1fr auto;gap:2px;padding:8px 0;border-bottom:1px solid #d7cdd1}
+.gallery-records span {grid-column:1;font-size:13px;color:#6c4b25}
+.gallery-records strong {grid-area:1/2/3/3;align-self:center;color:#087754}
+@media(max-height:500px),(max-width:520px) {
+  .island-event:not([hidden]) {font-size:12px;min-height:32px;gap:3px;padding:4px}
+  .island-event svg {width:16px;height:16px}
+  .hud-top-left:has(.island-event:not([hidden])) :is(.hud-vault-bar,.hud-goal-stack) {display:none}
+}
+.seal-run .hud-warden-alert {display:none}
+.seal-run .hud-shell:has(.hud-warden-alert:not(.hidden)) .hud-objective-wrap {visibility:visible}
+@media (max-width:520px) {
+  .hud-shell:has(.island-event:not([hidden])) .hud-objective-wrap {
+    top:calc(max(8px,env(safe-area-inset-top)) + 164px);
+    left:calc(max(8px,env(safe-area-inset-left)) + 58px);
+  }
+  .hud-shell:has(.island-event:not([hidden])) .hud-warden-alert {
+    top:calc(max(8px,env(safe-area-inset-top)) + 219px);
+  }
+}
+@media (min-width:521px) and (max-width:768px) and (min-height:501px) {
+  .hud-top-left:has(.island-event:not([hidden])) .hud-goal-line.is-mid {display:none}
+}

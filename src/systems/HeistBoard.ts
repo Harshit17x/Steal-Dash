@@ -30,6 +30,11 @@ export const SEALS = [
   { name: 'Crown seal', x: 10, z: -63 },
 ];
 export const BOSS_SECONDS = 45;
+export const ATTACKS = [
+  {name:'Run out of the ring', radius:3.5, windup:1.65},
+  {name:'Step out of the lane', radius:1.85, windup:1.35},
+  {name:'Jump the shockwave', radius:8, windup:1.15},
+] as const;
 export const SIDE_VAULTS = [
   { name: 'Amber safe', x: -87, z: 31, bonus: 45 },
   { name: 'Ice safe', x: -98, z: 8, bonus: 70 },
@@ -88,10 +93,18 @@ export class HeistBoard {
   private pulseClock = 0;
   wanted = 0;
   cooldown = 0;
+  mustRetreat = false;
+  recovery = 0;
+  // Camping beside the safe keeps the patrol engaged until a tag or retreat.
+  get alarmPursuit() { return this.wanted > 0 && (this.cooldown > 0 || this.mustRetreat); }
+  get alarmWarning() {
+    return this.mustRetreat ? 'Alarm · Move 8m from the safe' :
+      this.cooldown > 0 ? 'Lose the guards · ' + Math.ceil(this.cooldown) + 's' : null;
+  }
   onRoof = false;
   seal = -1;
   seconds = 0;
-  pulse: { x: number; z: number; remaining: number } | null = null;
+  pulse: { x: number; y:number; z: number; phase:number; angle:number; remaining: number } | null = null;
   get bossActive() { return this.seal >= 0; }
   get carrying() { return this.cargo !== null; }
   get busy() { return this.carrying || this.bossActive; }
@@ -208,7 +221,9 @@ export class HeistBoard {
   private coolOff() {
     this.wanted = this.heatClock = 0;
   }
-  tick(dt: number, player: { x: number; y: number; z: number }) {
+  tick(dt: number, player: { x: number; y: number; z: number }, warden?: {x:number; z:number}) {
+    this.recovery = Math.max(0,this.recovery-dt);
+    if (this.mustRetreat && Math.hypot(player.x-CREW_SAFE.x, player.z-CREW_SAFE.z) >= 8) this.mustRetreat = false;
     this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.onRoof && player.y < 6) {
       this.onRoof = false;
@@ -217,7 +232,7 @@ export class HeistBoard {
     }
     this.heatClock += dt;
     if ((this.carrying || this.store.heldLoot) && this.wanted && this.heatClock >= 12) this.raiseWanted(1);
-    else if (!this.busy && !this.store.heldLoot && this.wanted && this.heatClock >= 7) {
+    else if (!this.busy && !this.alarmWarning && !this.store.heldLoot && this.wanted && this.heatClock >= 7) {
       this.wanted--;
       this.heatClock = 0;
     }
@@ -225,25 +240,43 @@ export class HeistBoard {
     this.seconds -= dt;
     this.pulseClock -= dt;
     if (this.pulse && (this.pulse.remaining -= dt) <= 0) {
-      if (Math.hypot(this.pulse.x-player.x, this.pulse.z-player.z) < 3.5) {
-        this.seconds -= 6;
-        this.report('Caught in the Warden ring · −6 seconds', true);
-      }
+      const {x,y,z,angle,phase} = this.pulse;
+      const dx = player.x-x, dz = player.z-z;
+      const radius = ATTACKS[phase]!.radius;
+      const hit = phase === 1
+        ? Math.abs(dx*Math.cos(angle)-dz*Math.sin(angle)) < radius &&
+          Math.abs(dx*Math.sin(angle)+dz*Math.cos(angle)) < 12
+        : Math.hypot(dx,dz) < radius && (phase !== 2 || player.y < y+.65);
       this.pulse = null;
+      if (hit) this.penalty(6, 'Warden strike');
+      else this.recovery = 1.2;
     }
+    if (this.seconds <= 0 && this.bossActive) this.caught('Time ran out');
+    else if (this.bossActive && this.pulseClock <= 0) {
+      const angle = warden ? Math.atan2(player.x-warden.x, player.z-warden.z) : 0;
+      const y = Math.abs(player.x)<5 && Math.abs(player.z+54)<5 ? .61 : 0;
+      this.pulse = {x:player.x, y, z:player.z, phase:this.seal, angle, remaining:ATTACKS[this.seal]!.windup};
+      this.pulseClock = 4.7 - this.seal * .74;
+    }
+  }
+  private penalty(seconds:number, reason:string) {
+    this.seconds -= seconds;
+    this.recovery = 2;
+    this.pulseClock = 2.4;
     if (this.seconds <= 0) this.caught('Time ran out');
-    else if (this.pulseClock <= 0) {
-      this.pulse = { x: player.x, z: player.z, remaining: 1.8 };
-      this.pulseClock = 5 - this.seal * .75;
-    }
+    else this.report(reason + ' · −' + seconds + 's · Keep moving!', true);
+  }
+  contact() {
+    if (this.bossActive && !this.pulse && !this.recovery) this.penalty(4, 'Warden tag');
   }
   alarm() {
+    this.mustRetreat = true;
     this.cooldown = 7;
     this.raiseWanted(1);
-    this.report('Alarm! Twin Vault resets in 7 seconds', true);
+    this.report('Alarm! Run 8m away and evade guards for 7s', true);
   }
   takeRuby() {
-    if (!this.unlocked || this.busy || this.cooldown > 0 || this.store.heldLoot) return false;
+    if (!this.unlocked || this.busy || this.alarmWarning || this.store.heldLoot) return false;
     this.route = null;
     this.cargo = 'Ruby';
     this.raiseWanted(2);
@@ -254,7 +287,8 @@ export class HeistBoard {
     this.route = 'boss';
     this.seal = 0;
     this.seconds = BOSS_SECONDS;
-    this.pulseClock = 2;
+    this.recovery = 1.6;
+    this.pulseClock = 1.5;
     this.raiseWanted(3);
     this.report('Activate 3 seals · Move clear of red rings!', true);
     return true;
@@ -262,13 +296,15 @@ export class HeistBoard {
   activateSeal(index: number) {
     if (!this.bossActive || index !== this.seal) return false;
     this.raiseWanted(1);
+    this.pulse = null;
+    this.recovery = 1.65;
+    this.pulseClock = 1;
     if (++this.seal === SEALS.length) {
       this.seal = -1;
-      this.pulse = null;
       this.route = null;
       this.cargo = 'Crown';
       this.report('Crown stolen! Guards incoming · Deliver to Plaza', true);
-    }
+    } else this.report(SEALS[this.seal]!.name + ' · ' + ATTACKS[this.seal]!.name, true);
     return true;
   }
   stealExtra() {
@@ -309,6 +345,7 @@ export class HeistBoard {
     this.refresh();
     const coins = this.payout;
     const crown = this.cargo === 'Crown';
+    this.store.state.collection[crown ? 'crowns' : 'rubies']++;
     this.resetRun();
     if (crown) {
       const first = this.state.bossWins++ === 0;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EventBus } from '../src/core/EventBus';
 import { getEffectiveCashPerSec, rollMutation, rollRelicForZone } from '../src/data/lootConfig';
-import { getNextRebirthCost, getRebirthMultiplier, isPadAvailable, TYCOON_PAD_BY_ID } from '../src/data/tycoonConfig';
+import { firstHeistBonus, PAD_HOLD_SECONDS, getNextRebirthCost, getRebirthMultiplier, isPadAvailable, TYCOON_PAD_BY_ID } from '../src/data/tycoonConfig';
 import { summarizeEconomy } from '../src/advanced/sim/EconomySim';
 import { GADGET_BY_ID } from '../src/data/gadgetConfig';
 import { EGG_TIERS } from '../src/data/petConfig';
@@ -145,8 +145,10 @@ describe('Pets 3-to-1 Golden Fusion & Rebirth', () => {
     const ftueTripSec = Math.ceil(90 / (6.0 * 0.88) + 6);
     expect(ftueTripSec).toBeLessThanOrEqual(35);
 
-    // First pad ($180) earned <= 60s total: at $12/s placed by 25s -> reaches $180 by 40s <= 60s
-    const firstPadTimeSec = ftueTripSec + Math.ceil(TYCOON_PAD_BY_ID['pad_ped2']!.cost / 12);
+    // The starter deposit covers the first deliberate purchase.
+    expect(firstHeistBonus(0)).toBe(TYCOON_PAD_BY_ID.pad_ped2!.cost);
+    expect(firstHeistBonus(300)).toBe(0);
+    const firstPadTimeSec = ftueTripSec + PAD_HOLD_SECONDS;
     expect(firstPadTimeSec).toBeLessThanOrEqual(60);
 
     // 2. Collection Book +5% per completed 12-sticker page

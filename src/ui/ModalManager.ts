@@ -1,3 +1,5 @@
+import {courseRank, FURNITURE, TROPHIES, trophies} from '../data/vaultCollection';
+import {COURSES} from '../data/courseConfig';
 import { showBoard, twinPanel } from './HeistPanel';
 import type { HeistBoard, Route } from '../systems/HeistBoard';
 import type { AudioManager } from '../core/AudioManager';
@@ -2049,6 +2051,8 @@ export class ModalManager {
         }
 
         const cards: MoreCard[] = [
+          {id:'gallery',title:'Vault display',meta:'Furniture, trophies, pets & parkour times',
+            icon:'star',art:'ill-vault-house',accent:'#087f89',btnClass:'sd-btn--cash',run:()=>this.openGallery()},
           ...(actions.onHeists ? [{
             id: 'weekly', title:'Heist board', meta:'Weekly prizes, Twin Vault & Warden boss',
             icon:'art-gem' as IconName, art:'ill-inventory' as IconName,
@@ -2256,6 +2260,83 @@ export class ModalManager {
   /**
    * V4 AG-2: House Shop Panel (F1–F5 + Wing tabs, Earn/Defend cards, Vault Level bar & rebirth gates).
    */
+  openGallery(): void {
+    this.openPanel('gallery',{title:'Vault display',icon:'art-build',headerBg:'#087f89'},body=>{
+      const {collection:c,pets,sunKeys} = this.store.state;
+      const unlocked = trophies(c,sunKeys.length);
+      const hints = {sun:'Find a Sun Key', ruby:'Deliver a ruby', crown:'Beat the Warden', runner:'Clear a course'};
+      const choices = document.createElement('section');
+      choices.className = 'gallery-options';
+      body.append(choices);
+      const render = () => {
+        choices.innerHTML = '<p>See your display beside the Vault House door. Decorations are free and do not change your stats.</p>';
+        const row = (title:string) => {
+          const name = document.createElement('h3');
+          name.textContent = title;
+          const grid = document.createElement('div');
+          grid.className = 'gallery-choices';
+          choices.append(name,grid);
+          return grid;
+        };
+        const choice = (grid:HTMLElement,label:string,selected:boolean,choose:()=>void,art:string,lock?:string) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed',String(selected && !lock));
+          btn.disabled = !!lock;
+          btn.innerHTML = lock ? iconHtml('art-lock') : art;
+          btn.append(document.createTextNode(label));
+          if (lock) {
+            const hint = document.createElement('small');
+            hint.textContent = lock;
+            btn.append(hint);
+          }
+          btn.onclick = () => {
+            choose();
+            this.store.notify();
+            this.bus.emit('SAVE_REQUESTED',{immediate:true});
+            const scroll = body.scrollTop;
+            render();
+            body.scrollTop = scroll;
+          };
+          grid.append(btn);
+        };
+        const seats = row('Furniture');
+        for (const id of Object.keys(FURNITURE) as Array<keyof typeof FURNITURE>) {
+          choice(seats,FURNITURE[id],c.furniture===id,()=>c.furniture=id,iconHtml(id==='fountain'?'art-gem':id==='sofa'?'art-build':'star'));
+        }
+        const cups = row('Trophy shelf');
+        for (const id of Object.keys(TROPHIES) as Array<keyof typeof TROPHIES>) {
+          choice(cups,TROPHIES[id],c.trophy===id,()=>c.trophy=id,
+            iconHtml(id==='ruby'?'art-ruby':id==='sun'?'sun-key':id==='runner'?'art-shoe':'star'),unlocked[id]?undefined:hints[id]);
+        }
+        const perch = row(pets.length?'Pet perch · Keeps your equipped team':'Pet perch · Hatch a pet to display it');
+        choice(perch,'Empty',!c.pet,()=>c.pet='',iconHtml('close'));
+        const seen = new Set<string>();
+        for (const p of pets) {
+          const pet = PET_BY_ID[p.petId], variant = p.variant ?? (p.isGolden?'golden':'normal');
+          const key = p.petId+variant;
+          if (!pet || seen.has(key)) continue;
+          seen.add(key);
+          const shown = pets.some(q=>q.uid===c.pet && q.petId===p.petId && (q.variant ?? 'normal')===variant);
+          choice(perch,(variant==='normal'?'':variant+' ')+pet.name,shown,()=>c.pet=p.uid,petPortrait(p.petId,variant));
+        }
+        const records = document.createElement('div');
+        records.className = 'gallery-records';
+        records.innerHTML = '<h3>Parkour records</h3><p>Start on the entrance tile and crack the cage. Beat the gold time to earn the reward again.</p>';
+        for (const course of [...COURSES].sort((a,b)=>courseRank(a.id).level-courseRank(b.id).level)) {
+          const {level,par,reward} = courseRank(course.id);
+          const best = c.records[course.id];
+          const line = document.createElement('div');
+          line.innerHTML = '<b>'+level+' · '+course.name+'</b><span>Gold '+par+'s · '+reward+' coins</span><strong>'+
+            (best ? (best<=par?'★ ':'')+best.toFixed(1)+'s':'—')+'</strong>';
+          records.append(line);
+        }
+        choices.append(records);
+      };
+      render();
+    });
+  }
+
   openHouseModal(opts: HouseShopOptions): void {
     const readHouse = (): HouseTiers => opts.getHouse?.() ?? opts.house ?? {};
     let activeFloor = Math.max(1, opts.initialFloor ?? Math.max(1, topFloor(readHouse())));
@@ -2271,7 +2352,11 @@ export class ModalManager {
         tabs.className = 'modal-tabs house-floor-tabs';
 
         const content = document.createElement('div');
-        body.append(summaryBar, tabs, content);
+        const gallery = document.createElement('button');
+        gallery.className = 'sd-btn sd-btn--cash gallery-open';
+        gallery.textContent = 'Customize display · Parkour records';
+        gallery.onclick = () => this.openGallery();
+        body.append(summaryBar, gallery, tabs, content);
 
         const formatEffect = (kind: RoomEffectKind, amount: number, curTier: number): string => {
           const curTotal = amount * curTier;

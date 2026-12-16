@@ -39,6 +39,7 @@ export function compassRoleForKind(kind?: string): CompassRoleStyle {
   if (kind === 'chased' || kind === 'escape' || kind === 'alarm') {
     return { role: 'escape', color: '#ff5a36', label: 'ESCAPE' };
   }
+  if (kind === 'event') return { role:'relic', color:'#ffb520', label:'EVENT' };
   if (kind === 'key') return { role: 'relic', color: '#ffcc4a', label: 'SUN KEY' };
   if (kind === 'donate') return { role:'home', color:'#27dc98', label:'DONATE' };
   if (kind === 'drop') return { role:'home', color:'#27dc98', label:'PLAZA DROP' };

@@ -66,6 +66,7 @@ export interface CourseRules {
   airCap: number;
   /** Ground speed multiplier (narrow beams). */
   groundMult: number;
+  assist?: boolean;
 }
 
 /** Auto-mantle: grab a ledge whose top is this far above the feet (near the apex). */
@@ -154,6 +155,13 @@ export class PlayerController {
   private idleTime = 0;
   private stepBounceY = 0;
   private victoryHopTimer = 0;
+  private rollTime = 0;
+  private slideTime = 0;
+  private lean = 0;
+  celebrate(): void {
+    this.victoryHopTimer = .42;
+    this.happyFaceTimer = 1;
+  }
   private happyFaceTimer = 0;
   private shockedFaceTimer = 0;
   private blinkCountdown = 3.6;
@@ -246,10 +254,7 @@ export class PlayerController {
       opacity: 0.34,
     });
 
-    this.bus.on('LOOT_PLACED', () => {
-      this.victoryHopTimer = 0.42;
-      this.happyFaceTimer = 1.0;
-    });
+    this.bus.on('LOOT_PLACED', () => this.celebrate());
     this.bus.on('LOOT_PICKED_UP', ({ loot }) => {
       if (isEpicOrHigher(loot.rarity) || loot.mutation !== 'normal') {
         this.shockedFaceTimer = 0.65;
@@ -269,6 +274,7 @@ export class PlayerController {
 
   /** V4 D2: instant move (checkpoint respawn). Clears velocity and any mantle. */
   teleportTo(x: number, y: number, z: number, yaw?: number): void {
+    this.rollTime = this.slideTime = 0;
     this.position.set(x, y, z);
     this.prevPosition.set(x, y, z);
     this.jumpBufferTimer = this.coyoteTimer = 0;
@@ -620,6 +626,7 @@ export class PlayerController {
   }
 
   applyDashImpulse(speed: number): void {
+    this.slideTime = .35;
     const dirX = -Math.sin(this.yaw);
     const dirZ = -Math.cos(this.yaw);
     this.velocity.x = dirX * speed;
@@ -762,6 +769,7 @@ export class PlayerController {
     this.prevPosition.copy(this.spawnPoint);
     this.jumpBufferTimer = this.coyoteTimer = this.turnLean = 0;
     this.grounded = false;
+    this.rollTime = this.slideTime = 0;
     this.visualRig.rotation.y = this.yaw = this.spawnYaw;
     this.velocity.set(0, 0, 0);
     this.mantle = null;
@@ -839,15 +847,17 @@ export class PlayerController {
     }
 
     const stunned = this.stunTimer > 0;
+    const course = this.courseRulesProvider();
+    const extraGrace = course?.assist ? .065 : 0;
     // Coyote time + Jump buffer
     if (this.grounded && !stunned) {
-      this.coyoteTimer = COYOTE_TIME;
+      this.coyoteTimer = COYOTE_TIME + extraGrace;
     } else {
       this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
     }
 
     if (input.jumpPressed && !stunned) {
-      this.jumpBufferTimer = JUMP_BUFFER_TIME;
+      this.jumpBufferTimer = JUMP_BUFFER_TIME + extraGrace;
     } else {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
@@ -857,11 +867,9 @@ export class PlayerController {
     const carryUpgrade = Math.min(0.85, getCarryUpgradeFromPads(this.store.state.unlockedPads) + this.petCarryBonusProvider());
     const petSpeedBonus = this.petSpeedBonusProvider();
     const speedLevel = this.speedLevelProvider();
-    const course = this.courseRulesProvider();
-    const maxSpeed =
-      computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade, speedLevel) *
-      this.dashSpeedBoost *
-      (course && this.grounded ? course.groundMult : 1);
+    const streetSpeed = computeEffectiveSpeed(PLAYER_BASE_SPEED, petSpeedBonus, lootWeight, carryUpgrade, speedLevel) * this.dashSpeedBoost;
+    // Keep upgraded shoes from launching a runner straight off small platforms.
+    const maxSpeed = course ? Math.min(streetSpeed,course.airCap) * (this.grounded ? course.groundMult : 1) : streetSpeed;
     this.lastMaxSpeed = maxSpeed;
 
     // Transform input relative to camera yaw
@@ -986,6 +994,7 @@ export class PlayerController {
         this.squashY = 0.9;
         this.squashVelY = 0;
         this.landSquashTimer = 0.08;
+        if (preImpactVy < -15 && Math.hypot(this.velocity.x,this.velocity.z) > 3 && !this.store.heldLoot) this.rollTime = .38;
         this.audio?.playLand();
         this.bus.emit('PARTICLE_BURST', {
           color: 0xe2e8f0,
@@ -1012,6 +1021,49 @@ export class PlayerController {
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     this.updateVisuals(dt, horizSpeed);
+  }
+
+  /** Pose only the rendered bones. The collider and camera stay on the feet. */
+  private actionPose(dt:number, loaded:boolean) {
+    this.slideTime = Math.max(0,this.slideTime-dt);
+    this.rollTime = Math.max(0,this.rollTime-dt);
+    if (this.isStunned()) {
+      this.rollTime = this.slideTime = 0;
+      return;
+    }
+    const rig = this.visualRig;
+    const limbs = (a:number,b:number,l:number,r:number) => {
+      if (this.armL) this.armL.rotation.x = a;
+      if (this.armR) this.armR.rotation.x = b;
+      if (this.legL) this.legL.rotation.x = l;
+      if (this.legR) this.legR.rotation.x = r;
+    };
+    if (this.mantle) {
+      const pull = Math.sin(Math.PI*this.mantle.t);
+      rig.rotation.x = -.47*pull;
+      limbs(2.65-1.65*pull,2.38-1.5*pull,1.48*pull,-.6*pull);
+    } else if (this.rollTime && !loaded && !this.store.state.settings.reduceFlashing) {
+      const t = 1-this.rollTime/.38;
+      const tuck = Math.sin(Math.PI*t);
+      const pitch = -2*Math.PI*t;
+      rig.rotation.x = pitch;
+      rig.scale.y *= 1-.21*tuck;
+      // Pivot around the hips while rolling forward along local -Z.
+      rig.position.y += 1-Math.cos(pitch)*rig.scale.y;
+      rig.position.x = -Math.sin(this.yaw)*Math.sin(pitch)*rig.scale.y;
+      rig.position.z = -Math.cos(this.yaw)*Math.sin(pitch)*rig.scale.y;
+      limbs(1.6*tuck,1.6*tuck,1.38*tuck,1.62*tuck);
+    } else if (this.slideTime && this.grounded) {
+      const t = Math.sin(Math.PI*this.slideTime/.35);
+      rig.rotation.x = .49*t;
+      rig.scale.y *= 1-.28*t;
+      limbs(loaded?CARRY_ARM_ANGLE:-.8*t,loaded?CARRY_ARM_ANGLE:.37*t,1.48*t,.87*t);
+    } else if (this.victoryHopTimer && !loaded) {
+      const t = Math.sin(Math.PI*this.victoryHopTimer/.42);
+      limbs(2.85*t,2.85*t,.38*t,-.38*t);
+      if (this.armL) this.armL.rotation.z = -.58*t;
+      if (this.armR) this.armR.rotation.z = .58*t;
+    }
   }
 
   private updateVisuals(dt: number, horizSpeed: number): void {
@@ -1140,11 +1192,9 @@ export class PlayerController {
 
     // Torso lean + step vertical bounce + breathing bob + victory hop
     const targetPitch = lootWeight > 0 ? 0.20 * lootWeight : -0.16 * speedRatio;
-    this.visualRig.rotation.x = THREE.MathUtils.lerp(
-      this.visualRig.rotation.x,
-      targetPitch,
-      Math.min(1, 12 * dt)
-    );
+    this.lean = THREE.MathUtils.damp(this.lean, targetPitch, 12, dt);
+    this.visualRig.rotation.x = this.lean;
+    this.visualRig.position.x = this.visualRig.position.z = 0;
 
     const victoryHopY =
       this.victoryHopTimer > 0 ? Math.sin((this.victoryHopTimer / 0.42) * Math.PI) * 0.42 : 0;
@@ -1241,6 +1291,8 @@ export class PlayerController {
         this.armR.rotation.z = 0;
       }
     }
+
+    this.actionPose(dt,lootWeight > 0);
 
     if (this.heldMesh && this.heldMesh.visible) {
       this.heldMesh.rotation.y += dt * 2.2;

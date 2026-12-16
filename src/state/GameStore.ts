@@ -1,3 +1,4 @@
+import {readCollection, type Collection} from '../data/vaultCollection';
 import { availablePurchases, houseBonuses, roomKey, tierOf, topFloor, vaultLevel, type HouseBonuses } from '../data/baseTierConfig';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import { SUN_KEYS, type KeyId } from '../data/sunKeys';
@@ -109,6 +110,7 @@ export interface PlayerSaveData {
   discoveredRelics: string[];
   sunKeys: KeyId[];
   weekly: WeeklyState;
+  collection: Collection;
   blackMarket: BlackMarketSaveState;
   incubators: IncubatorEggState[];
   settings: {
@@ -176,6 +178,7 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
     discoveredRelics: [],
     sunKeys: [],
     weekly: emptyWeek(),
+    collection: readCollection(),
     blackMarket: {
       rotationIndex: 0,
       nextRefreshAt: now + 300_000,
@@ -271,6 +274,15 @@ export class GameStore {
 
   constructor(private bus?: EventBus, initial?: PlayerSaveData) {
     this.data = initial ?? createDefaultSaveData();
+  }
+
+  get raidTarget() {
+    if (this.data.pedestals.length < 2) return undefined;
+    for (let i=this.data.pedestals.length-1;i>=0;i--) {
+      const slot=this.data.pedestals[i]!;
+      if (slot.slotIndex !== 0) return slot;
+    }
+    return undefined;
   }
 
   get state(): Readonly<PlayerSaveData> {
@@ -561,6 +573,7 @@ export class GameStore {
     const toRemove = new Set(candidates.slice(0, 3).map((p) => p.uid));
     const wasEquipped = candidates.slice(0, 3).some((p) => p.equipped);
     this.data.pets = this.data.pets.filter((p) => !toRemove.has(p.uid));
+    if (toRemove.has(this.data.collection.pet)) this.data.collection.pet = '';
 
     const equippedCount = this.data.pets.filter((p) => p.equipped).length;
     const shouldEquip = wasEquipped && equippedCount < MAX_EQUIPPED_PETS;
@@ -713,6 +726,7 @@ export class GameStore {
       dailyChest: { ...this.data.dailyChest },
       discoveredRelics: [...this.data.discoveredRelics],
       sunKeys: [...this.data.sunKeys],
+      collection: readCollection(this.data.collection),
       weekly: { ...this.data.weekly, opened: [...this.data.weekly.opened] },
       blackMarket: {
         ...this.data.blackMarket,

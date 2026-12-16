@@ -1,9 +1,10 @@
+import type { Interactions } from '../advanced/interact/Interactions';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import { getEffectiveCashPerSec, MUTATIONS, RARITY_COLORS, RELIC_BY_ID } from '../data/lootConfig';
 import {
-  getUnlockedPedestalIndices,
+  getUnlockedPedestalIndices, PAD_HOLD_SECONDS,
   isPadAvailable,
   PLOT_EXPANSIONS,
   PLOT_EXPANSION_BY_PAD_ID,
@@ -67,7 +68,6 @@ export class TycoonSystem {
   private prevPadColorState: number[] = [];
   private elapsed = 0;
 
-  private purchaseCooldown = 0;
   private placeCooldown = 0;
 
   constructor(private store: GameStore, private bus: EventBus) {
@@ -203,7 +203,6 @@ export class TycoonSystem {
 
   update(dt: number, player: PlayerController): void {
     this.elapsed += dt;
-    if (this.purchaseCooldown > 0) this.purchaseCooldown = Math.max(0, this.purchaseCooldown - dt);
     if (this.placeCooldown > 0) this.placeCooldown = Math.max(0, this.placeCooldown - dt);
 
     // Animate bouncy scale-in builds
@@ -226,44 +225,6 @@ export class TycoonSystem {
       if (mesh && mesh.visible) {
         mesh.rotation.y += dt * 1.5;
         mesh.position.y = ped.topY + 0.55 + Math.sin(this.elapsed * 2.4 + ped.slotIndex) * 0.08;
-      }
-    }
-
-    // Pad purchases
-    if (!player.isRespawning() && this.purchaseCooldown <= 0) {
-      for (const padId of this.padOrder) {
-        if (!isPadAvailable(padId, this.store.state.unlockedPads)) continue;
-        const padNode = this.pads.get(padId);
-        const padCfg = TYCOON_PAD_BY_ID[padId];
-        if (!padNode || !padCfg) continue;
-
-        const dx = player.position.x - padNode.position.x;
-        const dz = player.position.z - padNode.position.z;
-        const dy = Math.abs(player.position.y - padNode.position.y);
-        if (dx * dx + dz * dz <= 1.35 * 1.35 && dy <= 1.4) {
-          if (this.store.spendCash(padCfg.cost)) {
-            this.store.unlockPad(padId);
-            this.purchaseCooldown = 0.25;
-            this.syncStateToWorld(true);
-            this.bus.emit('PAD_PURCHASED', {
-              padId,
-              cost: padCfg.cost,
-              position: { x: padNode.position.x, y: padNode.position.y, z: padNode.position.z },
-            });
-            this.bus.emit('FLOATING_TEXT_REQUEST', {
-              text: `${padCfg.label.toUpperCase()}!`,
-              color: '#22c55e',
-              position: { x: padNode.position.x, y: padNode.position.y + 1.8, z: padNode.position.z },
-              scale: 1.2,
-            });
-            this.bus.emit('PARTICLE_BURST', {
-              color: 0x22c55e,
-              count: 14,
-              position: { x: padNode.position.x, y: padNode.position.y + 0.6, z: padNode.position.z },
-            });
-            break;
-          }
-        }
       }
     }
 
@@ -335,42 +296,43 @@ export class TycoonSystem {
       }
     }
 
-    // Plot expansion step-on pad check (A2)
-    if (!player.isRespawning() && this.purchaseCooldown <= 0) {
-      const curStage = this.store.state.plotStage ?? 0;
-      const nextExp = PLOT_EXPANSIONS.find((p) => p.stage === curStage + 1);
-      const padNode = nextExp ? this.pads.get(nextExp.padId) : undefined;
-      if (nextExp && padNode) {
-        const dx = player.position.x - padNode.position.x;
-        const dz = player.position.z - padNode.position.z;
-        const dy = Math.abs(player.position.y - padNode.position.y);
-        if (dx * dx + dz * dz <= 1.4 * 1.4 && dy <= 1.5) {
-          const res = this.store.buyPlotExpansion();
-          if (res.ok) {
-            this.purchaseCooldown = 0.35;
-            this.syncStateToWorld(true);
-            this.bus.emit('PAD_PURCHASED', {
-              padId: nextExp.padId,
-              cost: nextExp.cost,
-              position: { x: padNode.position.x, y: padNode.position.y, z: padNode.position.z },
-            });
-            this.bus.emit('FLOATING_TEXT_REQUEST', {
-              text: `${nextExp.label.toUpperCase()}!`,
-              color: '#36e3ff',
-              position: { x: padNode.position.x, y: padNode.position.y + 1.8, z: padNode.position.z },
-              scale: 1.25,
-            });
-            this.bus.emit('PARTICLE_BURST', {
-              color: 0x36e3ff,
-              count: 18,
-              position: { x: padNode.position.x, y: padNode.position.y + 0.6, z: padNode.position.z },
-            });
-          }
-        }
-      }
-    }
-
     this.syncPadInstances();
+  }
+
+  registerPurchases(interactions: Interactions): void {
+    const register = (padId: string, label: string, cost: number, stage?: number) => {
+      const pad = this.pads.get(padId);
+      if (!pad) return;
+      const available = () => stage === undefined
+        ? isPadAvailable(padId, this.store.state.unlockedPads)
+        : this.store.state.plotStage + 1 === stage;
+      const color = stage ? '#36e3ff' : '#22c55e';
+      interactions.register({
+        id: 'buy_' + padId, position: pad.position, radius: 1.55, maxDy: 1.5,
+        holdTime: PAD_HOLD_SECONDS, requirePress: true, color, canUse: available,
+        label: 'Buy ' + label + ' · $' + cost.toLocaleString('en-US'),
+        locked: () => this.store.state.cash < cost ? label + ' · Need $' + Math.ceil(cost - this.store.state.cash) + ' more' : null,
+        onComplete: () => {
+          if (!available()) return;
+          if (stage !== undefined) {
+            if (!this.store.buyPlotExpansion().ok) return;
+          } else {
+            if (!this.store.spendCash(cost)) return;
+            this.store.unlockPad(padId);
+          }
+          this.syncStateToWorld(true);
+          const {x,y,z} = pad.position;
+          this.bus.emit('PAD_PURCHASED', {padId, cost, position: {x,y,z}});
+          this.bus.emit('FLOATING_TEXT_REQUEST', {text: label + '!', color, position: {x,y:y+1.8,z}, scale: 1.2});
+          this.bus.emit('PARTICLE_BURST', {color: stage ? 0x36e3ff : 0x22c55e, count: 14, position: {x,y:y+.6,z}});
+        },
+      });
+    };
+    for (const id of this.padOrder) {
+      const cfg = TYCOON_PAD_BY_ID[id];
+      if (cfg) register(id, cfg.label, cfg.cost);
+    }
+    for (const cfg of PLOT_EXPANSIONS) register(cfg.padId, cfg.label, cfg.cost, cfg.stage);
   }
 
   getVisiblePads(): Array<{

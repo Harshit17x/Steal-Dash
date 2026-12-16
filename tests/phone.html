@@ -13,7 +13,7 @@
 <figure><output data-run></output><iframe title="Portrait phone"></iframe></figure>
 <script>
   const params = new URLSearchParams(location.search);
-  const run = params.has('crew') ? 'crew' : params.has('course') ? 'parkour' : 'mobile';
+  const run = params.has('events') ? 'events' : params.has('crew') ? 'crew' : params.has('course') ? 'parkour' : 'mobile';
   for (const frame of document.querySelectorAll('iframe')) {
     frame.src = '/?' + new URLSearchParams({ islandRun: run, touch: '1', course: params.get('course') || '0' });
   }

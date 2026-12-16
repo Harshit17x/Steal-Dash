@@ -59,9 +59,8 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
     });
     expect(tutorial.getStep()).toBe('buy_pad_2');
     store.cashPerSec = 12;
-    expect(tutorial.getObjectiveDisplay()?.label).toContain('15s');
-    store.addCash(180);
-    expect(tutorial.getObjectiveDisplay()?.label).toContain('Stand on');
+    expect(store.state.cash).toBe(180);
+    expect(tutorial.getObjectiveDisplay()?.label).toContain('Hold F');
 
     store.unlockPad('pad_ped2');
     bus.emit('PAD_PURCHASED', {

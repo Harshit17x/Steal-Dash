@@ -1,3 +1,4 @@
+import { PETS } from '../src/data/petConfig';
 import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../src/core/EventBus';
@@ -144,8 +145,8 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     // Pet Index shows silhouettes and equipped checkmark
     store.addPet('blocky_pup', false);
     modals.openPetIndexModal();
-    expect(host.querySelectorAll('.is-silhouette').length).toBe(6);
-    expect(host.querySelectorAll('.pet-portrait')).toHaveLength(7);
+    expect(host.querySelectorAll('.is-silhouette').length).toBe(PETS.length - 1);
+    expect(host.querySelectorAll('.pet-portrait')).toHaveLength(PETS.length);
     expect(host.querySelectorAll('.modal-tile-badge').length).toBe(1);
 
     for (const tier of ['common', 'rare', 'mythic'] as const) {
