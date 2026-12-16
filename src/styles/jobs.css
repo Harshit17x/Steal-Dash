@@ -20,6 +20,13 @@
 .island-list small {font-weight:900;text-transform:uppercase;letter-spacing:.4px}
 .island-list strong,.island-list small {color:var(--tone)}
 .island-list article p {margin:4px 0}
+.island-prize {
+  grid-column:1/-1;display:flex;gap:10px;align-items:center;
+  border-top:1px solid #20355426;padding-top:8px;color:var(--tone);font-size:13px;line-height:1.2;
+}
+.island-prize svg {width:42px;height:42px}
+.island-prize button {margin-left:auto}
+.island-prize button[aria-pressed=true] {background:#c8f7df;color:#095445;text-shadow:none}
 .island-list button {min-width:78px;min-height:44px}
 .island-strip,#hud-root.island-running>:not(.island-strip),
 .island-running :is(.mobile-btn-locate,.mobile-btn-gadget) {display:none!important}

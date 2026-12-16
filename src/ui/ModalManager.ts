@@ -1752,7 +1752,7 @@ export class ModalManager {
               };
             } else if (aura.coinsCost == null) {
               btn.className = 'sd-btn sd-btn--muted sd-btn--sm sd-btn--wide';
-              btn.textContent = 'Weekly reward';
+              btn.textContent = aura.island ? 'Island heist' : 'Weekly reward';
               btn.disabled = true;
             } else {
               btn.className = `sd-btn ${affordable ? 'sd-btn--afford' : 'sd-btn--muted'} sd-btn--sm sd-btn--wide`;
@@ -1999,7 +1999,9 @@ export class ModalManager {
       renderIslandJobs(body,this.store.state.collection.jobs,selected,blocked,result,job=>{
         this.close();
         start(job);
-      });
+      },{...this.store.state.cosmetics,equip:id=>{
+        if (this.store.equipCosmetic(id)) this.bus.emit('SAVE_REQUESTED',{immediate:true});
+      }});
     });
   }
 

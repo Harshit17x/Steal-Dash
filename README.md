@@ -45,26 +45,38 @@ charging. Red and pink beams are live.
 ## Solo island heists
 
 Open **Bag → Island heists**, choose a heist from the island map, or use the
-floating prize at a waterfront entrance. You can try any of these short courses
+floating prize at a waterfront entrance. You can try any of these solo courses
 before completing the Sun Key hunt. Finish a current vault run or escape first.
 Each heist returns you to your starting spot. Your normal equipment stays home.
 
-| Island | Job | How to escape | Par | First clear |
-| --- | --- | --- | --- | --- |
-| Home Plaza | Pearl Run | Collect three pearls. Keep moving forward on striped springs. | 16s | 20 coins |
-| Gold Bank | The Exact Take | Pick one pan in each pair to match the requested weight, then steal the bullion. | 19s | 30 coins |
-| Laser Hall | Circuit Breaker | Cross on green, hack the breaker, grab the core and clear the last gate. | 21s | 40 coins |
-| Deep Vault | Phantom Archive | Switch bridges at the altars. Jump off fragile tiles before they collapse and take the idol. | 19s | 50 coins |
+| Island | Job | Guardian | Escape timer | Par | First clear | Aura |
+| --- | --- | --- | --- | --- | --- | --- |
+| Home Plaza | Pearl Run | Captain Claw | 12s | 52s | 20 coins | Pearl Tide |
+| Gold Bank | The Exact Take | The Treasurer | 11s | 55s | 30 coins | Mint Mark |
+| Laser Hall | Circuit Breaker | Grid Eye | 10s | 65s | 40 coins | Volt Loop |
+| Deep Vault | Phantom Archive | Veil Queen | 9s | 60s | 50 coins | Veil Wisp |
 
-Hold Jump at a white takeoff line. Press **F** or tap the action button to hack,
-shift bridges or steal. The timer starts on the first move or action. Falls send
-you back to the last checkpoint. **Retry** starts a new attempt, and **Leave**
-returns to the main game without awarding a prize.
+1. Collect three pearls, match the vault weight and take the bullion, hack the
+   breaker for the core, or swap sun and moon bridges to steal the idol.
+2. Open two gold seals along the randomized path. Hold Jump at white takeoff
+   lines. Press **F** or tap the action button to unlock, hack or shift a seal.
+   Orange platforms and lit moon and sun stones collapse underfoot.
+3. Stand on the green pad as Captain Claw's wave arrives. Lock the Treasurer's
+   pad with **F** or **Lock**. Jump as Grid Eye's timer reaches 0.4 seconds.
+   The Veil Queen mixes all three moves. A miss costs one round.
+4. Run forward to start the escape timer. Reach the checkered flag to earn a
+   permanent aura. Equip it on the results board or in the Aura Shop.
+
+The par clock starts on your first move or action. A fall returns you to the
+last checkpoint on the same layout. A failed escape restarts at the arena with
+the guardian defeated. **Retry** rolls a new layout. **Leave** returns to the
+plaza or your previous spot without awarding the prize.
 
 Clearing all four jobs earns 15 diamonds. Finish at or below par without a
 checkpoint reset to earn a second coin payout on that job. Both payouts are
 one-time rewards. Four clean escapes unlock the **Golden sail** in **Bag →
-Vault display**. The board keeps each fastest time separately from clean status.
+Vault display**. Short-course times stay in the save with the original medals
+and payouts. The first long-course escape starts a separate best time.
 
 ## After the fourth Sun Key
 
@@ -129,7 +141,10 @@ See [Bag and shop checks](docs/bag/README.md) for equipment, prices and rewards.
 
 ## Local playtests
 
-Use `/tests/runs.html?jobs` for scripted desktop and portrait phone runs of all
+Run `npm test -- tests/islandGame.test.ts` with `HEIST_REPORT=1` to print
+clear times from the simulated desktop and phone layouts. The integration test
+uses the live game loop with a stub renderer. For a visual check, use
+`/tests/runs.html?jobs` for scripted desktop and portrait phone runs of all
 four island heists, or `/tests/phone.html?jobs` for landscape and portrait.
 The strip shows times and missed landings. After the fourth escape the board is
 interactive. Use `/?islandRun=jobs&manual` for manual control from the plaza,

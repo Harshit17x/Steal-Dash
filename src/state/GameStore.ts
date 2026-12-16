@@ -613,6 +613,13 @@ export class GameStore {
     return (this.data.equippedGadget as GadgetId | null) ?? null;
   }
 
+  grantCosmetic(cosmeticId:string): boolean {
+    if (!COSMETIC_BY_ID[cosmeticId] || this.data.cosmetics.unlockedIds.includes(cosmeticId)) return false;
+    this.data.cosmetics.unlockedIds.push(cosmeticId);
+    this.notify();
+    return true;
+  }
+
   unlockCosmetic(cosmeticId: string): void {
     const cfg = COSMETIC_BY_ID[cosmeticId];
     if (!cfg) return;

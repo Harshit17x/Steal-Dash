@@ -23,7 +23,7 @@ it.each([
   {w:1366,h:768,touch:false,fps:60},
   {w:390,h:844,touch:true,fps:30},
   {w:844,h:390,touch:true,fps:24},
-])('clears four islands, restarts, leaves and reopens the map at $w × $h',{timeout:15000},async({w,h,touch,fps})=>{
+])('clears four islands, restarts, leaves and reopens the map at $w × $h',{timeout:40000},async({w,h,touch,fps})=>{
   vi.resetModules();
   const {GameEngine}=await import('../src/core/GameEngine');
   const {LevelLoader}=await import('../src/world/LevelLoader');
@@ -48,19 +48,29 @@ it.each([
     const tick=()=>game['stepFrame'](time+=1000/fps);
     const panel='.modal-panel--island-jobs';
     const routes=new Set<string>();
-    for(let i=0;i<60*fps && !document.querySelector(panel);i++) {
+    for(let i=0;i<250*fps && !document.querySelector(panel);i++) {
       tick();
-      const title=document.querySelector('.island-running .island-strip span')?.textContent;
+      const title=document.querySelector<HTMLElement>('.island-running .island-strip')?.dataset.job;
       if(title) routes.add(title);
     }
     expect([...routes]).toEqual(['Pearl Run','The Exact Take','Circuit Breaker','Phantom Archive']);
     const result=document.querySelector(panel);
     expect(result?.textContent).toContain('Golden sail unlocked');
     expect(result?.textContent).toContain('+15 diamonds');
-    expect(result?.querySelectorAll('article strong')).toHaveLength(4);
+    expect(result?.textContent).toContain('Veil Wisp aura unlocked!');
+    const scores=Array.from(result!.querySelectorAll('article'),card=>[
+      card.querySelector('h3')!.textContent, card.querySelector('strong')!.textContent
+    ].join(' '));
+    expect(scores).toHaveLength(4);
+    expect(scores.every(score=>score.includes('Clean ✓'))).toBe(true);
+    const report=(globalThis as {process?:{env?:Record<string,string>}}).process?.env?.HEIST_REPORT;
+    if(report==='1') console.info('Heist times',w,h,scores.join(' / '));
     expect(document.querySelector('#sd-icon-golden-sail')).not.toBeNull();
     expect(game.isSimulationPaused()).toBe(true);
     const click=(selector:string)=>document.querySelector<HTMLButtonElement>(selector)!.click();
+    expect(result?.querySelectorAll('button[data-aura]')).toHaveLength(4);
+    click(panel+' button[data-aura="aura_wisp"]');
+    expect(result?.querySelector('[aria-pressed="true"]')?.textContent).toBe('Equipped');
     click(panel+' button[aria-label="Replay Phantom Archive"]');
     expect(game.isSimulationPaused()).toBe(false);
     for(let i=0;i<10;i++) tick();

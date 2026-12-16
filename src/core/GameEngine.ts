@@ -275,7 +275,11 @@ export class GameEngine {
   private parkour = false;
   private parkourBlend = 0;
 
-  setParkourCamera(inside: boolean): void {
+  private arenaView=false;
+  private arenaBlend=0;
+
+  setParkourCamera(inside: boolean, arena=false): void {
+    this.arenaView=arena;
     this.parkour = inside;
   }
 
@@ -1140,7 +1144,10 @@ export class GameEngine {
     const blend = this.parkourBlend;
     // A higher, shorter boom lets players judge landings without changing their orbit settings.
     lookPos.lerp(this.camLookSmooth, blend * .72);
+    this.arenaBlend=THREE.MathUtils.damp(this.arenaBlend,this.arenaView?1:0,9,dt);
+    const framing=THREE.MathUtils.clamp(7.8/this.camera.aspect,10,19);
     let desiredDist = THREE.MathUtils.lerp(this.camDistance, Math.min(this.camDistance, 8.4), blend);
+    desiredDist=THREE.MathUtils.lerp(desiredDist,framing,this.arenaBlend);
     if (this.pullBackTimer > 0 && !this.titleMode) {
       this.pullBackTimer = Math.max(0, this.pullBackTimer - dt);
       const t = 1 - this.pullBackTimer / this.pullBackDuration;

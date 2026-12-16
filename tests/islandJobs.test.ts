@@ -12,6 +12,7 @@ import { renderIslandJobs } from '../src/ui/IslandJobsPanel';
 import { InputManager, type InputSnapshot } from '../src/core/InputManager';
 import { ISLAND_JOBS, bankJob, readJobs, type IslandJob } from '../src/data/islandJobs';
 import { IslandJobRun } from '../src/systems/IslandJobRun';
+import { GUARDIANS, PAD_DISTANCE, PAD_RADIUS } from '../src/data/islandStages';
 import { JobPilot } from '../src/dev/JobPilot';
 import { JobPier } from '../src/world/islands/JobPiers';
 
@@ -52,6 +53,7 @@ function controls(touch:boolean) {
       edge('jump',s.jumpHeld);
       edge('interact',s.interactPressed);
     } else {
+      edge('KeyS',s.moveZ>0);
       edge('KeyW',s.moveZ<0);
       edge('KeyA',s.moveX<0);
       edge('KeyD',s.moveX>0);
@@ -63,10 +65,10 @@ function controls(touch:boolean) {
   return {send,dispose:()=>input.detach()};
 }
 
-function setup(job:IslandJob,random=0) {
+function setup(job:IslandJob,random:number|(()=>number)=0) {
   const bus=new EventBus(),input=new InputManager();
   const player=new PlayerController(new GameStore(bus),bus);
-  const run=new IslandJobRun(job,()=>{},()=>random);
+  const run=new IslandJobRun(job,()=>{},typeof random==='function'?random:()=>random);
   player.initVisuals(new Map(),new Map(),new THREE.MeshStandardMaterial(),run.start);
   player.setCourseRulesProvider(()=>run.rules);
   run.place(player);
@@ -88,7 +90,7 @@ for(const touch of [false,true]) describe(touch?'touch':'keyboard',()=>{
       const pilot=new JobPilot(input,touch);
       const device=controls(touch);
       const trace:string[]=[];
-      const pier=new JobPier(job);
+      const pier=new JobPier(run.job);
       for(let step=0;step<job.par*60 && !run.finished;step++) {
         const prev=run.last;
         tick(pilot,false,device);
@@ -97,12 +99,26 @@ for(const touch of [false,true]) describe(touch?'touch':'keyboard',()=>{
         if(run.misses) break;
       }
       device.dispose();
+      pier.dispose();
       expect(run.finished,trace.join('\n')+'\n'+run.hint(touch)).toBe(true);
       expect(run.misses).toBe(0);
       expect(run.elapsed).toBeLessThan(job.par);
     });
   }
 });
+it.each([false,true])('can clear mixed random layouts with touch set to %s', {timeout:20000}, touch=>{
+  for(const job of ISLAND_JOBS) for(let seed=1;seed<=12;seed++) {
+    let x=seed;
+    const random=()=>((x=Math.imul(1664525,x)+1013904223>>>0)/4294967296);
+    const {run,input,tick}=setup(job,random);
+    const pilot=new JobPilot(input,touch);
+    const route=run.job.tiles.map(t=>t.kind+':'+t.side.toFixed(1));
+    for(let frame=0;frame<job.par*60 && !run.misses && !run.finished;frame++) tick(pilot);
+    expect(run.finished,[job.title,seed,run.elapsed,run.last,run.hint(touch),route.join(', ')].join(' ')).toBe(true);
+    expect(run.misses).toBe(0);
+  }
+});
+
 it('issues both lifetime rewards once and preserves a faster best across saves',()=>{
   const records=readJobs(null);
   ISLAND_JOBS.forEach((j,i)=>{
@@ -119,6 +135,29 @@ it('issues both lifetime rewards once and preserves a faster best across saves',
   expect(sanitizeSaveData(JSON.parse(JSON.stringify(store.exportSnapshot()))).collection.jobs).toEqual(records);
   expect(sanitizeSaveData({collection:{}}).collection.jobs).toEqual({});
   expect(readJobs({hub:{time:NaN},z2:{time:-1},alien:{time:1}})).toEqual({});
+});
+
+it('preserves classic medals without reissuing prizes and saves earned gear without auto-equipping',()=>{
+  const records=readJobs({hub:{time:9.3,clean:true}});
+  const job=ISLAND_JOBS[0]!;
+  const result=bankJob(records,job,47,0);
+  expect(result).toMatchObject({newBest:true,coins:0,diamonds:0});
+  expect(records.hub).toEqual({classic:9.3,time:47,clean:true,full:true});
+  expect(bankJob(records,job,49,0).newBest).toBe(false);
+  expect(readJobs(records)).toEqual(records);
+  const store=new GameStore();
+  for(const {aura} of Object.values(GUARDIANS)) {
+    expect(store.buyCosmeticWithCoins(aura)).toBe(false);
+    expect(store.equipCosmetic(aura)).toBe(false);
+    const active=store.state.cosmetics.auraId;
+    expect(store.grantCosmetic(aura)).toBe(true);
+    expect(store.grantCosmetic(aura)).toBe(false);
+    expect(store.state.cosmetics.auraId).toBe(active);
+    expect(store.equipCosmetic(aura)).toBe(true);
+    const restored=sanitizeSaveData(JSON.parse(JSON.stringify(store.exportSnapshot())));
+    expect(restored.cosmetics.auraId).toBe(aura);
+    expect(restored.cosmetics.unlockedIds.filter(v=>v===aura)).toHaveLength(1);
+  }
 });
 
 describe('pier recovery and entry points',()=>{
@@ -142,7 +181,58 @@ describe('pier recovery and entry points',()=>{
     expect(run.finished).toBe(false);
     expect(run.misses).toBe(2);
     land(5);land(7);
-    expect(run.finished).toBe(true);
+    expect(run.finished).toBe(false);
+    expect(run.checkpoint).toBe(run.cache);
+  });
+  it('blocks seal skips, recovers from a missed pad and retries only the sprint on timeout',()=>{
+    const {run,land,player,tick}=stage(0);
+    land(1);land(3);land(5);land(run.cache);
+    const [first,second]=run.seals as [number,number];
+    land(first);land(first+1);
+    expect(run.checkpoint).toBe(run.cache);
+    expect(run.misses).toBe(1);
+    land(first,true);land(second,true);
+    expect(run.checkpoint).toBe(second);
+    land(run.arena);
+    expect(run.colliders[run.arena+1]?.enabled).toBe(false);
+    expect(run.bossActive).toBe(true);
+    for(let i=0;i<265;i++) tick();
+    expect(run.misses).toBe(2);
+    expect(run.checkpoint).toBe(run.arena);
+    function followCue() {
+      const p=run.positions[run.arena]!;
+      player.teleportTo(p.x,p.y,p.z+run.bossLane*PAD_DISTANCE);
+      const round=run.bossRound;
+      for(let i=0;i<300 && run.bossRound===round;i++) tick();
+      expect(run.bossRound).toBe(round+1);
+    }
+    followCue();followCue();followCue();
+    expect(run.defeated).toBe(true);
+    expect(run.colliders[run.arena+1]?.enabled).toBe(true);
+    land(run.arena+1);
+    expect(run.escapeLeft).toBe(run.guard.escape);
+    for(let i=0;i<730;i++) tick();
+    expect(run.misses).toBe(3);
+    expect(run.finished).toBe(false);
+    expect(run.last).toBe(run.arena);
+    expect(run.bossActive).toBe(false);
+    expect(run.defeated).toBe(true);
+    expect(run.escapeLeft).toBe(0);
+  });
+  it.each([1,2])('fails a stationary attempt at a lock or jump cue in island %i',n=>{
+    const {run,land,player,tick}=stage(n);
+    run.checkpoint=run.seals[1]!;
+    land(run.arena);
+    const p=run.positions[run.arena]!;
+    player.teleportTo(p.x+Math.cos(run.job.yaw)*run.bossLane*PAD_DISTANCE,p.y,p.z-Math.sin(run.job.yaw)*run.bossLane*PAD_DISTANCE);
+    tick();
+    expect(run.onTarget).toBe(true);
+    expect(run.action).toBe(n===1?'Lock':'');
+    for(let i=0;i<265;i++) tick();
+    expect(run.misses).toBe(1);
+    expect(run.note).toContain(n===1?'Lock':'Jump');
+    expect(run.bossRound).toBe(0);
+    expect(run.bossActive).toBe(true);
   });
   it('counts one pan per fork, and rejects a wrong combination',()=>{
     const {run,land,fall}=stage(1);
@@ -195,7 +285,7 @@ describe('pier recovery and entry points',()=>{
     const map=islandMapButton(host,zone=>calls.push(zone),id=>{
       const list=document.createElement('div');
       renderIslandJobs(list,{},id,'',undefined,job=>calls.push(job.id));
-      expect(list.querySelectorAll('article svg')).toHaveLength(4);
+      expect(list.querySelectorAll('.job-emblem svg')).toHaveLength(4);
       list.querySelector('button')!.click();
     });
     ISLAND_JOBS.forEach(({id},i)=>{
@@ -218,9 +308,20 @@ it.each([[1366,768],[390,844],[844,390],[360,800]])('keeps landing targets in th
   camera.updateProjectionMatrix();
   engine.setParkourCamera(true);
   try {
-    for (const job of ISLAND_JOBS) {
-      const {run}=setup(job);
+    for (const base of ISLAND_JOBS) {
+      const {run}=setup(base);
+      const job=run.job;
       engine.resetFollowCamera(job.yaw);
+      const center=run.positions[run.arena]!;
+      engine.setParkourCamera(true,true);
+      engine.setCameraTarget(center.x,center.y,center.z,true);
+      engine['updateCameraTransform'](1);
+      camera.updateMatrixWorld();
+      for(const d of [-1,1]) {
+        const edge=center.clone().add(new THREE.Vector3(Math.cos(job.yaw),0,-Math.sin(job.yaw)).multiplyScalar(d*(PAD_DISTANCE+PAD_RADIUS)));
+        expect(Math.abs(edge.project(camera).x),job.title+' outer pad').toBeLessThan(.97);
+      }
+      engine.setParkourCamera(true);
       for(const [i,from] of job.tiles.entries()) {
         const p=run.positions[i]!;
         engine.setCameraTarget(p.x,p.y,p.z,true);

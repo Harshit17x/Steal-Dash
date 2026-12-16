@@ -1,4 +1,5 @@
 import type { InputManager, InputSnapshot } from '../core/InputManager';
+import { PAD_DISTANCE } from '../data/islandStages';
 import { ISLAND_JOBS } from '../data/islandJobs';
 import type { PlayerController } from '../entities/PlayerController';
 import { gateSignal, type IslandJobRun } from '../systems/IslandJobRun';
@@ -46,13 +47,20 @@ export class JobPilot {
     const remaining=ahead-(to.forward-from.forward)+from.depth/2;
     if (player.isGrounded()) this.held=false;
 
-    const use=action==='Steal' || (action==='Hack' && run.power<4) ||
-      (action==='Shift' && (last===0?!run.moon:run.moon));
+    const use=action==='Lock' || action==='Unlock' || action==='Steal' || (action==='Hack' && (run.power<4 || last>run.checkpoint)) ||
+      (action==='Shift' && (from.kind==='seal' || (last===0?!run.moon:run.moon)));
     const timed=to.kind==='gate' && (to.value===0||to.value===3);
     if(timed && standing===last && remaining<1.2 && remaining>.6) this.waiting=true;
     if(this.waiting && gateSignal(to.value,run.elapsed+ahead/6-.15,0)==='open') this.waiting=false;
     let x=0,z=0;
-    if (!this.waiting && !use && (run.elapsed>0 || player.isGrounded())) {
+    if (run.bossActive) {
+      const lateral=run.bossLane*PAD_DISTANCE-run.side;
+      const depth=run.forward-from.forward;
+      x=Math.abs(lateral)>.22?Math.sign(lateral):0;
+      z=Math.abs(depth)>.22?Math.sign(depth):0;
+      if (x && z) {x*=Math.SQRT1_2;z*=Math.SQRT1_2;}
+      if (run.move==='jump' && run.bossRemaining<=.32 && player.isGrounded()) this.held=true;
+    } else if (!this.waiting && !use && (run.elapsed>0 || player.isGrounded())) {
       if (this.touch) {
         const length=Math.max(.7,Math.hypot(sx,ahead));
         x=sx/length;

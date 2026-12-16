@@ -319,7 +319,7 @@ async function bootstrap(): Promise<void> {
   });
   engine.scene.add(vaults.group);
   let attempt:IslandJobRun|null=null;
-  const piers=new Map<KeyId,JobPier>();
+  let pier:JobPier|undefined;
   const animateEntrances=jobEntrances(assets.level.arenaGroup);
   let mapZone:KeyId|null=null;
   player.setCourseRulesProvider(() => attempt ? attempt.rules : vaults.courseRules());
@@ -1144,7 +1144,7 @@ async function bootstrap(): Promise<void> {
   // separate, and return to the same spot even after retrying from the map.
   let departure:{position:THREE.Vector3;yaw:number;camera:number};
   const jobHud=new IslandRunHud(hudRoot,()=>leavePier(),()=>{
-    if(attempt) startPier(attempt.job);
+    if(attempt) startPier(ISLAND_JOBS.find(base=>base.id===attempt?.job.id)!);
   },recenter);
   function showIslandJobs(selected?:KeyId,result?:JobResult) {
     const blocked=lobbyBots.getActiveRaidTarget()?.escaping ? 'Defend your vault first.' :
@@ -1176,21 +1176,22 @@ async function bootstrap(): Promise<void> {
   }
   function startPier(job:IslandJob) {
     if (!attempt) departure={position:player.position.clone(),yaw:player.getYaw(),camera:engine.getCameraYaw()};
-    let pier=piers.get(job.id);
-    if (!pier) {
-      pier=new JobPier(job);
-      piers.set(job.id,pier);
-      assets.level.arenaGroup.add(pier.group);
-    }
-    pier.group.visible=true;
+    pier?.dispose();
     pierMode(true);
     petFollower.group.visible=false;
     attempt=new IslandJobRun(job,kind=>{
       if (kind==='miss') {
         audio.playVoidRespawn();
         alignPier(job.yaw);
-      } else if (kind!=='launch') audio.playCheckpointChime();
+      } else if (kind==='guardian') {
+        engine.resetFollowCamera(job.yaw);
+        audio.playAlertStinger(1);
+      } else if (kind==='pulse') audio.playRelockClunk();
+      else if (kind==='defeat') audio.playFanfare();
+      else if (kind!=='launch') audio.playCheckpointChime();
     });
+    pier=new JobPier(attempt.job);
+    assets.level.arenaGroup.add(pier.group);
     attempt.place(player);
     alignPier(job.yaw);
     jobHud.reset(job);
@@ -1200,13 +1201,15 @@ async function bootstrap(): Promise<void> {
     if(!attempt) return;
     const run=attempt;
     attempt=null;
-    piers.get(run.job.id)!.group.visible=false;
+    pier?.dispose();
+    pier=undefined;
     pierMode(false);
     const {x,y,z}=departure.position;
     player.teleportTo(x,y,z,departure.yaw);
     alignPier(departure.camera);
     if(!run.finished) return;
-    const result=bankJob(store.state.collection.jobs,run.job,run.elapsed,run.misses);
+    const result:JobResult=bankJob(store.state.collection.jobs,run.job,run.elapsed,run.misses);
+    if (store.grantCosmetic(run.guard.aura)) result.reward=run.guard.aura;
     if(result.coins) store.addCoins(result.coins);
     if(result.diamonds) store.addDiamonds(result.diamonds);
     bus.emit('SAVE_REQUESTED',{immediate:true});
@@ -1532,6 +1535,7 @@ async function bootstrap(): Promise<void> {
         pilot?.drive(attempt,player,yaw,snap);
         player.update(dt,snap,yaw,attempt.colliders);
         attempt.update(dt,player,snap);
+        engine.setParkourCamera(true,attempt.bossActive);
         mobileControls.setInteractVisible(!!attempt.action,attempt.action.toUpperCase(),0);
         economySystem.update(dt);
         if(attempt.finished) leavePier();
@@ -1745,7 +1749,10 @@ async function bootstrap(): Promise<void> {
       player.applyRenderInterpolation(alpha);
       if (!viewingMap) {
         const p = player.group.position;
-        engine.setCameraTarget(p.x, p.y, p.z, false, player.velocity.x, player.velocity.z);
+        if (attempt?.bossActive) {
+          const center=attempt.positions[attempt.arena]!;
+          engine.setCameraTarget(center.x,center.y,center.z);
+        } else engine.setCameraTarget(p.x, p.y, p.z, false, player.velocity.x, player.velocity.z);
       }
       // Camera squeezed against a wall: hide the avatar rather than render its insides.
       player.group.visible = viewingMap || engine.getCameraFollowDistance() > 1.5;
@@ -1757,7 +1764,7 @@ async function bootstrap(): Promise<void> {
       if (attempt) {
         updateOcean(time);
         engine.updateZoneLighting(attempt.job.id,visualDt);
-        piers.get(attempt.job.id)!.update(attempt,time,focus);
+        pier?.update(attempt,time,focus);
         jobHud.update(attempt,input.isTouchMode());
         audio.update(visualDt,false,focus.z);
         particlePool.update(visualDt,engine.camera.position);

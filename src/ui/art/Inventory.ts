@@ -27,6 +27,10 @@ export function cosmeticSvg(item:CosmeticItemConfig) {
       aura_solstice:star(32,24,20,c)+'<g transform="rotate(45 32 24)">'+star(32,24,19,c)+'</g>'+disc(32,24,9,'#fff886'),
       aura_eclipse:disc(32,22,18,'#fff2a3')+disc(36,19,14,c)+star(43,15,6,'#fff'),
       aura_gold:star(32,21,16,'#ffcf30')+star(52,13,6,c),
+      aura_tide:path('M9 22Q30 33 55 22Q50 46 32 41Q13 42 9 22Z',c)+disc(32,19,13,'#fff0ee')+disc(28,14,4,'white'),
+      aura_mintmark:path('M10 37L16 22H33L38 37ZM29 37L34 22H52L57 37Z',c)+path('M20 23L25 8H42L47 23Z','#ffdd45'),
+      aura_volt:disc(32,22,17,'#195d93')+path('M35 4L14 26H29L25 42L50 15H36Z',c)+star(51,30,7,'#fff'),
+      aura_wisp:path('M32 3L48 22L32 42L16 22Z',c)+path('M32 3V38L17 22Z','#f2c1ff')+star(49,12,9,'white'),
       aura_prism:'<g transform="translate(4 -7) scale(.85)">'+crown+'</g>',
       aura_violet:path('M40 8A18 18 0 1 0 50 33Q25 36 40 8Z',c)+star(48,17,6,'#ffc5fb'),
     };

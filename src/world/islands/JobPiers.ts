@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { IslandGuardian } from './IslandGuardian';
 import { GOLD, Scenery, WHITE, CREAM, AQUA } from './Scenery';
 import { ISLAND_JOBS, type IslandJob, type JobTile } from '../../data/islandJobs';
 import { gateSignal, PIER_Y, type IslandJobRun } from '../../systems/IslandJobRun';
@@ -128,6 +129,18 @@ function deck(s:Scenery,job:IslandJob,t:JobTile) {
     for(let k=-1;k<=1;k++) for(const side of [-1,1])
       s.box(WHITE,side*.53,.093,k*.81,1.3,.04,.23,-side*.41);
   }
+  if(t.kind==='cache'||t.kind==='seal') {
+    s.drum(job.dark,0,.055,0,1.53,.06,24);
+    s.drum(t.kind==='seal'?GOLD:green,0,.095,0,1.38,.04,24);
+    s.drum(job.dark,0,.13,0,.48,.04,20);
+    s.box(job.dark,0,.13,.49,.38,.04,.76);
+    for (const side of [-1,1]) s.gem(side*(w/2-.23),.78,0,.42,t.kind==='seal'?GOLD:green,WHITE);
+  }
+  if(t.kind==='fragile') {
+    s.box(0xff7425,0,.05,0,w-.14,.065,d-.14);
+    for (let n=0;n<4;n++) s.box(0x813523,(n%2)*.14,.09,-.82+n*.56,.18,.025,.86,n%2?.68:-.68);
+    for (const side of [-1,1]) for(let n=-1;n<=1;n++) s.box(WHITE,side*1.12,.09,n*.72,.46,.02,.24,.55);
+  }
   if(t.kind==='exit') {
     for(const x of [-1,1]) {
       s.box(0x08715c,x*(w/2-.25),2,0,.36,4,.46);
@@ -141,7 +154,7 @@ function deck(s:Scenery,job:IslandJob,t:JobTile) {
 
 function backdrop(s:Scenery,job:IslandJob) {
   // Float distinct silhouettes above the water without filling the jump corridor.
-  for (let n=0;n<8;n++) {
+  for (let n=0;n*7<job.tiles[job.tiles.length-1]!.forward;n++) {
     const side=n%2?1:-1;
     const offset=job.id==='hub' && side<0 ? 7+n%3 : 8+n%3*2;
     const scenery=s.at(side*offset,-PIER_Y,-n*7,side*.34);
@@ -178,16 +191,19 @@ function backdrop(s:Scenery,job:IslandJob) {
   }
 }
 
-/** Only the current pier is drawn. The meshes also serve repeated attempts. */
+/** The active attempt owns its generated course and all its meshes. */
 export class JobPier {
   readonly group=new THREE.Group();
   private parts;
   private loot;
   private cargo;
   private marker;
+  private guardian;
   constructor(readonly job:IslandJob) {
     this.group.position.set(job.origin[0],PIER_Y,job.origin[1]);
     this.group.rotation.y=job.yaw;
+    this.guardian=new IslandGuardian(job);
+    this.group.add(this.guardian.group);
     const background=new Scenery();
     backdrop(background,job);
     this.group.add(background.mesh('island_skyline',false));
@@ -245,15 +261,27 @@ export class JobPier {
       return {mesh,ghost,laser,lamp,relic,tile,index:i};
     });
   }
+  dispose() {
+    this.group.removeFromParent();
+    const resources=new Set<THREE.BufferGeometry|THREE.Material>();
+    this.group.traverse(obj=>{
+      if (!(obj instanceof THREE.Mesh)) return;
+      resources.add(obj.geometry);
+      resources.add(obj.material);
+    });
+    for (const resource of resources) resource.dispose();
+  }
   update(run:IslandJobRun,time:number,player:THREE.Vector3) {
+    this.guardian.update(run,time);
     const next=this.parts.find(part=>part.tile.forward>run.job.tiles[run.last]!.forward);
     this.marker.visible=!!next && next.tile.kind!=='scale' && next.tile.kind!=='spring' &&
       !!run.colliders[next.index]?.enabled;
     if (next) this.marker.position.set(next.tile.side,next.tile.height+.1,-next.tile.forward+next.tile.depth*.28);
     this.parts.forEach(({mesh,ghost,laser,lamp,relic,tile},i)=>{
-      if (ghost) {
+      if (i>run.arena) mesh.visible=run.defeated;
+      if (ghost || tile.kind==='fragile') {
         mesh.visible=!!run.colliders[i]!.enabled;
-        ghost.visible=!mesh.visible;
+        if (ghost) ghost.visible=!mesh.visible;
         const life=run.cracks.get(i);
         if (life!==undefined && life<1) mesh.scale.set(.86+life*.14,1,.86+life*.14);
         else mesh.scale.setScalar(1);
@@ -274,7 +302,7 @@ export class JobPier {
       }
       if (tile.kind==='scale') mesh.scale.y=run.collected.has(i) ? .66 : 1;
     });
-    this.cargo.visible=run.carrying || run.collected.size===3;
+    this.cargo.visible=!run.bossActive && (run.carrying || run.collected.size===3);
     if (this.cargo.visible) {
       this.group.worldToLocal(this.cargo.position.copy(player));
       this.cargo.position.y+=2.83;

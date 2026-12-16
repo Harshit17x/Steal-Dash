@@ -1,3 +1,6 @@
+import type { KeyId } from './sunKeys';
+import { GUARDIANS } from './islandStages';
+
 export type CosmeticCategory = 'shirt' | 'pants' | 'hat' | 'trail' | 'aura';
 
 export interface CosmeticItemConfig {
@@ -6,6 +9,7 @@ export interface CosmeticItemConfig {
   name: string;
   cost: number;
   coinsCost?: number;
+  island?: KeyId;
   hexColor?: number;
   cssColor?: string;
   meshName?: string | null;
@@ -272,6 +276,22 @@ export const AURA_COSMETICS: readonly CosmeticItemConfig[] = [
   {
     id: 'aura_eclipse', name: 'Eclipse', category: 'aura', cost: 0,
     hexColor: 0x7677ff, cssColor: '#7677ff', description: 'Lunar Owl week · Complete all three heists.',
+  },
+  {
+    id: GUARDIANS.hub.aura, name:'Pearl Tide', category:'aura', cost:0, island:'hub',
+    hexColor:0xff94bb, cssColor:'#ff94bb', description:'Escape Pearl Run to wear a circle of sea pearls.',
+  },
+  {
+    id: GUARDIANS.z1.aura, name:'Mint Mark', category:'aura', cost:0, island:'z1',
+    hexColor:0xf69316, cssColor:'#f69316', description:'Escape The Exact Take to orbit gold bars.',
+  },
+  {
+    id: GUARDIANS.z2.aura, name:'Volt Loop', category:'aura', cost:0, island:'z2',
+    hexColor:0x13eeef, cssColor:'#13eeef', description:'Escape Circuit Breaker to wear electric arcs.',
+  },
+  {
+    id: GUARDIANS.z3.aura, name:'Veil Wisp', category:'aura', cost:0, island:'z3',
+    hexColor:0xcb6aff, cssColor:'#cb6aff', description:'Escape Phantom Archive to summon violet crystals.',
   },
   {
     id: 'aura_prism',

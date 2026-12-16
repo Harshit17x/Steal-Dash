@@ -1,6 +1,9 @@
 import { ISLAND_JOBS, type IslandJob, type JobRecords, type JobResult } from '../data/islandJobs';
 import { SUN_KEYS, type KeyId } from '../data/sunKeys';
 import type { IslandJobRun } from '../systems/IslandJobRun';
+import { GUARDIANS } from '../data/islandStages';
+import { COSMETIC_BY_ID } from '../data/cosmeticConfig';
+import { cosmeticSvg } from './art/Inventory';
 import { createIcon } from './icons';
 
 const art:Record<KeyId,string>={
@@ -15,7 +18,8 @@ function emblem(id:KeyId) {
 const fmt=(v:number)=>v.toFixed(2)+'s';
 
 export function renderIslandJobs(body:HTMLElement,records:JobRecords,selected:KeyId|undefined,blocked:string,
-  result:JobResult|undefined,start:(job:IslandJob)=>void) {
+  result:JobResult|undefined,start:(job:IslandJob)=>void,
+  wardrobe?:{unlockedIds:string[];auraId?:string;equip:(id:string)=>void}) {
   const list=document.createElement('div');
   list.className='island-list';
   const cleared=Object.keys(records).length;
@@ -24,6 +28,7 @@ export function renderIslandJobs(body:HTMLElement,records:JobRecords,selected:Ke
     const summary=document.createElement('div');
     summary.className='island-receipt';
     summary.textContent=[result.clean?'Clean escape!':'Escaped!',fmt(result.seconds),result.newBest?'Personal best':'',
+      result.reward?COSMETIC_BY_ID[result.reward]!.name+' aura unlocked!':'',
       result.misses?result.misses+(result.misses===1?' retry':' retries'):'',result.coins?'+'+result.coins+' coins':'',
       result.diamonds?'+'+result.diamonds+' diamonds':'',result.trophy?'Golden sail unlocked in Vault display!':''].filter(Boolean).join(' · ');
     list.append(summary);
@@ -32,22 +37,46 @@ export function renderIslandJobs(body:HTMLElement,records:JobRecords,selected:Ke
   info.textContent=blocked || (clean===4 ? 'Four clean escapes! Equip the Golden sail in Bag → Vault display.' :
     (cleared===4?'15 diamonds earned':'Clear all four for 15 diamonds · '+cleared+'/4')+
     '. Meet par with no mistakes to double each prize once. Golden sail · '+clean+'/4 clean.');
-  list.append(info);
+  const briefing=document.createElement('p');
+  briefing.textContent='Open both gold seals, beat the guardian and sprint to the flag. Retry reshuffles the course.';
+  list.append(info,briefing);
   const ordered=ISLAND_JOBS.filter(j=>j.id===selected).concat(ISLAND_JOBS.filter(j=>j.id!==selected));
   for (const j of ordered) {
     const record=records[j.id], card=document.createElement('article');
     card.style.setProperty('--tone','#'+j.dark.toString(16).padStart(6,'0'));
     card.style.setProperty('--sky','#'+j.accent.toString(16).padStart(6,'0'));
+    const guard=GUARDIANS[j.id], aura=COSMETIC_BY_ID[guard.aura]!;
     const zone=SUN_KEYS.find(k=>k.id===j.id)!;
     card.innerHTML='<div class="job-emblem">'+emblem(j.id)+'</div><div><small>'+zone.name+' · Par '+j.par+'s</small>'+
-      '<h3>'+j.title+'</h3><p>'+j.brief+'</p><strong>'+(record?'Best '+fmt(record.time)+(record.clean?' · Clean ✓':' · Clean +'+j.fee+' coins'):'First clear +'+j.fee+' coins')+'</strong></div>';
+      '<h3>'+j.title+'</h3><p>'+j.brief+'</p><p><b>'+guard.name+'</b> · '+guard.advice+' Escape in '+guard.escape+'s.</p>'+
+      '<strong>'+(record?(record.full?'Best ':'Original course ')+fmt(record.time)+(record.clean?' · Clean ✓':' · Clean +'+j.fee+' coins'):'First clear +'+j.fee+' coins')+'</strong></div>';
     const btn=document.createElement('button');
     btn.className='sd-btn sd-btn--cash sd-btn--sm';
     btn.disabled=!!blocked;
     btn.textContent=record?'Replay':'Play';
     btn.setAttribute('aria-label',btn.textContent+' '+j.title);
     btn.onclick=()=>start(j);
-    card.append(btn);
+    const reward=document.createElement('div');
+    reward.className='island-prize';
+    const owned=wardrobe?.unlockedIds.includes(aura.id);
+    reward.innerHTML=cosmeticSvg(aura)+'<span>'+aura.name+'<br>'+(owned?'Unlocked':'Escape reward')+'</span>';
+    if (wardrobe && owned) {
+      const wear=document.createElement('button');
+      wear.className='sd-btn sd-btn--sm sd-btn--primary';
+      wear.dataset.aura=aura.id;
+      wear.setAttribute('aria-label','Equip '+aura.name);
+      wear.setAttribute('aria-pressed',String(wardrobe.auraId===aura.id));
+      wear.textContent=wardrobe.auraId===aura.id?'Equipped':'Equip';
+      wear.onclick=()=>{
+        wardrobe.equip(aura.id);
+        list.querySelectorAll<HTMLButtonElement>('[data-aura]').forEach(b=>{
+          b.setAttribute('aria-pressed',String(b===wear));
+          b.textContent=b===wear?'Equipped':'Equip';
+        });
+      };
+      reward.append(wear);
+    }
+    card.append(btn,reward);
     list.append(card);
   }
   body.append(list);
@@ -78,11 +107,15 @@ export class IslandRunHud {
     host.append(this.root);
   }
   reset(job:IslandJob) {
+    this.root.dataset.job=job.title;
     this.title.textContent=job.title;
     this.root.style.setProperty('--tone','#'+job.dark.toString(16).padStart(6,'0'));
   }
   update(run:IslandJobRun,touch:boolean) {
     const hint=run.hint(touch);
+    const phase=run.defeated?'Escape':run.bossActive?run.guard.name+' '+run.bossRound+'/'+run.guard.moves.length:
+      run.checkpoint>=run.cache?'Seals '+run.seals.filter(n=>n<=run.checkpoint).length+'/2':run.job.title;
+    if (this.title.textContent!==phase) this.title.textContent=phase;
     const time=run.elapsed.toFixed(1)+' / '+run.job.par+'s';
     if (this.time.textContent!==time) this.time.textContent=time;
     if (this.hint.textContent!==hint) this.hint.textContent=hint;

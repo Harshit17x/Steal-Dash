@@ -73,7 +73,7 @@ describe('bag and item accuracy',()=>{
       const owned=store.state.cosmetics.unlockedIds.includes(aura.id);
       if (aura.coinsCost == null && !owned) {
         expect(select(aura.id).disabled).toBe(true);
-        expect(select(aura.id).textContent).toBe('Weekly reward');
+        expect(select(aura.id).textContent).toBe(aura.island?'Island heist':'Weekly reward');
         continue;
       }
       select(aura.id).click();

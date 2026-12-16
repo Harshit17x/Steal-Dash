@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bakeOutline } from '../advanced/perf/OutlineBake';
+import { Scenery, AQUA, GOLD, WHITE } from '../world/islands/Scenery';
 import { dressRunner } from './RunnerGear';
 import { getRealSpeedMultiplier } from '../data/speedConfig';
 import { SpringSway } from '../advanced/anim/SpringSway';
@@ -221,6 +222,32 @@ export class PlayerController {
   private appliedShirtId = '';
   private appliedPantsId = '';
   private appliedHatId = '';
+  private ornaments:THREE.Mesh|null=null;
+  private updateOrnaments(island?:string) {
+    if (this.ornaments) {
+      this.ornaments.removeFromParent();
+      this.ornaments.geometry.dispose();
+      (this.ornaments.material as THREE.Material).dispose();
+      this.ornaments=null;
+    }
+    if (!island || !this.auraRing) return;
+    const s=new Scenery();
+    for (let i=0;i<8;i++) {
+      const a=s.at(0,0,0,i*Math.PI/4);
+      if (island==='hub') {
+        a.oval(i%2?0xffacc6:WHITE,0,.11,.86,.12,.12,.12);
+        a.oval(WHITE,.06,.19,.87,.04,.04,.04);
+      } else if (island==='z1') {
+        a.box(GOLD,0,.1,.85,.31,.14,.18);
+        a.box(0xffed84,0,.18,.85,.24,.03,.14);
+      } else if (island==='z2') {
+        a.box(AQUA,-.08,.19,.85,.43,.055,.08,0,0,.51);
+        a.box(WHITE,.15,.25,.85,.19,.055,.08,0,0,-.51);
+      } else a.gem(0,i%2?.26:.17,.91,i%2?.2:.12,0xaf39ff,0xf9c7ff);
+    }
+    this.ornaments=s.mesh('heist_aura',false);
+    this.auraRing.add(this.ornaments);
+  }
   private appliedAuraId = '';
   private auraRing: THREE.Mesh | null = null;
   private auraMat: THREE.MeshStandardMaterial | null = null;
@@ -343,6 +370,7 @@ export class PlayerController {
     this.appliedHatId = '';
     this.appliedAuraId = '';
     if (this.auraRing) {
+      this.updateOrnaments();
       this.group.remove(this.auraRing);
       this.auraRing.geometry.dispose();
       this.auraMat?.dispose();
@@ -504,6 +532,7 @@ export class PlayerController {
     if (nextAuraId !== this.appliedAuraId) {
       this.appliedAuraId = nextAuraId;
       const cfg = COSMETIC_BY_ID[nextAuraId];
+      this.updateOrnaments(cfg?.island);
       if (this.auraRing && this.auraMat) {
         if (cfg?.hexColor && nextAuraId !== 'aura_none') {
           this.auraMat.color.setHex(cfg.hexColor);
