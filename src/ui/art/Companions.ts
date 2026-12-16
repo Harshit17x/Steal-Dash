@@ -27,7 +27,7 @@ export function eggPortrait(tier: EggTierId): string {
 }
 
 export function petPortrait(id: string, variant: PetVariant = 'normal'): string {
-  const dog = id === 'blocky_pup', cat = id === 'mint_kitty', bird = id === 'cyber_falcon';
+  const dog = id === 'blocky_pup', cat = id === 'mint_kitty' || id === 'sun_lynx', bird = id === 'cyber_falcon' || id === 'lunar_owl';
   const trim = dog ? '#9d4929' : cat ? '#0f9c88' : '#493278';
   const coat = variant === 'golden' ? gold : variant === 'diamond' ? '#76f6ff' :
     variant === 'rainbow' ? '#ff6fb8' : PET_BY_ID[id]?.accentColor ?? '#6ce5ff';
@@ -50,6 +50,8 @@ export function petPortrait(id: string, variant: PetVariant = 'normal'): string 
     <ellipse fill="#15294c22" stroke="none" cx="60" cy="95" rx="36" ry="6"/>
     ${id === 'spark_drone' ? drone : id === 'glitch_hydra' ?
       `<g transform="translate(0 21) scale(.44)">${face}</g><g transform="translate(67 21) scale(.44)">${face}</g><g transform="translate(19 30) scale(.68)">${face}</g>` : face}
+    ${id === 'sun_lynx' ? '<path fill="#ffdf61" d="M43 35L36 14L52 23L60 5L68 23L84 14L77 35Z"/><path fill="#ff555a" d="M60 24L67 32L60 40L53 32Z"/>' : ''}
+    ${id === 'lunar_owl' ? '<g fill="none" stroke="#ffe391"><circle cx="40" cy="60" r="17"/><circle cx="80" cy="60" r="17"/></g><path fill="#ffe391" d="M60 18Q41 33 64 44L75 35Q53 37 60 18Z"/>' : ''}
     ${variant !== 'normal' ? `<path fill="${gold}" d="M60 2L70 15L60 28L50 15Z"/>` : ''}
   </svg>`;
 }

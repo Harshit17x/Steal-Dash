@@ -8,12 +8,12 @@ the saved gadget.
 
 | Menu entry | What the player gets | What to check |
 | --- | --- | --- |
-| Heist board | Weekly goals after all four Sun Keys | The three bonuses and 10-diamond completion award pay once per week. Chests pay once per site each day. |
+| Heist board | Weekly goals after all four Sun Keys | The three bonuses and 10-diamond completion award pay once per week. Claim the weekly pet and aura on the board before Monday UTC. The first crown delivery each week pays 200 coins and five diamonds. |
 | Vault House | Floor and wing upgrades | Room cards show their effect, cost and floor or rebirth requirements. |
 | Vault Shop | Gadgets, temporary boosts and gear | Owned equipment can be selected again for free. See the gadget table below. |
 | Shoe Shop | Speed upgrades and later dash capacity | The rating rises by 5 per level. Actual speed gains are 4 percentage points per level through level 10, then 1.5 through level 25. The maximum bonus is 62.5%. |
-| Aura Shop | Six optional floor effects | Buying equips the ring. Switching owned rings or removing one is free. Auras have no effect on speed or stealth. |
-| Book & Quests | Relic discoveries, milestones and quest rewards | The nine relics have different silhouettes. Claim completed quests here. Weekly rewards pay automatically. |
+| Aura Shop | Six coin rings and two weekly rings | Buying equips the ring. Switching owned rings or removing one is free. Auras have no effect on speed or stealth. |
+| Book & Quests | Relic discoveries, milestones and quest rewards | The nine relics have different silhouettes. Claim completed quests here. Weekly job currency pays automatically. Claim the pet and aura separately. |
 | Black Market | Four offers per five-minute rotation | A reroll costs 35 coins. Stale purchases, duplicate purchases and already-owned cosmetics cannot charge the player. |
 | Daily Chest | Cash scaled by rebirth, plus streak rewards | Days 3–4 give one diamond, days 5–6 give three, and day 7 onward gives five and a Diamond pet each day. |
 | Leaderboard | Arena income rankings and raid controls | The other seven residents are simulated rivals. |
@@ -44,6 +44,11 @@ extend the session timer. The shop blocks trial purchases once you own the cloak
 | Solar Flare | 240 | Flame |
 | Void Nebula | 360 | Crescent |
 | Prism Crown | 520 | Crown |
+| Solstice | Sun Lynx week | Sunburst |
+| Eclipse | Lunar Owl week | Eclipsed sun |
+
+Weekly auras unlock with the matching pet. Repeat auras convert to ten
+diamonds. You can equip an earned aura from the shop at any time.
 
 ## Eggs and Black Market
 

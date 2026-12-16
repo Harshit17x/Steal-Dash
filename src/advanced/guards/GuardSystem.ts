@@ -74,6 +74,7 @@ export interface GuardPlayerView {
   z: number;
   /** Holding a relic. Guards only chase carriers. */
   carrying: boolean;
+  wanted?: number;
   /** Not respawning / stunned / invulnerable. */
   catchable: boolean;
   /** Cloaked. */
@@ -213,6 +214,7 @@ export class GuardSystem {
     if (dt <= 0) return;
     this.enabled = ctx.enabled;
     const p = ctx.player;
+    const heat = p.wanted ?? 0;
     for (const g of this.guards) {
       g.stateT += dt;
       g.cooldown = Math.max(0, g.cooldown - dt);
@@ -224,10 +226,12 @@ export class GuardSystem {
       const dy = Math.abs(p.y - g.y);
       const fromPost = Math.hypot(p.x - g.postX, p.z - g.postZ);
       const vision = t.vision * this.alertness;
+      const leash = t.leash + 1.8 * heat;
+      const hearing = t.hear + .6 * heat;
       const visible = ctx.enabled && !p.hidden && dy < 3.5;
       const sees = visible && dist <= vision && this.inFov(g, dx, dz) && this.lineOfSight(g.x, g.y, g.z, p.x, p.y, p.z);
-      const hears = visible && dist <= t.hear && dy < 2;
-      const threat = ctx.enabled && p.carrying && p.catchable && !p.hidden && g.cooldown <= 0 && fromPost <= t.leash;
+      const hears = visible && dist <= hearing && dy < 2;
+      const threat = ctx.enabled && p.carrying && p.catchable && !p.hidden && g.cooldown <= 0 && fromPost <= leash;
       const decoy = ctx.enabled ? ctx.decoy ?? null : null;
 
       switch (g.state) {
@@ -290,7 +294,7 @@ export class GuardSystem {
           }
           if (sees || hears) g.lostT = 0;
           else g.lostT += dt;
-          if (g.lostT > t.lostSight) {
+          if (g.lostT > t.lostSight + .35 * heat) {
             this.setState(g, 'search');
             break;
           }
@@ -303,12 +307,12 @@ export class GuardSystem {
           // Never chase beyond the leash: aim at the player clamped to the leash circle.
           let tx = p.x;
           let tz = p.z;
-          const lim = t.leash - 0.5;
+          const lim = leash - 0.5;
           if (fromPost > lim) {
             tx = g.postX + ((p.x - g.postX) / fromPost) * lim;
             tz = g.postZ + ((p.z - g.postZ) / fromPost) * lim;
           }
-          const speed = clamp(p.topSpeed * t.speedRatio * this.alertness, t.minSpeed, t.maxSpeed);
+          const speed = clamp(p.topSpeed * t.speedRatio * this.alertness, t.minSpeed, t.maxSpeed + .32 * heat);
           this.moveTo(g, tx, p.y, tz, speed, dt, dist < 7);
           break;
         }
@@ -337,7 +341,7 @@ export class GuardSystem {
             this.setState(g, 'return');
             break;
           }
-          if (threat && dist < t.hear) {
+          if (threat && dist < hearing) {
             this.setState(g, 'spotting');
             break;
           }

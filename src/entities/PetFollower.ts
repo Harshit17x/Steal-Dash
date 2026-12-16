@@ -22,7 +22,7 @@ interface ActivePetOrbiter {
   smokeTimer: number;
 }
 
-const FLYING_PET_IDS = new Set(['spark_drone', 'cyber_falcon', 'void_wyrm']);
+const FLYING_PET_IDS = new Set(['spark_drone', 'cyber_falcon', 'lunar_owl', 'void_wyrm']);
 const AURA_RING_GEO = new THREE.RingGeometry(0.32, 0.45, 16);
 AURA_RING_GEO.rotateX(-Math.PI / 2);
 
@@ -268,12 +268,12 @@ export class PetFollower {
       // Distinct idle/personality animations per pet
       if (orb.petId === 'blocky_pup') {
         orb.mesh.rotation.z = Math.sin(this.elapsed * 10 + i) * (orb.sitting ? 0.11 : 0.05);
-      } else if (orb.petId === 'mint_kitty') {
+      } else if (orb.petId === 'mint_kitty' || orb.petId === 'sun_lynx') {
         const twitch = Math.sin(this.elapsed * 2.4) > 0.9 ? Math.sin(this.elapsed * 36) * 0.14 : 0;
         orb.mesh.rotation.z = twitch;
       } else if (orb.petId === 'spark_drone') {
         orb.mesh.rotation.y = this.elapsed * 1.6 + i;
-      } else if (orb.petId === 'cyber_falcon') {
+      } else if (orb.petId === 'cyber_falcon' || orb.petId === 'lunar_owl') {
         const flap = Math.sin(this.elapsed * 8.5 + i) * 0.1;
         orb.mesh.scale.set(orb.baseScale * (1 + flap), orb.baseScale * (1 - flap * 0.8), orb.baseScale);
       } else if (orb.petId === 'ember_drake') {

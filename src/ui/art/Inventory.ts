@@ -24,6 +24,8 @@ export function cosmeticSvg(item:CosmeticItemConfig) {
       aura_emerald:path('M16 18 24 10H41L48 18 32 36Z',c)+'<path d="M17 18H47M26 18 32 34 38 18" fill="none"/>',
       aura_cyan:path('M36 5 15 30H30L26 43 50 16H35Z',c),
       aura_flame:flame,
+      aura_solstice:star(32,24,20,c)+'<g transform="rotate(45 32 24)">'+star(32,24,19,c)+'</g>'+disc(32,24,9,'#fff886'),
+      aura_eclipse:disc(32,22,18,'#fff2a3')+disc(36,19,14,c)+star(43,15,6,'#fff'),
       aura_gold:star(32,21,16,'#ffcf30')+star(52,13,6,c),
       aura_prism:'<g transform="translate(4 -7) scale(.85)">'+crown+'</g>',
       aura_violet:path('M40 8A18 18 0 1 0 50 33Q25 36 40 8Z',c)+star(48,17,6,'#ffc5fb'),

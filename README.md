@@ -46,23 +46,50 @@ charging. Red and pink beams are live.
 
 Open **Weekly heists** in the HUD or **Heist board** in the Bag. The board has
 three goals with targets that change on Monday at 00:00 UTC. Each goal pays once
-a week. Finishing all three adds 10 diamonds automatically.
+a week. Finishing all three adds 10 diamonds automatically. Use **Claim** on the
+board before the reset for a weekly pet and aura. The pairs alternate between
+Sun Lynx with Solstice and Lunar Owl with Eclipse. A repeat pet counts toward
+fusion. An aura you already own converts to 10 diamonds.
 
 | Goal | What to do | Weekly reward |
 | --- | --- | --- |
 | Vault builder | Place or upgrade 3–5 relics at home. If none of your pedestals can use the relic, hold Use at the green Plaza drop to donate it. | 80 coins |
-| Secret stashes | Find 2–3 hidden chests. Two of six sites open each day at 00:00 UTC. Track a hint to get a trail. | 60 coins |
+| Secret stashes | Find 2–3 hidden chests. Two sites open each day at 00:00 UTC. Follow the landmark clue and watch the temperature as you search on foot. | 60 coins |
 | Twin vault | Deliver 1–2 rubies from Gold Bank to Home Plaza. | 100 coins |
 
-Each chest also pays 20 coins, and each successful ruby run pays 35 coins.
-A three-chest week needs visits on at least two days. The board keeps completed
-progress through rebirth and reload. Finish a ruby run before leaving the game.
+Each chest pays 20 coins. Every landmark has two possible hiding spots. Chests
+appear only at close range, and the overview map hides them. A three-chest week
+needs visits on at least two days.
 
-The Twin Vault opens directly into a solo puzzle. Your NPC lookout sends three
-signals. Match each shape by tapping it or pressing **A**, **S** or **D**.
-There is no timer. A mistake leaves the current lock open for another attempt.
-Once all three are solved, follow the green trail and hold Use at the Plaza
-drop. If a guard catches you, return to the vault.
+### Twin Vault and escape routes
+
+At the Gold Bank safe, reveal a three-shape code, then a five-shape code.
+Memorize each row and repeat it from left to right once it disappears. Tap
+the shapes or press **A**, **S** and **D**. Two mistakes or timeouts set off
+the alarm and lock the safe for seven seconds.
+
+Take the ruby to the green Plaza drop and hold **F** or **Use**. Open **Run
+options** to change the trail during your escape. You can bank 35 coins, stop at
+the Amber safe for 80 total, or risk the Ice safe for 150 total. Extra thefts
+and time spent carrying loot raise your wanted level up to five. Guards react
+faster and pursue farther. Capture costs the entire unbanked haul.
+
+- Run home directly to keep the full haul.
+- Ride the Gold Bank lift, jump both gaps and take the zipline for 25 extra coins.
+- Use the bank tunnel or the Deep Vault chute to clear your wanted level for
+  15 coins from the haul.
+
+The shortcuts and zipline still require a hand-in at the green drop. Weekly
+progress survives rebirth and reload. Finish an active run before leaving.
+
+### Eclipse Crown
+
+Track the solo boss on the board. Challenge the Warden at the Deep Vault throne
+and hold **F** or **Use** at three seals in order within 45 seconds. Leave the
+red ring before it closes or lose six seconds. Taking the crown ends the timer
+and alerts the guards. Deliver the crown for 200 coins and five diamonds on
+the first win each week, then 80 coins per replay. This is separate from the
+three weekly goals.
 
 See [Bag and shop checks](docs/bag/README.md) for equipment, prices and rewards.
 
@@ -86,8 +113,8 @@ Warden to move east. Capture sends them back to the plaza with their keys intact
 The strip above each view reports the pickups and simulation time.
 
 Use `/tests/runs.html?journey` for the tutorial, all four keys and the weekly
-board in both layouts. Choose Track on a weekly job to walk its route. Match
-the three Twin Vault signals yourself and check the counters above each view.
+board in both layouts. Track a builder or ruby job to walk its route. Enter
+both Twin Vault codes yourself. Secret searches use manual movement and clues.
 These runs also skip the saved playtime used for automatic guide hints.
 
 Use `/tests/runs.html?heist` for a side-by-side check of the first relic and pedestal tutorial. Once the vault
@@ -99,8 +126,8 @@ and vibration preferences. A phone-sized window is useful for layout checks,
 but a physical phone is needed to measure GPU performance and vibration.
 
 For endgame checks, `/?islandRun=crew` starts with four keys and test money.
-The runner walks to the lock. Match the three prompts to test the
-return trip. Track a secret in the weekly board to test the chest route.
+The runner walks to the lock. Enter both codes for the return trip.
+Use the regular game for manual control of the optional detours.
 Use `/?islandRun=parkour&course=0` through `course=5` to inspect each entrance.
 The phone comparisons are `/tests/phone.html?crew` and `/tests/phone.html?course=0`.
 These fixtures only run on the development server and skip game saves.

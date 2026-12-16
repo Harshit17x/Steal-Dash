@@ -450,10 +450,10 @@ export class ModalManager {
     });
   }
 
-  openTwinVault(win:()=>void): void {
+  openTwinVault(win:()=>void, fail:()=>void): void {
     let cleanup: (()=>void) | undefined;
     this.openPanel('twin', {title:'Twin Vault',icon:'art-ruby',headerBg:'#a546d7',onClose:()=>cleanup?.()}, body=>{
-      cleanup=twinPanel(body, ()=>{this.close();win();});
+      cleanup=twinPanel(body, ()=>{this.close();win();}, ()=>{this.close();fail();});
     });
   }
 
@@ -463,7 +463,7 @@ export class ModalManager {
       const intro = document.createElement('p');
       intro.className = 'hunt-copy';
       intro.textContent = found.length === SUN_KEYS.length
-        ? 'You restored the fountain! Your Golden Cyber Falcon is in Pets.'
+        ? 'Fountain restored! Find your Golden Cyber Falcon in Pets. Open the Heist board for weekly prizes and the Warden challenge.'
         : 'The fountain lost its golden halo. Find one key on each island. Your first key earns a Blocky Pup. Keys two and three each earn 3 diamonds. Collect all four for a Golden Cyber Falcon.';
       body.append(intro);
       for (const key of SUN_KEYS) {
@@ -892,7 +892,7 @@ export class ModalManager {
                 ${rarityPillHtml(cfg.rarity, cfg.rarity.toUpperCase(), RARITY_COLORS[cfg.rarity])}
                 ${petPortrait(cfg.id)}
                 <div class="modal-tile-title">${cfg.name}</div>
-                <div class="modal-tile-meta">Hatch eggs in Home Plaza to discover this pet.</div>
+                <div class="modal-tile-meta">${cfg.weekly ? 'Exclusive to the weekly heist board.' : 'Hatch eggs in Home Plaza to discover this pet.'}</div>
               </div>
             `;
             grid.appendChild(tile);
@@ -1745,6 +1745,10 @@ export class ModalManager {
                 this.bus.emit('SAVE_REQUESTED', { immediate:true });
                 render();
               };
+            } else if (aura.coinsCost == null) {
+              btn.className = 'sd-btn sd-btn--muted sd-btn--sm sd-btn--wide';
+              btn.textContent = 'Weekly reward';
+              btn.disabled = true;
             } else {
               btn.className = `sd-btn ${affordable ? 'sd-btn--afford' : 'sd-btn--muted'} sd-btn--sm sd-btn--wide`;
               btn.append(createIcon(affordable ? 'art-coin' : 'art-lock', 'sd-price-icon'), document.createTextNode(`${cost} Coins`));
@@ -2046,7 +2050,7 @@ export class ModalManager {
 
         const cards: MoreCard[] = [
           ...(actions.onHeists ? [{
-            id: 'weekly', title:'Heist board', meta:'Weekly goals, secrets & ruby runs',
+            id: 'weekly', title:'Heist board', meta:'Weekly prizes, Twin Vault & Warden boss',
             icon:'art-gem' as IconName, art:'ill-inventory' as IconName,
             accent:'#018a81', btnClass:'sd-btn--cash', run: actions.onHeists,
           }] : []),

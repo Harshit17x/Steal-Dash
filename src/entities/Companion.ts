@@ -8,9 +8,20 @@ const models = new Map<string, THREE.Mesh>();
 const ink = 0x142044, pink = 0xff748d;
 
 function head(s: Scenery, coat: number, trim: number, pet: string) {
-  const dog = pet === 'blocky_pup', cat = pet === 'mint_kitty', bird = pet === 'cyber_falcon';
+  const dog = pet === 'blocky_pup', cat = pet === 'mint_kitty' || pet === 'sun_lynx', bird = pet === 'cyber_falcon' || pet === 'lunar_owl';
   s.oval(coat, 0, 0, 0, 0.485, 0.42, 0.428);
-  if (bird) for (let i = -1; i <= 1; i++) {
+  if (pet === 'sun_lynx') {
+    s.drum(GOLD, 0, .32, -.21, .21, .09, 10);
+    for (const i of [-1, 0, 1]) s.gem(i * .153, .42, -.235, i ? .09 : .145, GOLD, 0xff4941);
+  }
+  if (pet === 'lunar_owl') {
+    for (const side of [-1, 1]) {
+      s.oval(coat, side * .31, .31, .03, .095, .24, .085, 0, -side * .58);
+      s.oval(GOLD, side * .185, 0, -.384, .18, .185, .059);
+      s.oval(CREAM, side * .185, 0, -.397, .15, .159, .057);
+    }
+  }
+  if (pet === 'cyber_falcon') for (let i = -1; i <= 1; i++) {
     s.oval(i ? coat : GOLD, i * 0.1, 0.39, 0.13, 0.07, i ? 0.14 : 0.21, 0.11, 0, -i * 0.42);
   }
   if (pet === 'void_wyrm') s.gem(0, 0.35, -0.27, 0.15, AQUA, WHITE);
@@ -41,7 +52,7 @@ function head(s: Scenery, coat: number, trim: number, pet: string) {
 }
 
 function attachment(s: Scenery, wing: boolean, tint: number, trim: number, pet: string) {
-  if (wing && pet !== 'cyber_falcon') {
+  if (wing && pet !== 'cyber_falcon' && pet !== 'lunar_owl') {
     // Arched dragon wings with scalloped membranes and horn tips.
     for (let i = 0; i < 4; i++) {
       const length = 0.29 - i * 0.038;
@@ -54,7 +65,7 @@ function attachment(s: Scenery, wing: boolean, tint: number, trim: number, pet: 
       s.oval(i % 2 ? tint : trim, 0.25 + i * 0.08, 0.06 * i, 0.16 - i * 0.108,
         0.35 + i * 0.028, 0.072, 0.132, 0, 0.28);
     }
-  } else if (pet === 'mint_kitty') {
+  } else if (pet === 'mint_kitty' || pet === 'sun_lynx') {
     for (let i = 0; i < 8; i++) {
       const angle = i * 0.45;
       s.oval(i > 5 ? CREAM : tint, 0, 0.3 - 0.28 * Math.cos(angle), 0.14 + 0.25 * Math.sin(angle), 0.08, 0.094, 0.088);
@@ -76,7 +87,7 @@ export function companion(pet: string, variant: PetVariant = 'normal', articulat
     variant === 'rainbow' ? 0xff47bf : new THREE.Color(accent).getHex();
   const trim = variant === 'golden' ? 0xb35209 : variant === 'diamond' ? 0x226cff :
     variant === 'rainbow' ? AQUA : pet === 'blocky_pup' ? 0x873b22 : 0x332767;
-  const wing = ['cyber_falcon','ember_drake','void_wyrm','glitch_hydra'].includes(pet);
+  const wing = ['lunar_owl','cyber_falcon','ember_drake','void_wyrm','glitch_hydra'].includes(pet);
   const drone = pet === 'spark_drone';
   if (drone) {
     s.oval(ink, 0, 0, 0, 0.44, 0.4, 0.42);
@@ -90,7 +101,7 @@ export function companion(pet: string, variant: PetVariant = 'normal', articulat
   } else {
     s.oval(tint, 0, 0, 0.1, 0.345, 0.325, 0.475);
     s.oval(CREAM, 0, -0.112, -0.09, 0.258, 0.217, 0.28);
-    if (wing && pet !== 'cyber_falcon') {
+    if (wing && pet !== 'cyber_falcon' && pet !== 'lunar_owl') {
       for (let i = 0; i < 4; i++) {
         const r = 0.19 - i * 0.034;
         s.oval(i === 3 ? GOLD : tint, 0, 0.014 * i * i, 0.43 + i * 0.135, r, r, r * 1.3);

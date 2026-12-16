@@ -41,7 +41,10 @@ export function compassRoleForKind(kind?: string): CompassRoleStyle {
   }
   if (kind === 'key') return { role: 'relic', color: '#ffcc4a', label: 'SUN KEY' };
   if (kind === 'donate') return { role:'home', color:'#27dc98', label:'DONATE' };
-  if (kind === 'drop') return { role:'home', color:'#27dc98', label:'RUBY DROP' };
+  if (kind === 'drop') return { role:'home', color:'#27dc98', label:'PLAZA DROP' };
+  if (kind === 'boss' || kind === 'seal') return { role:'relic', color:'#ffc448', label:kind==='seal'?'SEAL':'CROWN' };
+  if (kind === 'bonus') return { role:'relic', color:'#ffb673', label:'SIDE SAFE' };
+  if (kind === 'roof' || kind === 'tunnel') return { role:'home', color:'#5affd7', label:kind==='roof'?'ROOFTOP':'SHORTCUT' };
   if (kind === 'crew' || kind === 'cache') return { role:'relic', color:'#f5adff', label:kind==='crew'?'TWIN VAULT':'CHEST' };
   if (kind === 'gate') return { role: 'buy', color: '#48efff', label: 'GATE' };
   if (kind === 'shop') return { role: 'buy', color: '#48efff', label: 'MARKET' };

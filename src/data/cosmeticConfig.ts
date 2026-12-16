@@ -266,6 +266,14 @@ export const AURA_COSMETICS: readonly CosmeticItemConfig[] = [
     description: 'Deep Vault amethyst energy ring.',
   },
   {
+    id: 'aura_solstice', name: 'Solstice', category: 'aura', cost: 0,
+    hexColor: 0xff852a, cssColor: '#ff852a', description: 'Sun Lynx week · Complete all three heists.',
+  },
+  {
+    id: 'aura_eclipse', name: 'Eclipse', category: 'aura', cost: 0,
+    hexColor: 0x7677ff, cssColor: '#7677ff', description: 'Lunar Owl week · Complete all three heists.',
+  },
+  {
     id: 'aura_prism',
     category: 'aura',
     name: 'Prism Crown',

@@ -16,6 +16,7 @@ export interface PetConfig {
   carryBonus?: number;
   wardenStealth?: number;
   relicRadar?: boolean;
+  weekly?: boolean;
   accentColor: string;
 }
 
@@ -111,6 +112,16 @@ export const PETS: readonly PetConfig[] = [
     perkLabel: '-25% Warden Range',
     wardenStealth: 0.25,
     accentColor: '#f43f5e',
+  },
+  {
+    id: 'sun_lynx', name: 'Sun Lynx', weekly: true, rarity: 'legendary',
+    meshName: 'pet_kitty', accentColor: '#ff9e31',
+    incomeBonus: .32, speedBonus: .08, carryBonus: .15, perkLabel: '+15% carry strength',
+  },
+  {
+    id: 'lunar_owl', name: 'Lunar Owl', weekly: true, rarity: 'legendary',
+    meshName: 'pet_falcon', accentColor: '#8585ff',
+    incomeBonus: .34, speedBonus: .07, wardenStealth: .18, perkLabel: '18% less visible to Warden',
   },
   {
     id: 'glitch_hydra',

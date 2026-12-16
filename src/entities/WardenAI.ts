@@ -16,6 +16,7 @@ const SEARCH_SECONDS = 2.2;
 const CATCH_RADIUS = 1.95;
 
 export class WardenAI {
+  wanted = 0;
   readonly group = new THREE.Group();
   readonly position = new THREE.Vector3(0, 0, -34);
 
@@ -288,7 +289,7 @@ export class WardenAI {
         }
         const clampedTarget = this.chaseTmp;
         // Explorers can pull away on foot. A relic makes escape a real chase.
-        this.moveToward(clampedTarget, PLAYER_BASE_SPEED * (this.store.heldLoot ? 1.15 : 0.92), dt);
+        this.moveToward(clampedTarget, PLAYER_BASE_SPEED * ((this.store.heldLoot ? 1.15 : 0.92) + .032 * this.wanted), dt);
 
         if (!decoyPosition && !player.isCloaked() && !player.isInvulnerable()) {
           const dist = Math.hypot(

@@ -71,6 +71,11 @@ describe('bag and item accuracy',()=>{
     for (const aura of [...AURA_COSMETICS,...AURA_COSMETICS]) {
       const before=store.state.coins;
       const owned=store.state.cosmetics.unlockedIds.includes(aura.id);
+      if (aura.coinsCost == null && !owned) {
+        expect(select(aura.id).disabled).toBe(true);
+        expect(select(aura.id).textContent).toBe('Weekly reward');
+        continue;
+      }
       select(aura.id).click();
       expect(store.state.coins).toBe(before-(owned?0:aura.coinsCost!));
       expect(select(aura.id).disabled).toBe(true);

@@ -181,6 +181,7 @@ export class PlayerController {
   private grappleTarget = new THREE.Vector3();
   private grappleElapsed = 0;
   private grappleDuration = 0.45;
+  private grappleArc = 1.4;
 
   private gear: THREE.Mesh[] = [];
   private torso: THREE.Mesh | null = null;
@@ -625,7 +626,8 @@ export class PlayerController {
     this.velocity.z = dirZ * speed;
   }
 
-  startGrapple(target: THREE.Vector3, duration: number): void {
+  startGrapple(target: THREE.Vector3, duration: number, arc = 1.4): void {
+    this.grappleArc = arc;
     this.grappling = true;
     this.grappleStart.copy(this.position);
     this.grappleTarget.set(target.x, Math.max(0.5, target.y - 1.2), target.z);
@@ -826,7 +828,7 @@ export class PlayerController {
       const t = Math.min(1, this.grappleElapsed / this.grappleDuration);
       const ease = 1 - Math.pow(1 - t, 2);
       this.position.lerpVectors(this.grappleStart, this.grappleTarget, ease);
-      this.position.y += Math.sin(t * Math.PI) * 1.4;
+      this.position.y += Math.sin(t * Math.PI) * this.grappleArc;
       if (t >= 1) {
         this.grappling = false;
         this.velocity.y = 2.0;

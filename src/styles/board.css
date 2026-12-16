@@ -18,6 +18,7 @@
 .hud-vault-tooltip,.egg-pet-rarity {background:#fff8dd; color:#583411}
 .in-vault .hud-goal-stack,.in-vault .hud-vault-bar {display:none}
 .hud-objective-pct {flex:none;white-space:nowrap}
+.seeking-stash .hud-objective-label {white-space:normal;line-height:1.15}
 @media (max-height:500px), (max-width:520px) {
   .hud-objective-label {white-space:normal}
 }
@@ -75,6 +76,34 @@
 .lock-cue {display:flex;justify-content:center;align-items:center;gap:4px;text-transform:capitalize;margin:10px 0}
 .lock-cue svg {width:38px;height:38px}
 .lock-score {color:#8e2a89}
+.lock-time {display:block;width:100%;height:12px;margin:6px 0;accent-color:#a346be}
+.lock-cue {min-height:38px}
+.lock-slot {display:grid;place-items:center;border-radius:12px;border:2px dashed #cd84ab;width:38px;height:38px;font:20px var(--font-display);color:#944174}
+.lock-controls .sd-btn:disabled {opacity:.55}
+.wanted-meter:not([hidden]) {display:block;color:#ab3811;font:700 12px/1.15 var(--font-body)}
+.route-tools .hot-run {background:#ffead9;border-color:#bf4b33}
+.route-tools .hot-run .wanted-meter {color:#a32328}
+.weekly-prize,.boss-brief,.run-options {padding:12px;border-radius:16px;margin:8px 0 12px}
+.weekly-prize {display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#fff7df;border:1.5px solid #ecc66d}
+.weekly-prize div:nth-child(2) {flex:1;min-width:130px}
+.weekly-prize p,.boss-brief p,.run-options p {font-size:14px;margin-bottom:3px}
+.weekly-prize .sd-btn {min-height:44px;flex-grow:1}
+.prize-icons {display:flex;align-items:center}
+.prize-icons svg {width:50px;height:50px}
+.prize-icons svg+svg {width:33px;height:33px;margin:20px 0 0 -12px;border-radius:50%;background:#fff}
+.boss-brief {background:linear-gradient(120deg,#f7ecff,#ffe6f1);border:1.5px solid #cc9de4}
+.boss-brief strong {color:#732387}
+.boss-brief b {font-size:14px;color:#7a3d03}
+.run-options {background:#edfff9;border:1.5px solid #69c3a6}
+.run-options strong {color:#135940}
+.boss-brief .sd-btn,.run-options .sd-btn {width:100%;min-height:44px;margin-top:9px;white-space:normal;line-height:1.2}
+@media(max-height:500px) {
+  .jobs:has(.lock-controls) {display:grid;grid-template-columns:1fr 1fr;column-gap:12px;align-items:center}
+  .jobs:has(.lock-controls) .lock-controls {grid-area:1/2/5/3}
+  .jobs:has(.lock-controls) p {font-size:13px}
+  .jobs:has(.lock-controls) .lock-score {font-size:16px}
+  .lock-cue svg,.lock-slot {width:30px;height:30px}
+}
 @media(max-width:480px){
  .bag-loadout {grid-template-columns:repeat(3,minmax(0,1fr))}
  .jobs article {padding:9px;gap:6px}

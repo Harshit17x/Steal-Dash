@@ -588,15 +588,15 @@ export class HudController {
     }
   }
 
-  updateMinimap(playerX: number, playerZ: number, carryingLoot: boolean): void {
+  updateMinimap(playerX: number, playerZ: number, carryingLoot: boolean, destination?: { x: number; z: number }): void {
     const leftPct = Math.max(4, Math.min(96, ((playerX + 112) / 169) * 100));
     const topPct = Math.max(4, Math.min(96, ((playerZ + 76) / 143) * 100));
     this.minimapPlayerDot.style.left = `${leftPct.toFixed(1)}%`;
     this.minimapPlayerDot.style.top = `${topPct.toFixed(1)}%`;
 
-    if (carryingLoot) {
-      const dx = 0 - playerX;
-      const dz = 33 - playerZ;
+    if (carryingLoot || destination) {
+      const dx = (destination?.x ?? 0) - playerX;
+      const dz = (destination?.z ?? 33) - playerZ;
       const deg = (Math.atan2(dx, -dz) * 180) / Math.PI;
       this.minimapHomeArrow.classList.remove('hidden');
       this.minimapHomeArrow.style.left = `${leftPct.toFixed(1)}%`;

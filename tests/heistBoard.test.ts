@@ -3,7 +3,7 @@ import { showBoard, twinPanel } from '../src/ui/HeistPanel';
 import { SUN_KEYS } from '../src/data/sunKeys';
 import { GameStore } from '../src/state/GameStore';
 import { sanitizeSaveData } from '../src/state/SaveManager';
-import { CACHE_SITES, CREW_SAFE, DROP, HeistBoard, jobs, todaySites, TwinLock } from '../src/systems/HeistBoard';
+import { CACHE_SITES, cacheLocation, CREW_SAFE, DROP, HeistBoard, jobs, todaySites, TwinLock } from '../src/systems/HeistBoard';
 
 const day = 86_400_000;
 const wednesday = Date.UTC(2026, 11, 16);
@@ -84,7 +84,7 @@ describe('weekly heists', () => {
     const [first,second] = board.sites;
     expect(board.openCache(first!)).toBe(true);
     expect(board.openCache(first!)).toBe(false);
-    expect(board.target).toBe(CACHE_SITES[second!]);
+    expect(board.target).toBe(cacheLocation(second!,board.state.day));
     const copy = store.exportSnapshot();
     expect(board.openCache(second!)).toBe(true);
     expect(copy.weekly.opened).toEqual([first]);
@@ -137,7 +137,8 @@ describe('weekly heists', () => {
     expect(sanitizeSaveData({weekly:{opened:[0,1,0,-1,55],deposits:-1}}).weekly).toMatchObject({opened:[0,1],deposits:0});
   });
 
-  it.each(['buttons', 'keyboard'])('starts the solo lock immediately and wins once with %s', input => {
+  it.each(['buttons', 'keyboard'])('memorizes both timed rows and wins once with %s', input => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
     const body = document.createElement('div');
     const win = vi.fn();
     const cleanup = twinPanel(body, win);
@@ -147,23 +148,26 @@ describe('weekly heists', () => {
       return event.defaultPrevented;
     };
     try {
-      expect(body.querySelectorAll('button')).toHaveLength(3);
+      body.querySelector<HTMLButtonElement>(':scope > button')!.click();
       for (const letter of 'JKL') expect(key(letter)).toBe(false);
-      for (let round = 1; round <= 3; round++) {
-        const score = body.querySelector('.lock-score')!;
-        const shape = body.querySelector('.lock-cue')!.textContent!;
-        const button = body.querySelector<HTMLButtonElement>('button[aria-label^="'+shape+'"]')!;
-        expect(score.textContent).toBe('Lock '+round+' / 3');
-        expect(key(button.textContent!, true)).toBe(true);
-        expect(score.textContent).toBe('Lock '+round+' / 3');
-        if (input === 'buttons') button.click();
-        else expect(key(button.textContent!)).toBe(true);
-        expect(win).toHaveBeenCalledTimes(round === 3 ? 1 : 0);
+      for (const length of [3,5]) {
+        const row = Array.from(body.querySelectorAll('.lock-cue svg'), svg => svg.getAttribute('aria-label'));
+        expect(row).toHaveLength(length);
+        vi.advanceTimersByTime(length === 3 ? 3000 : 4000);
+        expect(body.querySelectorAll('.lock-slot')).toHaveLength(length);
+        for (const shape of row) {
+          const button = body.querySelector<HTMLButtonElement>('button[aria-label^="'+shape+'"]')!;
+          expect(key(button.textContent!, true)).toBe(true);
+          if (input === 'buttons') button.click();
+          else expect(key(button.textContent!)).toBe(true);
+        }
+        expect(win).toHaveBeenCalledTimes(length === 5 ? 1 : 0);
       }
       body.querySelectorAll('button').forEach(button => button.click());
       expect(win).toHaveBeenCalledOnce();
     } finally {
       cleanup();
+      vi.useRealTimers();
     }
     expect(key('A')).toBe(false);
   });
