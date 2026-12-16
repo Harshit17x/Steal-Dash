@@ -1,7 +1,8 @@
+import {allClean, readJobs, type JobRecords} from './islandJobs';
 import {COURSES} from './courseConfig';
 
 export const FURNITURE = { sofa:'Mint sofa', fountain:'Crystal fountain', throne:'Eclipse throne' };
-export const TROPHIES = { sun:'Sun crest', ruby:'Twin ruby', crown:'Eclipse Crown', runner:'Parkour cup' };
+export const TROPHIES = { sun:'Sun crest', ruby:'Twin ruby', crown:'Eclipse Crown', runner:'Parkour cup', sail:'Golden sail' };
 export interface Collection {
   furniture: keyof typeof FURNITURE;
   trophy: keyof typeof TROPHIES;
@@ -9,6 +10,7 @@ export interface Collection {
   rubies: number;
   crowns: number;
   records: Record<string, number>;
+  jobs: JobRecords;
 }
 
 export function readCollection(value?: unknown): Collection {
@@ -23,12 +25,13 @@ export function readCollection(value?: unknown): Collection {
     furniture: typeof raw.furniture === 'string' && Object.hasOwn(FURNITURE,raw.furniture) ? raw.furniture : 'sofa',
     trophy: typeof raw.trophy === 'string' && Object.hasOwn(TROPHIES,raw.trophy) ? raw.trophy : 'sun',
     pet: typeof raw.pet === 'string' ? raw.pet : '',
+    jobs: readJobs(raw.jobs),
     rubies: count(raw.rubies), crowns: count(raw.crowns), records,
   };
 }
 
 export function trophies(c: Collection, keys: number) {
-  return {sun:keys > 0, ruby:c.rubies > 0, crown:c.crowns > 0, runner:Object.keys(c.records).length > 0};
+  return {sun:keys > 0, ruby:c.rubies > 0, crown:c.crowns > 0, runner:Object.keys(c.records).length > 0, sail:allClean(c.jobs)};
 }
 
 // Alternate entrances within a zone share the same access requirements.

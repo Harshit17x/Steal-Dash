@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { loadArena } from './arenaFixture';
 import * as THREE from 'three';
-import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import { NavGrid } from '../src/advanced/guide/NavGrid';
 import { IslandRun } from '../src/dev/IslandRun';
@@ -21,43 +20,16 @@ import { BOSS_GATE, CACHE_SITES, CREW_SAFE, DROP, HeistBoard, jobs } from '../sr
 import { heistSites } from '../src/world/HeistSites';
 import { TycoonSystem } from '../src/systems/TycoonSystem';
 import { RELICS } from '../src/data/lootConfig';
+import { ISLAND_JOBS } from '../src/data/islandJobs';
 import { SUN_KEYS } from '../src/data/sunKeys';
 import { LobbyBotManager } from '../src/entities/LobbyBotManager';
 import { LOBBY_BOT_PROFILES } from '../src/data/botConfig';
 import { COURSES } from '../src/data/courseConfig';
 import { HOUSE_TOWER } from '../src/data/layoutV4';
 import { HazardManager } from '../src/world/HazardManager';
-import { LevelLoader } from '../src/world/LevelLoader';
 import { buildIslands } from '../src/world/islands/Islands';
 import { TUNNELS } from '../src/world/islands/HeistRoutes';
 import { HOMES } from '../src/world/islands/Residences';
-
-// Use the arena's actual anchor and collider bounds without starting Draco workers.
-function loadArena() {
-  const bytes = readFileSync('public/assets/models/arena.glb');
-  const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12, true);
-  const json = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + size)));
-  const scene = new THREE.Group();
-  for (const node of json.nodes) {
-    let anchor = new THREE.Object3D();
-    if (node.mesh !== undefined) {
-      const attr = json.meshes[node.mesh].primitives[0].attributes.POSITION;
-      const { min, max } = json.accessors[attr];
-      const size = new THREE.Vector3().fromArray(max).sub(new THREE.Vector3().fromArray(min));
-      const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
-      geo.translate(min[0] + size.x / 2, min[1] + size.y / 2, min[2] + size.z / 2);
-      anchor = new THREE.Mesh(geo);
-    }
-    anchor.name = node.name;
-    anchor.userData = node.extras ?? {};
-    if (node.translation) anchor.position.fromArray(node.translation);
-    scene.add(anchor);
-  }
-  const loader = new LevelLoader();
-  const level = loader['parseArena']({ scene } as GLTF, new THREE.MeshStandardMaterial());
-  loader.dispose();
-  return level;
-}
 
 describe('island layout', () => {
   const level = loadArena();
@@ -267,6 +239,7 @@ describe('island layout', () => {
   });
 
   it('leaves a walking route to all four Sun Keys', () => {
+    for (const {entrance:[x,z]} of ISLAND_JOBS) reachable(x,z);
     for (const key of SUN_KEYS) reachable(key.x, key.z);
   });
 

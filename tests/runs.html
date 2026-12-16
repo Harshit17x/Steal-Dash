@@ -13,7 +13,7 @@
 <figure><output data-run></output><iframe title="Touch run"></iframe></figure>
 <script>
   const params = new URLSearchParams(location.search);
-  const mode = params.has('journey') ? 'journey' : params.has('heist') ? 'heist' : null;
+  const mode = params.has('jobs') ? 'jobs' : params.has('journey') ? 'journey' : params.has('heist') ? 'heist' : null;
   document.querySelectorAll('iframe').forEach((frame,i) => {
     const query = new URLSearchParams({islandRun:mode || (i ? 'mobile':'desktop')});
     if (i) query.set('touch','1');

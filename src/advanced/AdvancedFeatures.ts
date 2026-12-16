@@ -181,12 +181,16 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   const nav = new NavGrid(deps.colliders, { avoid: deps.guideAvoid });
   const guide = new GuideArrows(nav);
   guide.routeOverride = deps.guideRoute ?? null;
-  guide.enabled = localStorage.getItem('sd_guide') !== '0';
+  // Sandboxed game portals can block storage even when the SDK is available.
+  const preference = (key:string) => {
+    try { return localStorage.getItem(key); } catch { return null; }
+  };
+  guide.enabled = preference('sd_guide') !== '0';
   root.add(guide.group);
   let guideTarget: GuideTarget | null = null;
   let guidePoll = 0;
   let lastGuideKey: unknown;
-  const director = new GuideDirector(deps.persistPlayTime === false ? 0 : Number(localStorage.getItem('sd_playtime') ?? 0) || 0, (x, y, z) => new THREE.Vector3(x, y, z));
+  const director = new GuideDirector(deps.persistPlayTime === false ? 0 : Number(preference('sd_playtime') ?? 0) || 0, (x, y, z) => new THREE.Vector3(x, y, z));
   let playtimeSave = 10;
 
   // --- Relic guards (C1) -------------------------------------------------

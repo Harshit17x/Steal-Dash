@@ -34,7 +34,18 @@ function seat(kind:Collection['furniture']) {
 
 function award(kind:Collection['trophy']) {
   const art = new Scenery();
-  if (kind === 'runner') {
+  if (kind === 'sail') {
+    art.drum(0x15b8c8,0,.06,0,.6,.13,16);
+    art.box(0xd67814,0,.2,0,1.05,.22,.48);
+    art.box(GOLD,0,.32,0,1.25,.09,.55);
+    art.drum(GOLD,0,.82,0,.04,.99);
+    for (let n=0;n<7;n++) {
+      const width=.54-.066*n;
+      art.box(n%2?0xffc332:0xffea77,-width/2,.42+.11*n,0,width,.115,.12);
+      if(n<5) art.box(WHITE,width/2,.42+.11*n,0,width,.115,.11);
+    }
+    art.box(0xff5148,.13,1.24,0,.3,.15,.09);
+  } else if (kind === 'runner') {
     art.drum(GOLD,0,.2,0,.13,.44);
     art.drum(GOLD,0,.6,0,.21,.6,12,2.2);
     for (const x of [-.4,.4]) art.disc(GOLD,x,.71,0,.18,.09);
@@ -62,7 +73,7 @@ export function vaultShowcase(root:THREE.Group,store:GameStore,interactions:Inte
     for (const y of [.21,1.04]) base.drum(GOLD,x,y,0,.72,.17,8);
   }
   const furniture = {sofa:seat('sofa'),throne:seat('throne'),fountain:seat('fountain')};
-  const cups = {sun:award('sun'),runner:award('runner'),ruby:award('ruby'),crown:award('crown')};
+  const cups = {sail:award('sail'),sun:award('sun'),runner:award('runner'),ruby:award('ruby'),crown:award('crown')};
   group.add(base.mesh('gallery'),...Object.values(furniture),...Object.values(cups));
   interactions.register({id:'vault_gallery',position:{x:X,y:0,z:Z-1.5},radius:2.7,maxDy:1.6,
     holdTime:0,label:'Customize vault display',onComplete:open});

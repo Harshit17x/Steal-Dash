@@ -42,6 +42,30 @@ rebirth. Carrying a relic or escaping a chase takes priority over the pinned rou
 Teal laser markers mean the crossing is safe. Amber warns that a beam is
 charging. Red and pink beams are live.
 
+## Solo island heists
+
+Open **Bag → Island heists**, choose a heist from the island map, or use the
+floating prize at a waterfront entrance. You can try any of these short courses
+before completing the Sun Key hunt. Finish a current vault run or escape first.
+Each heist returns you to your starting spot. Your normal equipment stays home.
+
+| Island | Job | How to escape | Par | First clear |
+| --- | --- | --- | --- | --- |
+| Home Plaza | Pearl Run | Collect three pearls. Keep moving forward on striped springs. | 16s | 20 coins |
+| Gold Bank | The Exact Take | Pick one pan in each pair to match the requested weight, then steal the bullion. | 19s | 30 coins |
+| Laser Hall | Circuit Breaker | Cross on green, hack the breaker, grab the core and clear the last gate. | 21s | 40 coins |
+| Deep Vault | Phantom Archive | Switch bridges at the altars. Jump off fragile tiles before they collapse and take the idol. | 19s | 50 coins |
+
+Hold Jump at a white takeoff line. Press **F** or tap the action button to hack,
+shift bridges or steal. The timer starts on the first move or action. Falls send
+you back to the last checkpoint. **Retry** starts a new attempt, and **Leave**
+returns to the main game without awarding a prize.
+
+Clearing all four jobs earns 15 diamonds. Finish at or below par without a
+checkpoint reset to earn a second coin payout on that job. Both payouts are
+one-time rewards. Four clean escapes unlock the **Golden sail** in **Bag →
+Vault display**. The board keeps each fastest time separately from clean status.
+
 ## After the fourth Sun Key
 
 Open **Weekly heists** in the HUD or **Heist board** in the Bag. The board has
@@ -104,6 +128,12 @@ See [Bag and shop checks](docs/bag/README.md) for equipment, prices and rewards.
 | Assets     | glTF/GLB with Draco compression |
 
 ## Local playtests
+
+Use `/tests/runs.html?jobs` for scripted desktop and portrait phone runs of all
+four island heists, or `/tests/phone.html?jobs` for landscape and portrait.
+The strip shows times and missed landings. After the fourth escape the board is
+interactive. Use `/?islandRun=jobs&manual` for manual control from the plaza,
+adding `&touch=1` to show touch controls. These test URLs skip local and cloud saves.
 
 With the development server running, open `/tests/runs.html` to watch a keyboard
 movement replay beside a 390 × 844 touch-control replay. Both start from fresh

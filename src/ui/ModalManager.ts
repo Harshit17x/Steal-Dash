@@ -1,4 +1,6 @@
 import {courseRank, FURNITURE, TROPHIES, trophies} from '../data/vaultCollection';
+import { renderIslandJobs } from './IslandJobsPanel';
+import type { IslandJob, JobResult } from '../data/islandJobs';
 import {COURSES} from '../data/courseConfig';
 import { showBoard, twinPanel } from './HeistPanel';
 import type { HeistBoard, Route } from '../systems/HeistBoard';
@@ -139,6 +141,7 @@ export function triggerHouseFloorCelebration(opts: {
 }
 
 export interface MoreMenuActions {
+  onIslandJobs?: () => void;
   onHeists?: () => void;
   onOpenShop: () => void;
   onOpenHouse?: () => void;
@@ -1991,6 +1994,15 @@ export class ModalManager {
     );
   }
 
+  openIslandJobs(selected:KeyId|undefined, start:(job:IslandJob)=>void, blocked:string, result?:JobResult) {
+    this.openPanel('island_jobs',{title:result?'Heist complete!':'Island heists',icon:'map',headerBg:'#008a87'},body=>{
+      renderIslandJobs(body,this.store.state.collection.jobs,selected,blocked,result,job=>{
+        this.close();
+        start(job);
+      });
+    });
+  }
+
   openMoreMenuModal(actions: MoreMenuActions): void {
     this.openPanel(
       'more_menu',
@@ -2051,6 +2063,11 @@ export class ModalManager {
         }
 
         const cards: MoreCard[] = [
+          ...(actions.onIslandJobs ? [{
+            id:'islands', title:'Island heists', meta:'Four solo parkour routes · '+Object.keys(s.collection.jobs).length+'/4 cleared',
+            icon:'map' as IconName, art:'golden-sail' as IconName,
+            accent:'#087f89', btnClass:'sd-btn--cash', run:actions.onIslandJobs,
+          }] : []),
           {id:'gallery',title:'Vault display',meta:'Furniture, trophies, pets & parkour times',
             icon:'star',art:'ill-vault-house',accent:'#087f89',btnClass:'sd-btn--cash',run:()=>this.openGallery()},
           ...(actions.onHeists ? [{
@@ -2264,7 +2281,7 @@ export class ModalManager {
     this.openPanel('gallery',{title:'Vault display',icon:'art-build',headerBg:'#087f89'},body=>{
       const {collection:c,pets,sunKeys} = this.store.state;
       const unlocked = trophies(c,sunKeys.length);
-      const hints = {sun:'Find a Sun Key', ruby:'Deliver a ruby', crown:'Beat the Warden', runner:'Clear a course'};
+      const hints = {sun:'Find a Sun Key', ruby:'Deliver a ruby', crown:'Beat the Warden', runner:'Clear a course', sail:'Clean escapes on all four islands'};
       const choices = document.createElement('section');
       choices.className = 'gallery-options';
       body.append(choices);
@@ -2307,7 +2324,7 @@ export class ModalManager {
         const cups = row('Trophy shelf');
         for (const id of Object.keys(TROPHIES) as Array<keyof typeof TROPHIES>) {
           choice(cups,TROPHIES[id],c.trophy===id,()=>c.trophy=id,
-            iconHtml(id==='ruby'?'art-ruby':id==='sun'?'sun-key':id==='runner'?'art-shoe':'star'),unlocked[id]?undefined:hints[id]);
+            iconHtml(id==='ruby'?'art-ruby':id==='sun'?'sun-key':id==='runner'?'art-shoe':id==='sail'?'golden-sail':'star'),unlocked[id]?undefined:hints[id]);
         }
         const perch = row(pets.length?'Pet perch · Keeps your equipped team':'Pet perch · Hatch a pet to display it');
         choice(perch,'Empty',!c.pet,()=>c.pet='',iconHtml('close'));

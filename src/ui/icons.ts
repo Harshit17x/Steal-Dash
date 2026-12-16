@@ -31,6 +31,7 @@ type GlyphName =
   | 'moon'
   | 'bag'
   | 'map'
+  | 'golden-sail'
   | 'sun-key'
   | 'more';
 
@@ -38,6 +39,12 @@ type GlyphName =
 export type IconName = GlyphName | ArtName;
 
 const SYMBOLS: Record<GlyphName, string> = {
+  'golden-sail': `<g stroke="#232543" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="#ffd034" d="M12 2 3 15h9z"/><path fill="#fff5bc" d="M14 7v8h7z"/>
+    <path fill="#ff5f53" d="M12 2h6l-1.5 1.5L18 5h-6z"/><path d="M12 2v16"/>
+    <path fill="#ff9f1e" d="M1.5 17h21l-4.2 4.6H5.5z"/>
+    <path stroke="#fff6ac" d="M6.5 18.8h10"/><path stroke="#0ce3ee" stroke-width="1.9" d="M3 22q2-2 4 0t4 0 4 0 4 0"/>
+  </g>`,
   map: `<path fill="#68e1b6" stroke="#effaff" stroke-width="1.8" stroke-linejoin="round" d="M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3Z"/><path stroke="#136391" stroke-width="1.5" d="M9 3v16m6-14v16"/><path stroke="#fff" fill="none" stroke-dasharray="2 1" stroke-width="1.8" d="M4 15Q8 7 14 12T20 8"/>`,
   'sun-key': `<g stroke-linejoin="round" stroke-linecap="round"><path stroke="#ffb332" fill="#ffda43" stroke-width="1.5" d="M10 11 2 19l3 3 2-2 2 1 2-2-2-2 4-4Z"/><circle cx="15" cy="9" r="6.4" stroke="#fff799" stroke-width="2" fill="#ffad21"/><path fill="#fff" d="m15 4 1.5 3.5L20 9l-3.5 1.5L15 14l-1.5-3.5L10 9l3.5-1.5Z"/></g>`,
   coin: `

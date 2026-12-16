@@ -21,6 +21,11 @@ import { heistSites } from './world/HeistSites';
 import { sunKeyHunt } from './world/SunKeyHunt';
 import './styles/islandUI.css';
 import './styles/board.css';
+import './styles/jobs.css';
+import { ISLAND_JOBS, bankJob, type IslandJob, type JobResult } from './data/islandJobs';
+import { IslandJobRun } from './systems/IslandJobRun';
+import { JobPier, jobEntrances } from './world/islands/JobPiers';
+import { IslandRunHud } from './ui/IslandJobsPanel';
 import { Toasts, toastSink } from './ui/Toasts';
 import { NotificationLog } from './ui/NotificationLog';
 import { NotificationDirector } from './ui/notify/NotificationDirector';
@@ -109,7 +114,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = message;
   };
   const mode = import.meta.env.DEV ? new URLSearchParams(location.search).get('islandRun') : null;
-  const qa = mode === 'mobile' || mode === 'desktop' || mode === 'heist' || mode === 'journey' || mode === 'crew' || mode === 'parkour' || mode === 'events' ? mode : null;
+  const qa = mode === 'mobile' || mode === 'desktop' || mode === 'heist' || mode === 'journey' || mode === 'crew' || mode === 'parkour' || mode === 'events' || mode === 'jobs' ? mode : null;
   const levelLoader = new LevelLoader();
   const levelReady = levelLoader.loadAll(pct =>
     progress(pct * 0.88, pct < 70 ? 'Building the islands…' : 'Placing the relics…'));
@@ -175,7 +180,8 @@ async function bootstrap(): Promise<void> {
       touchDetected = true;
       if (!viewingMap) mobileControls.show();
     },
-    qa === 'mobile' || (import.meta.env.DEV && qa && new URLSearchParams(location.search).has('touch')) ? 'mobile' : sdk.getDeviceType()
+    qa === 'mobile' || (import.meta.env.DEV && qa && new URLSearchParams(location.search).has('touch'))
+      ? 'mobile' : qa === 'jobs' || qa === 'desktop' ? 'desktop' : sdk.getDeviceType()
   );
 
   const floatingText = new FloatingText(floatingRoot, bus);
@@ -183,7 +189,7 @@ async function bootstrap(): Promise<void> {
   engine.scene.add(particlePool.mesh);
 
   const [assets] = await Promise.all([levelReady, saveManager.load()]);
-  if (import.meta.env.DEV && (qa === 'crew' || qa === 'events' || qa === 'parkour')) {
+  if (import.meta.env.DEV && (qa === 'crew' || qa === 'events' || qa === 'parkour' || qa === 'jobs')) {
     for (const key of SUN_KEYS) store.collectSunKey(key.id);
     store.setTutorialDone(true);
     store.addCoins(1600);
@@ -312,7 +318,11 @@ async function bootstrap(): Promise<void> {
     },
   });
   engine.scene.add(vaults.group);
-  player.setCourseRulesProvider(() => vaults.courseRules());
+  let attempt:IslandJobRun|null=null;
+  const piers=new Map<KeyId,JobPier>();
+  const animateEntrances=jobEntrances(assets.level.arenaGroup);
+  let mapZone:KeyId|null=null;
+  player.setCourseRulesProvider(() => attempt ? attempt.rules : vaults.courseRules());
   // V4 D1: persistent Vault-House tower (AG-3 house_tiers.glb, lazy-loaded after boot).
   const houseTower = new HouseTower(assets.paletteMaterial);
   engine.scene.add(houseTower.group);
@@ -634,6 +644,7 @@ async function bootstrap(): Promise<void> {
     onOpenShoes: openShoeShop,
     onOpenMore: () =>
       modalManager.openMoreMenuModal({
+        onIslandJobs: () => showIslandJobs(),
         onHeists: board.unlocked ? showHeists : undefined,
         onOpenShop: () => modalManager.openShopModal('gadgets'),
         onOpenHouse: () => openHouse(),
@@ -682,7 +693,7 @@ async function bootstrap(): Promise<void> {
   centerCamera.append(createIcon('art-locate'));
   const recenter = () => {
     if (viewingMap || modalManager.isOpen() || notifyLog.isOpen()) return;
-    engine.resetFollowCamera(player.getYaw());
+    engine.resetFollowCamera(attempt?.job.yaw ?? player.getYaw());
   };
   centerCamera.onclick = recenter;
   window.addEventListener('keydown', e => {
@@ -696,11 +707,12 @@ async function bootstrap(): Promise<void> {
       bus.emit(open ? 'MODAL_OPENED' : 'MODAL_CLOSED', { modalId: 'island_map' });
       for (const layer of [hudRoot, floatingRoot, mobileRoot]) layer.classList.toggle('hidden', open);
     }
+    mapZone=zone;
     engine.setMapView(zone);
     setOverview(zone);
     lootSpawner.setOverview(zone);
     vaults.setOverview(zone ? { hub: 0, z1: 1, z2: 2, z3: 3 }[zone] : null);
-  });
+  },id=>showIslandJobs(id));
   const eventButton = document.createElement('button');
   eventButton.className = 'island-event';
   eventButton.hidden = true;
@@ -956,7 +968,7 @@ async function bootstrap(): Promise<void> {
   // Guide arrows objective: tutorial step → carry relic home → buy an affordable pad → nearest relic.
   const guideTargetPos = new THREE.Vector3();
   const pickGuideTarget = (): GuideTarget | null => {
-    if (viewingMap || player.isRespawning()) return null;
+    if (attempt || viewingMap || player.isRespawning()) return null;
     // Secret stashes have a temperature clue only, even with Locate held.
     if (events.target && !store.heldLoot && !board.busy) return {
       position:guideTargetPos.set(events.target.x,.08,events.target.z),pinned:true,kind:'event',color:0xffb520,
@@ -1128,6 +1140,87 @@ async function bootstrap(): Promise<void> {
     audio.playPadBuy();
     void saveManager.save();
   });
+  // A solo pier is an excursion. Keep the street simulation and its chase state
+  // separate, and return to the same spot even after retrying from the map.
+  let departure:{position:THREE.Vector3;yaw:number;camera:number};
+  const jobHud=new IslandRunHud(hudRoot,()=>leavePier(),()=>{
+    if(attempt) startPier(attempt.job);
+  },recenter);
+  function showIslandJobs(selected?:KeyId,result?:JobResult) {
+    const blocked=lobbyBots.getActiveRaidTarget()?.escaping ? 'Defend your vault first.' :
+      board.busy || board.alarmWarning || store.heldLoot || vaults.currentCourse()
+      ? 'Finish your current run and clear any alarm first.'
+      : !result && (!player.isGrounded() || player.isRespawning() || player.isStunned())
+        ? 'Stand on solid ground to start a heist.' : '';
+    modalManager.openIslandJobs(selected,startPier,blocked,result);
+  }
+  function alignPier(yaw:number) {
+    const p=player.position;
+    engine.setCameraTarget(p.x,p.y,p.z,true);
+    engine.resetFollowCamera(yaw);
+  }
+  function pierMode(active:boolean) {
+    hudRoot.classList.toggle('island-running',active);
+    mobileRoot.classList.toggle('island-running',active);
+    floatingRoot.classList.toggle('hidden',active);
+    engine.setParkourCamera(active);
+    engine.setAutoFollow(!active && input.isTouchMode());
+    engine.setStaticColliders(active?[]:allColliders);
+    // The distant skyline overlaps the bank pier when viewed from offshore.
+    const skyline=engine.scene.getObjectByName('sky_islands');
+    if(skyline) skyline.visible=!active;
+    interactions.cancel();
+    mobileControls.reset();
+    mobileControls.setInteractVisible(false);
+    input.clearInput();
+  }
+  function startPier(job:IslandJob) {
+    if (!attempt) departure={position:player.position.clone(),yaw:player.getYaw(),camera:engine.getCameraYaw()};
+    let pier=piers.get(job.id);
+    if (!pier) {
+      pier=new JobPier(job);
+      piers.set(job.id,pier);
+      assets.level.arenaGroup.add(pier.group);
+    }
+    pier.group.visible=true;
+    pierMode(true);
+    petFollower.group.visible=false;
+    attempt=new IslandJobRun(job,kind=>{
+      if (kind==='miss') {
+        audio.playVoidRespawn();
+        alignPier(job.yaw);
+      } else if (kind!=='launch') audio.playCheckpointChime();
+    });
+    attempt.place(player);
+    alignPier(job.yaw);
+    jobHud.reset(job);
+    jobHud.update(attempt,input.isTouchMode());
+  }
+  function leavePier() {
+    if(!attempt) return;
+    const run=attempt;
+    attempt=null;
+    piers.get(run.job.id)!.group.visible=false;
+    pierMode(false);
+    const {x,y,z}=departure.position;
+    player.teleportTo(x,y,z,departure.yaw);
+    alignPier(departure.camera);
+    if(!run.finished) return;
+    const result=bankJob(store.state.collection.jobs,run.job,run.elapsed,run.misses);
+    if(result.coins) store.addCoins(result.coins);
+    if(result.diamonds) store.addDiamonds(result.diamonds);
+    bus.emit('SAVE_REQUESTED',{immediate:true});
+    player.celebrate();
+    if(!pilot || pilot.complete(run)) showIslandJobs(run.job.id,result);
+  }
+  for (const job of ISLAND_JOBS) {
+    const [x,z]=job.entrance;
+    interactions.register({
+      id:'pier_'+job.id,position:{x,y:1,z},radius:2.25,maxDy:2.6,holdTime:0,
+      label:()=>job.title+' · Solo heist',color:'#10ddae',
+      onComplete:()=>showIslandJobs(job.id),
+    });
+  }
   const interactPrompt = new StealPromptUI(hudRoot, 'F');
   const hubById = new Map<string, InteractiveHubNode>();
   for (const node of assets.level.hubInteractables) {
@@ -1294,7 +1387,7 @@ async function bootstrap(): Promise<void> {
         return pts;
       }),
     ],
-    isPaused: () => engine.isSimulationPaused(),
+    isPaused: () => !!attempt || engine.isSimulationPaused(),
     highQuality: engine.renderer.shadowMap.enabled,
     getPlayer: () => player,
     getBotPositions: () => lobbyBots.getBotLabels().map((b) => b.position),
@@ -1414,7 +1507,10 @@ async function bootstrap(): Promise<void> {
   }
   if (touchDetected) mobileControls.show();
   let run;
-  if (import.meta.env.DEV && qa && qa !== 'parkour') {
+  const pilot = import.meta.env.DEV && qa==='jobs' && !new URLSearchParams(location.search).has('manual')
+    ? new (await import('./dev/JobPilot')).JobPilot(input,input.isTouchMode(),
+      window.frameElement?.parentElement?.querySelector<HTMLOutputElement>('output[data-run]')) : null;
+  if (import.meta.env.DEV && qa && qa !== 'parkour' && qa !== 'jobs') {
     const { IslandRun } = await import('./dev/IslandRun');
     const status = window.frameElement?.parentElement?.querySelector<HTMLOutputElement>('output[data-run]')
       ?? document.createElement('output');
@@ -1430,6 +1526,17 @@ async function bootstrap(): Promise<void> {
   const replay = run;
   engine.start({
     onFixedTick: (dt, snap, simTime) => {
+      if (pilot?.next && !attempt && player.isGrounded()) startPier(pilot.next);
+      if (attempt) {
+        const yaw=engine.getCameraYaw();
+        pilot?.drive(attempt,player,yaw,snap);
+        player.update(dt,snap,yaw,attempt.colliders);
+        attempt.update(dt,player,snap);
+        mobileControls.setInteractVisible(!!attempt.action,attempt.action.toUpperCase(),0);
+        economySystem.update(dt);
+        if(attempt.finished) leavePier();
+        return;
+      }
       if (replay && (qa !== 'heist' || !store.state.pets.length)) {
         const visitEgg = qa === 'heist' && !tutorialSystem.isActive() && store.state.cash >= EGG_TIERS.common.cost;
         const target = visitEgg ? assets.level.hubInteractables.find(n => n.id === 'egg_common')?.position ?? null :
@@ -1646,6 +1753,21 @@ async function bootstrap(): Promise<void> {
     onVisualUpdate: (visualDt, time) => {
       const focus = player.group.position;
       sceneryFocus.set(focus.x, focus.y + 1.15, focus.z, viewingMap ? 0 : 1);
+      animateEntrances(time,mapZone);
+      if (attempt) {
+        updateOcean(time);
+        engine.updateZoneLighting(attempt.job.id,visualDt);
+        piers.get(attempt.job.id)!.update(attempt,time,focus);
+        jobHud.update(attempt,input.isTouchMode());
+        audio.update(visualDt,false,focus.z);
+        particlePool.update(visualDt,engine.camera.position);
+        const surface=attempt.colliders.find(c=>c.enabled && focus.x>=c.minX && focus.x<=c.maxX &&
+          focus.z>=c.minZ && focus.z<=c.maxZ && focus.y>=c.maxY-.1);
+        blobShadowCount=0;
+        if(surface) pushBlobShadow(focus.x,surface.maxY+.14,focus.z,.5);
+        blobShadows.update(!!surface,blobShadowEntries,blobShadowCount);
+        return;
+      }
       const needsPaintedRoute = !advanced.guide.enabled && !trackedKey && tutorialSystem.getStep() === 'grab_gold_bar';
       plaza.update(time, viewingMap || needsPaintedRoute);
       updateOcean(time);
@@ -1847,6 +1969,13 @@ async function bootstrap(): Promise<void> {
       const auraStall = assets.level.hubInteractables.find((i) => i.kind === 'aura_shop');
       if (auraStall) {
         pushLabel('pad', 'Aura Shop', '#a855f7', auraStall.position, 2.8, `${store.state.coins} Coins`, 1, false, false);
+      }
+      for (const job of ISLAND_JOBS) {
+        const [x,z]=job.entrance;
+        if (!viewingMap && !store.heldLoot && !board.busy && Math.hypot(focus.x-x,focus.z-z)<18) {
+          radarRelicTmp.set(x,0,z);
+          pushLabel('pad',job.title,'#087f89',radarRelicTmp,3,'Solo heist',1,false,false);
+        }
       }
       // Zone entrance biome signs (A8, shown when within ~28m)
       const zoneSigns: Array<{ x: number; y: number; z: number; title: string; tier: string; color: string }> = [
