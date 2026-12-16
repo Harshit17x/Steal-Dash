@@ -1,6 +1,7 @@
 import { availablePurchases, houseBonuses, roomKey, tierOf, topFloor, vaultLevel, type HouseBonuses } from '../data/baseTierConfig';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import { SUN_KEYS, type KeyId } from '../data/sunKeys';
+import { emptyWeek, type WeeklyState } from '../systems/HeistBoard';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
 import { RELICS, type MutationType } from '../data/lootConfig';
 import type { GadgetId } from '../data/gadgetConfig';
@@ -107,6 +108,7 @@ export interface PlayerSaveData {
   dailyChest: DailyChestSaveState;
   discoveredRelics: string[];
   sunKeys: KeyId[];
+  weekly: WeeklyState;
   blackMarket: BlackMarketSaveState;
   incubators: IncubatorEggState[];
   settings: {
@@ -173,6 +175,7 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
     },
     discoveredRelics: [],
     sunKeys: [],
+    weekly: emptyWeek(),
     blackMarket: {
       rotationIndex: 0,
       nextRefreshAt: now + 300_000,
@@ -414,6 +417,16 @@ export class GameStore {
     this.notify();
   }
 
+  incubate(tier: EggTierId, now = Date.now()): IncubatorEggState {
+    const durationMs = (tier === 'rare' ? 10 : tier === 'mythic' ? 30 : 0) * 60000;
+    const egg = {
+      uid: 'inc_' + now.toString(36) + '_' + Math.random().toString(36).slice(2, 8),
+      tier, startedAt: now, readyAt: now + durationMs, durationMs,
+    };
+    this.addIncubatorEgg(egg);
+    return egg;
+  }
+
   addIncubatorEgg(egg: IncubatorEggState): void {
     this.data.incubators.push({ ...egg });
     this.notify();
@@ -599,7 +612,8 @@ export class GameStore {
   buyCosmeticWithCoins(cosmeticId: string): boolean {
     const cfg = COSMETIC_BY_ID[cosmeticId];
     if (!cfg) return false;
-    const cost = cfg.coinsCost ?? 0;
+    if (cfg.category !== 'aura' || cfg.coinsCost == null) return false;
+    const cost = cfg.coinsCost;
     if (!this.data.cosmetics.unlockedIds.includes(cosmeticId)) {
       if (!this.spendCoins(cost)) return false;
       this.data.cosmetics.unlockedIds.push(cosmeticId);
@@ -699,6 +713,7 @@ export class GameStore {
       dailyChest: { ...this.data.dailyChest },
       discoveredRelics: [...this.data.discoveredRelics],
       sunKeys: [...this.data.sunKeys],
+      weekly: { ...this.data.weekly, opened: [...this.data.weekly.opened] },
       blackMarket: {
         ...this.data.blackMarket,
         purchasedIndices: [...this.data.blackMarket.purchasedIndices],

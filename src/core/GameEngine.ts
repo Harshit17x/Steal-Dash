@@ -272,6 +272,13 @@ export class GameEngine {
 
   // Third-person camera orbit
   private camYaw = -1.5;
+  private parkour = false;
+  private parkourBlend = 0;
+
+  setParkourCamera(inside: boolean): void {
+    this.parkour = inside;
+  }
+
   private camPitch = 0.45;
   private camDistance = 11.0;
   private currentCamDistance = 11.0;
@@ -952,8 +959,8 @@ export class GameEngine {
         this.accumulator -= FIXED_DT;
         steps += 1;
       }
-      if (steps >= MAX_SUBSTEPS) {
-        this.accumulator = 0;
+      if (steps >= MAX_SUBSTEPS && this.accumulator >= FIXED_DT) {
+        this.accumulator %= FIXED_DT;
       }
     }
 
@@ -1129,7 +1136,11 @@ export class GameEngine {
 
     const lookPos = this.lookPosTmp.copy(this.camLookSmooth).add(this.camLookAheadSmooth);
 
-    let desiredDist = this.camDistance;
+    this.parkourBlend = THREE.MathUtils.damp(this.parkourBlend, this.parkour ? 1 : 0, 9, dt);
+    const blend = this.parkourBlend;
+    // A higher, shorter boom lets players judge landings without changing their orbit settings.
+    lookPos.lerp(this.camLookSmooth, blend * .72);
+    let desiredDist = THREE.MathUtils.lerp(this.camDistance, Math.min(this.camDistance, 8.4), blend);
     if (this.pullBackTimer > 0 && !this.titleMode) {
       this.pullBackTimer = Math.max(0, this.pullBackTimer - dt);
       const t = 1 - this.pullBackTimer / this.pullBackDuration;
@@ -1138,7 +1149,8 @@ export class GameEngine {
 
     const sx = Math.sin(this.camYaw), sz = Math.cos(this.camYaw);
     let safeDistance = desiredDist;
-    let pitch = this.camPitch;
+    const orbitPitch = THREE.MathUtils.lerp(this.camPitch, Math.max(.62,this.camPitch), blend);
+    let pitch = orbitPitch;
     if (!this.titleMode && this.staticColliders.length > 0) {
       // Anchor to the avatar near buildings. A look-ahead pivot can cross a
       // wall and send the camera through it when the player reverses.
@@ -1166,9 +1178,9 @@ export class GameEngine {
         pitch = Math.min(maxPitch, pitch + 0.09);
         hit = clearance(pitch);
       }
-      const lift = (pitch - this.camPitch) * liftWeight;
+      const lift = (pitch - orbitPitch) * liftWeight;
       this.wallLift = THREE.MathUtils.damp(this.wallLift, lift, lift > this.wallLift ? 15 : 5, dt);
-      pitch = Math.min(maxPitch, this.camPitch + this.wallLift);
+      pitch = Math.min(maxPitch, orbitPitch + this.wallLift);
       hit = clearance(pitch);
       if (hit < 2.45) {
         // Close quarters: trade distance for a steeper angle before clipping the avatar.
@@ -1178,7 +1190,7 @@ export class GameEngine {
           pitch = Math.min(maxPitch, pitch + 0.045);
           hit = clearance(pitch);
         }
-        this.wallLift = pitch - this.camPitch;
+        this.wallLift = pitch - orbitPitch;
       }
       if (hit < desiredDist) safeDistance = Math.max(0.25, hit - 0.17);
     }

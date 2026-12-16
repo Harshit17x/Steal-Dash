@@ -1,0 +1,71 @@
+/* Porcelain panels, warm amber details and green rewards across gameplay and shops. */
+.shop-wallet {background:#fff6db;color:#493121;border-bottom:2px solid #edcf8c;gap:clamp(8px,2vw,18px)}
+.shop-wallet span {background:white;padding:3px 9px;border-radius:16px;border:1px solid #e4c885}
+.hud-goal-stack,.hud-vault-bar,.route-tools button {
+  background:linear-gradient(#fff,#fff9ec); color:#392c3f; border:2px solid #3d3043;
+  box-shadow:0 3px #3d304360;
+}
+.route-tools button:hover,.hud-goal-line:hover,.hud-goal-line:focus-visible {background:#ffedbc}
+.hud-goal-line {color:#372b39;font-weight:600}
+.hud-goal-line + .hud-goal-line {border-color:#e4dbd5}
+.hud-goal-cost {color:#087552}
+.hud-goal-line.is-affordable {background:#ccf9df}
+.hud-goal-bar,.hud-vault-track {background:#e4dfe3}
+.hud-goal-tier,.hud-vault-ms {color:#9c5004}
+.hud-goal-fill {background:#099964}
+.hud-goal-line.is-mid .hud-goal-fill {background:#098bc5}
+.hud-goal-line.is-long .hud-goal-fill {background:#914ccc}
+.hud-vault-tooltip,.egg-pet-rarity {background:#fff8dd; color:#583411}
+.in-vault .hud-goal-stack,.in-vault .hud-vault-bar {display:none}
+.daily-days-grid {grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
+.daily-day-card {font:600 14px/1.45 var(--font-body);color:#392c3f}
+.daily-day-card span {display:flex;align-items:center;justify-content:center;gap:5px}
+.daily-day-card svg {height:18px;width:18px}
+.bag-loadout {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:12px 0 16px}
+.bag-loadout button {font:600 13px/1.2 var(--font-body);color:#362843;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;min-width:0;padding:6px 2px;overflow-wrap:anywhere;background:#faf3ff;border:1.5px solid #dbc4fb;border-radius:14px}
+.bag-loadout button:hover {background:#ffedb8}
+.bag-loadout svg,.collection-card svg[data-item] {width:42px;height:42px;display:block;margin:auto}
+.modal-tile-art.item-drawing {width:58px;height:58px;top:8px;right:8px;border:1.5px solid #0001;background:#ffffffde;box-shadow:none}
+.item-drawing svg,.item-drawing .egg-portrait {width:100%;height:100%;max-height:56px}
+.modal-card-tile.has-art:has(.item-drawing)>div:first-of-type {padding-right:56px;min-height:57px}
+.modal-tile-meta,.more-card .modal-tile-meta {font:500 14px/1.32 var(--font-body);color:#524660}
+.modal-tile-title {font:400 18px/1.1 var(--font-display);margin-bottom:4px}
+.modal-tile-rarity {color:#261b33;text-shadow:none;-webkit-text-stroke:0;box-shadow:inset 0 0 0 40px #fff9;font:700 12px/1.2 var(--font-body)}
+.modal-card-tile.has-art {border-width:2px;background:linear-gradient(130deg,white,#f8f4ff)}
+.modal-card-tile.has-art.is-equipped {background:#e0faeb}
+.modal-card-tile.is-equipped .sd-btn:disabled {background:#b9efce;color:#13583e;opacity:1;text-shadow:none;-webkit-text-stroke:0}
+.jobs {font:500 15px/1.35 var(--font-body);color:#45354a}
+.jobs h3,.jobs strong,.lock-score {font:400 20px/1.14 var(--font-display)}
+.jobs h3 {margin:14px 0 8px}
+.jobs p {margin:4px 0 8px}
+.jobs article,.week-intro {padding:12px;display:flex;gap:10px;align-items:center;border-radius:16px}
+.jobs article {background:#fffdf8;border:1.5px solid #eadfca;margin:7px 0}
+.jobs article>div,.week-intro>div {flex:1;min-width:0}
+.jobs article>svg {width:34px;height:34px;flex:none}
+.jobs article p {margin:3px 0;color:#5e5269;font-size:14px}
+.jobs article b {color:#13714b;font-size:14px}
+.jobs article progress {width:100%;height:10px;accent-color:#0d986d}
+.week-intro {background:linear-gradient(127deg,#fff4ba,#ffe6d9);margin-bottom:12px}
+.week-intro svg {width:70px;height:70px;flex:none}
+.week-intro strong {font-size:24px}
+.jobs > .sd-btn {width:100%;margin:6px 0;min-height:44px}
+.lock-controls {text-align:center;padding:12px 3px;background:#ffe6ed;border-radius:16px}
+.lock-controls .sd-btn {display:inline-flex;flex-direction:column;gap:1px;width:30%;padding:4px 0;min-height:54px;margin:3px 1%;background:#fff;color:#443952;text-shadow:none;-webkit-text-stroke:0;touch-action:manipulation}
+.lock-controls svg {width:28px;height:28px}
+.lock-cue {display:flex;justify-content:center;align-items:center;gap:4px;text-transform:capitalize;margin:10px 0}
+.lock-cue svg {width:38px;height:38px}
+.lock-score {color:#8e2a89}
+@media(max-width:480px){
+ .bag-loadout {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .jobs article {padding:9px;gap:6px}
+ .jobs strong {font-size:17px}
+ .jobs article>svg {width:25px}
+ .jobs .sd-btn {padding-left:6px;padding-right:6px}
+ .lock-controls .sd-btn {padding:4px 0}
+ .shop-wallet span {padding:2px 5px}
+}
+@media(max-height:500px){
+ .jobs {padding:9px 12px}
+ .lock-controls {padding:6px}
+ .lock-cue {margin:4px}
+}

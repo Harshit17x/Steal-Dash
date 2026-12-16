@@ -1,5 +1,6 @@
 import type { EventBus } from '../core/EventBus';
 import { restoreKeys } from '../data/sunKeys';
+import { readWeek } from '../systems/HeistBoard';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
 import { QUEST_BY_ID, QUEST_CATALOG } from '../data/questConfig';
 import {
@@ -202,6 +203,7 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
     dailyChest: migrateDailyChest(obj.dailyChest),
     discoveredRelics: Array.from(discoveredSet),
     sunKeys: restoreKeys(obj.sunKeys),
+    weekly: readWeek(obj.weekly),
     blackMarket:
       obj.blackMarket && typeof obj.blackMarket === 'object' && Array.isArray(obj.blackMarket.slots)
         ? {

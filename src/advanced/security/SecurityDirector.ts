@@ -349,7 +349,7 @@ export class SecurityVisuals {
     this.update(0);
   }
 
-  update(dt: number, cameraPos?: { x: number; z: number }): void {
+  update(dt: number, cameraPos?: { x: number; z: number }, inside?:string, runner?:{x:number; z:number}): void {
     this.time += dt;
     // Instances span the map (no frustum culling): hide everything when no vault is near.
     if (cameraPos) {
@@ -364,13 +364,17 @@ export class SecurityVisuals {
       const yaw = this.sec.camYaw(d.courseId);
       _q.setFromEuler(_e.set(0, yaw, 0));
       _m.compose(_p.set(d.cam.x, d.cam.y, d.cam.z), _q, _s.set(1, 1, 1));
-      this.cams.setMatrixAt(i, _m);
+      const foreground = inside===d.courseId && cameraPos && runner &&
+        (d.cam.x-runner.x)*(cameraPos.x-runner.x) + (d.cam.z-runner.z)*(cameraPos.z-runner.z) > 0 &&
+        Math.hypot(d.cam.x-runner.x,d.cam.z-runner.z)<7;
       this.cones.setMatrixAt(i, _m);
+      if (foreground) _m.makeTranslation(0,-500,0);
+      this.cams.setMatrixAt(i, _m);
       this.cones.setColorAt(i, _c.setHex(LEVEL_COLORS[lvl]!));
       const sp = this.sec.spotPos(d.courseId)!;
       _m.makeTranslation(sp.x, d.spot.a.y + 0.06, sp.z);
       this.spots.setMatrixAt(i, _m);
-      _m.makeTranslation(d.cam.x, d.cam.y + 0.55, d.cam.z);
+      _m.makeTranslation(d.cam.x, foreground ? -500 : d.cam.y + 0.55, d.cam.z);
       this.lamps.setMatrixAt(i, _m);
       _c.setHex(LEVEL_COLORS[lvl]!);
       if (lvl >= 2) _c.multiplyScalar(0.45 + 0.55 * flash);
@@ -381,6 +385,10 @@ export class SecurityVisuals {
         const j = i + k * n;
         const target = b.enabled ? 1 : 0;
         this.shutterT[j]! += (target - this.shutterT[j]!) * Math.min(1, dt * 10);
+        if (!target && this.shutterT[j]! < .01) {
+          this.shutters.setMatrixAt(j,_m.makeTranslation(0,-500,0));
+          return;
+        }
         const h = Math.max(0.001, (b.maxY - b.minY) * this.shutterT[j]!);
         _m.compose(_p.set((b.minX + b.maxX) / 2, b.maxY - h / 2, (b.minZ + b.maxZ) / 2), _q.identity(), _s.set(b.maxX - b.minX - 0.4 > 0 ? b.maxX - b.minX - 0.2 : b.maxX - b.minX, h, b.maxZ - b.minZ - 0.4 > 0 ? b.maxZ - b.minZ - 0.2 : b.maxZ - b.minZ));
         this.shutters.setMatrixAt(j, _m);

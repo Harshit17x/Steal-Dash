@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { bakeOutline } from '../advanced/perf/OutlineBake';
+import { dressRunner } from './RunnerGear';
+import { getRealSpeedMultiplier } from '../data/speedConfig';
 import { SpringSway } from '../advanced/anim/SpringSway';
 import type { AudioManager } from '../core/AudioManager';
 import type { EventBus, HeldLoot } from '../core/EventBus';
@@ -101,7 +103,7 @@ export function computeEffectiveSpeed(
   speedLevel = 0
 ): number {
   const carryFactor = Math.max(0.45, 1 - lootWeight * (1 - carryUpgrade));
-  const upgradeFactor = 1 + Math.max(0, speedLevel) * 0.04;
+  const upgradeFactor = getRealSpeedMultiplier(speedLevel);
   return baseSpeed * upgradeFactor * (1 + petSpeedBonus) * carryFactor;
 }
 
@@ -180,6 +182,7 @@ export class PlayerController {
   private grappleElapsed = 0;
   private grappleDuration = 0.45;
 
+  private gear: THREE.Mesh[] = [];
   private torso: THREE.Mesh | null = null;
   private torsoBaseY = 1.07;
   private head: THREE.Mesh | null = null;
@@ -267,6 +270,8 @@ export class PlayerController {
   teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.position.set(x, y, z);
     this.prevPosition.set(x, y, z);
+    this.jumpBufferTimer = this.coyoteTimer = 0;
+    this.turnLean = 0;
     this.group.position.set(x, y, z);
     this.velocity.set(0, 0, 0);
     this.mantle = null;
@@ -316,6 +321,11 @@ export class PlayerController {
     this.spawnYaw = this.yaw = spawnYaw;
     this.group.position.copy(spawn);
 
+    for (const m of this.gear) {
+      m.geometry.dispose();
+      if (!Array.isArray(m.material)) m.material.dispose();
+    }
+    this.gear = [];
     this.visualRig.clear();
     this.outlineMeshes = [];
     this.shirtMeshes = [];
@@ -345,6 +355,8 @@ export class PlayerController {
       clone.position.copy(mesh.position);
       clone.castShadow = true;
       clone.name = name;
+      const detail = dressRunner(clone);
+      if (detail) this.gear.push(detail);
 
       if (name === 'player_torso') {
         clone.material = this.shirtMat;
@@ -582,6 +594,8 @@ export class PlayerController {
   setCloakActive(active: boolean): void {
     if (this.cloakActive === active) return;
     this.cloakActive = active;
+    for(const mesh of this.gear) mesh.visible = !active;
+    if(this.faceQuad) this.faceQuad.visible = !active;
     for (const m of this.shirtMeshes) {
       m.material = active ? this.cloakMaterial : (this.shirtMat ?? this.paletteMaterial!);
     }
@@ -744,6 +758,8 @@ export class PlayerController {
     this.spawnPopTimer = 0.32;
     this.position.copy(this.spawnPoint);
     this.prevPosition.copy(this.spawnPoint);
+    this.jumpBufferTimer = this.coyoteTimer = this.turnLean = 0;
+    this.grounded = false;
     this.visualRig.rotation.y = this.yaw = this.spawnYaw;
     this.velocity.set(0, 0, 0);
     this.mantle = null;
@@ -858,8 +874,10 @@ export class PlayerController {
     let bank = 0;
     if (inputLen > 0.05) {
       this.emoteTimer = 0; // moving cancels emote cleanly
-      const targetVx = moveWorldX * maxSpeed;
-      const targetVz = moveWorldZ * maxSpeed;
+      // Normalize only full deflection. Preserve slow analog movement on beams.
+      const speed = maxSpeed / Math.max(1,inputLen);
+      const targetVx = moveWorldX * speed;
+      const targetVz = moveWorldZ * speed;
       const [nvx, nvz] = stepHorizontalVelocity(
         this.velocity.x,
         this.velocity.z,
@@ -1137,7 +1155,7 @@ export class PlayerController {
         this.audio?.playFootstep();
       }
       const swing = Math.sin(this.walkPhase) * (0.24 + 0.53 * speedRatio);
-      this.stepBounceY = (1 - Math.cos(this.walkPhase * 2)) * 0.035 * speedRatio;
+      this.stepBounceY = (1 + Math.cos(this.walkPhase * 2)) * 0.028 * speedRatio;
       this.visualRig.position.y = this.stepBounceY + victoryHopY;
       if (this.torso) this.torso.position.y = this.torsoBaseY;
       if (this.head) this.head.rotation.y = THREE.MathUtils.lerp(this.head.rotation.y, 0, Math.min(1, 10 * dt));
@@ -1145,11 +1163,11 @@ export class PlayerController {
       if (this.legR) this.legR.rotation.x = -swing;
       if (this.armL) {
         this.armL.rotation.x = lootWeight > 0 ? CARRY_ARM_ANGLE : -swing * 0.95;
-        this.armL.rotation.z = 0;
+        this.armL.rotation.z = -.075 * speedRatio;
       }
       if (this.armR) {
         this.armR.rotation.x = lootWeight > 0 ? CARRY_ARM_ANGLE : swing * 0.95;
-        this.armR.rotation.z = 0;
+        this.armR.rotation.z = .075 * speedRatio;
       }
     } else if (!this.grounded) {
       // Jump / Fall state

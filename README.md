@@ -1,6 +1,6 @@
 # Steal & Dash
 
-A fast-paced 3D arcade game where you sprint, sneak, and steal your way through guarded
+A single-player 3D arcade game where you sprint, sneak, and steal your way through guarded
 vaults before the Warden closes in. Built with TypeScript, Three.js, and Vite.
 
 ## Features
@@ -42,6 +42,30 @@ rebirth. Carrying a relic or escaping a chase takes priority over the pinned rou
 Teal laser markers mean the crossing is safe. Amber warns that a beam is
 charging. Red and pink beams are live.
 
+## After the fourth Sun Key
+
+Open **Weekly heists** in the HUD or **Heist board** in the Bag. The board has
+three goals with targets that change on Monday at 00:00 UTC. Each goal pays once
+a week. Finishing all three adds 10 diamonds automatically.
+
+| Goal | What to do | Weekly reward |
+| --- | --- | --- |
+| Vault builder | Place or upgrade 3–5 relics at home. If none of your pedestals can use the relic, hold Use at the green Plaza drop to donate it. | 80 coins |
+| Secret stashes | Find 2–3 hidden chests. Two of six sites open each day at 00:00 UTC. Track a hint to get a trail. | 60 coins |
+| Twin vault | Deliver 1–2 rubies from Gold Bank to Home Plaza. | 100 coins |
+
+Each chest also pays 20 coins, and each successful ruby run pays 35 coins.
+A three-chest week needs visits on at least two days. The board keeps completed
+progress through rebirth and reload. Finish a ruby run before leaving the game.
+
+The Twin Vault opens directly into a solo puzzle. Your NPC lookout sends three
+signals. Match each shape by tapping it or pressing **A**, **S** or **D**.
+There is no timer. A mistake leaves the current lock open for another attempt.
+Once all three are solved, follow the green trail and hold Use at the Plaza
+drop. If a guard catches you, return to the vault.
+
+See [Bag and shop checks](docs/bag/README.md) for equipment, prices and rewards.
+
 ## Tech Stack
 
 | Concern    | Choice                    |
@@ -68,6 +92,13 @@ and landscape controls. These development runs bypass local and cloud game
 saves. The game still uses the browser’s guide
 and vibration preferences. A phone-sized window is useful for layout checks,
 but a physical phone is needed to measure GPU performance and vibration.
+
+For endgame checks, `/?islandRun=crew` starts with four keys and test money.
+The runner walks to the lock. Match the three prompts to test the
+return trip. Track a secret in the weekly board to test the chest route.
+Use `/?islandRun=parkour&course=0` through `course=5` to inspect each entrance.
+The phone comparisons are `/tests/phone.html?crew` and `/tests/phone.html?course=0`.
+These fixtures only run on the development server and skip game saves.
 
 ## Getting Started
 

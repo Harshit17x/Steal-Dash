@@ -1,10 +1,10 @@
 import type { AABB } from '../../core/Physics';
-import { AQUA, CREAM, GOLD, paving, railing, Scenery, shore, solid, TAU, WHITE } from './Scenery';
+import { CREAM, GOLD, paving, railing, Scenery, shore, solid, TAU, WHITE } from './Scenery';
 
 const palettes = {
   z1: { wall: 0xffe0ab, base: 0xd69860, trim: GOLD, accent: 0x11af69, tile: 0xffe5bc },
-  z2: { wall: 0x3d526d, base: 0x1f2a43, trim: AQUA, accent: 0xffab13, tile: 0x727d97 },
-  z3: { wall: 0x71509f, base: 0x39255c, trim: GOLD, accent: 0xcc5aff, tile: 0xc6a0e5 },
+  z2: { wall: 0x68b5bc, base: 0x216e83, trim: 0x8dfdfa, accent: 0xffab13, tile: 0x97b8c6 },
+  z3: { wall: 0xa985dc, base: 0x5e3581, trim: GOLD, accent: 0xe297ff, tile: 0xd8b8f2 },
 };
 
 // Match the baked collision boxes precisely, including gaps for course doors.
@@ -57,6 +57,7 @@ export function architecture(s: Scenery, name: string, b: AABB, blocks: AABB[]):
   wall.box(p.base, 0, 0.48, 0, len, 0.96, depth + 0.2);
   wall.box(p.trim, 0, b.maxY - 0.17, 0, len, 0.34, depth + 0.26);
   wall.box(p.accent, 0, b.maxY - 0.72, 0, len, 0.28, depth + 0.06);
+  for(let y=1.35;y<b.maxY-.92;y+=1.2) wall.box(p.base,0,y,0,len,.04,depth+.016);
   const n = Math.floor(len / 5);
   for (let i = 0; i < n; i++) {
     const dx = len * ((i + 0.5) / n - 0.5);

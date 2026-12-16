@@ -1,8 +1,10 @@
+import { showBoard, twinPanel } from './HeistPanel';
+import type { HeistBoard, Route } from '../systems/HeistBoard';
 import type { AudioManager } from '../core/AudioManager';
 import { SUN_KEYS, type KeyId } from '../data/sunKeys';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import {
-  ALL_COSMETICS,
+  COSMETIC_BY_ID,
   AURA_COSMETICS,
   HAT_COSMETICS,
   PANTS_COSMETICS,
@@ -21,14 +23,14 @@ import {
 } from '../data/lootConfig';
 import {
   EGG_TIERS,
-  GOLDEN_PET_MULTIPLIER,
+  VARIANT_MULTIPLIER,
   MAX_EQUIPPED_PETS,
   PETS,
   PET_BY_ID,
   rollPetFromEgg,
   rollPetVariant,
   type EggTierId,
-  type PetVariant,
+  type PetVariant, type PetConfig,
 } from '../data/petConfig';
 import { getNextRebirthCost, getRebirthMultiplier } from '../data/tycoonConfig';
 import {
@@ -62,7 +64,7 @@ import type { AdManager } from '../sdk/AdManager';
 import type { GameStore } from '../state/GameStore';
 import {
   claimDailyChest,
-  DAILY_REWARD_SCHEDULE,
+  DAILY_REWARD_SCHEDULE, dailyDiamonds,
   getDailyChestStatus,
 } from '../systems/DailyChestSystem';
 import type { EconomySystem } from '../systems/EconomySystem';
@@ -73,6 +75,7 @@ import { formatCountdownMmSs, BLACK_MARKET_REROLL_COINS } from '../systems/Black
 import { formatCash } from './HudController';
 import { rarityGem } from './art';
 import { createIcon, iconHtml, type IconName } from './icons';
+import { cosmeticSvg, relicSvg } from './art/Inventory';
 import { eggPortrait, petPortrait } from './art/Companions';
 import { buildLeaderboardElement } from './Leaderboard';
 
@@ -134,6 +137,7 @@ export function triggerHouseFloorCelebration(opts: {
 }
 
 export interface MoreMenuActions {
+  onHeists?: () => void;
   onOpenShop: () => void;
   onOpenHouse?: () => void;
   onOpenShoes: () => void;
@@ -184,12 +188,20 @@ const GADGET_ART: Record<string, IconName> = {
   cloak: 'art-ghost',
 };
 
-const COSMETIC_ART: Record<string, IconName> = {
-  shirt: 'art-shirt',
-  pants: 'art-pants',
-  hat: 'hat',
-  trail: 'art-trail',
-};
+// Match PetFollower's variant scaling. Additional abilities keep their base strength.
+function petStats(pet: PetConfig, variant: PetVariant = 'normal') {
+  const pct = (value:number) => Math.round(value*VARIANT_MULTIPLIER[variant]*1000)/10;
+  const extra = pet.jumpBonus ? ' · +'+Math.round(pet.jumpBonus*100)+'% jump outside vaults' :
+    (pet.carryBonus || pet.magnetBonus || pet.relicRadar || pet.wardenStealth) ? ' · '+pet.perkLabel : '';
+  return '+'+pct(pet.incomeBonus)+'% Cash/s · +'+pct(pet.speedBonus)+'% Speed'+extra;
+}
+
+function itemArt(svg: string) {
+  const tile = document.createElement('span');
+  tile.className = 'modal-tile-art item-drawing';
+  tile.innerHTML = svg;
+  return tile;
+}
 
 /** Fill a purchase button: cyan + cash icon when affordable, muted + lock otherwise. */
 function setPriceButton(btn: HTMLButtonElement, label: string, affordable: boolean, extraClass = 'sd-btn--sm sd-btn--wide'): void {
@@ -220,6 +232,7 @@ export class ModalManager {
   private activeModalId: string | null = null;
   private activeCloseHandler: (() => void) | null = null;
   private activeTimers: number[] = [];
+  private panelClock?: number;
   private releaseWallet?: () => void;
   private boundKeyDown: (e: KeyboardEvent) => void;
 
@@ -256,8 +269,7 @@ export class ModalManager {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.boundKeyDown);
     }
-    this.releaseWallet?.();
-    this.clearTimers();
+    this.close();
   }
 
   isOpen(): boolean {
@@ -280,6 +292,8 @@ export class ModalManager {
   }
 
   private clearTimers(): void {
+    window.clearInterval(this.panelClock);
+    this.panelClock = undefined;
     for (const id of this.activeTimers) {
       clearTimeout(id);
     }
@@ -350,6 +364,7 @@ export class ModalManager {
     render: (body: HTMLDivElement, footer: HTMLDivElement) => void
   ): void {
     const wasOpen = this.isOpen();
+    if (wasOpen) this.activeCloseHandler?.();
     this.clearTimers();
     this.releaseWallet?.();
     this.releaseWallet = undefined;
@@ -399,7 +414,6 @@ export class ModalManager {
       quests: 'Complete heists and claim the rewards here.',
       leaderboard: 'Compare your income per second with the seven island rivals.',
       more_menu: 'Steal a relic and bring it home to earn cash every second. Use your earnings to upgrade your vault.',
-      aura_shop: 'Spend coins on a glow that follows your character.',
       house_shop: 'Build rooms to grow your vault and earn more from every relic.',
       shoe_shop: 'Upgrade your running speed to outrun guards on the way home.',
     };
@@ -423,6 +437,24 @@ export class ModalManager {
     if (!wasOpen) {
       this.bus.emit('MODAL_OPENED', { modalId });
     }
+  }
+
+  openHeists(board: HeistBoard, track: (route:Route)=>void, journal:()=>void): void {
+    this.openPanel('weekly', {title:'Heist board',icon:'art-gem',headerBg:'#009387'}, (body)=>{
+      showBoard(body, board, route=>{this.close(); track(route);},journal);
+      const day = board.state.day;
+      this.panelClock = window.setInterval(()=>{
+        board.refresh();
+        if (board.state.day !== day) this.openHeists(board,track,journal);
+      },1000);
+    });
+  }
+
+  openTwinVault(win:()=>void): void {
+    let cleanup: (()=>void) | undefined;
+    this.openPanel('twin', {title:'Twin Vault',icon:'art-ruby',headerBg:'#a546d7',onClose:()=>cleanup?.()}, body=>{
+      cleanup=twinPanel(body, ()=>{this.close();win();});
+    });
   }
 
   openHunt(tracked: KeyId | null, onTrack: (id: KeyId | null) => void): void {
@@ -459,7 +491,7 @@ export class ModalManager {
     });
   }
 
-  openShopModal(initialTab: ShopTab = 'gadgets'): void {
+  openShopModal(initialTab: ShopTab = 'gadgets', category:CosmeticCategory='shirt'): void {
     let activeTab: ShopTab = initialTab;
     this.openPanel(
       'shop',
@@ -490,6 +522,7 @@ export class ModalManager {
             for (const gadget of GADGETS) {
               const unlocked = this.store.state.unlockedGadgets.includes(gadget.id);
               const equipped = this.store.state.equippedGadget === gadget.id;
+              const trial = this.store.tempBoost.vipTrialRemaining;
               const affordable = this.store.state.cash >= gadget.cost;
 
               const tile = document.createElement('div');
@@ -501,7 +534,7 @@ export class ModalManager {
               const badge = document.createElement('span');
               badge.className = 'modal-tile-rarity';
               badge.style.background = gadget.badgeColor;
-              badge.textContent = `${gadget.cooldown}s CD`;
+              badge.textContent = `${gadget.cooldown}s recharge`;
 
               const title = document.createElement('div');
               title.className = 'modal-tile-title';
@@ -509,20 +542,22 @@ export class ModalManager {
 
               const meta = document.createElement('div');
               meta.className = 'modal-tile-meta';
-              meta.textContent = gadget.description;
+              meta.textContent = gadget.description + (trial <= 0 ? '' :
+                this.store.tempBoost.vipTrialGadget === gadget.id ? ' Trial active for '+Math.ceil(trial)+'s.' : ' Equips after the trial.');
               top.append(badge, title, meta);
 
               const btn = document.createElement('button');
               btn.type = 'button';
               if (equipped) {
                 btn.className = 'sd-btn sd-btn--muted sd-btn--sm sd-btn--wide';
-                btn.append(createIcon('check'), document.createTextNode('Equipped'));
+                btn.append(createIcon('check'), document.createTextNode(trial > 0 && this.store.tempBoost.vipTrialGadget !== gadget.id ? 'After trial' : 'Equipped'));
                 btn.disabled = true;
               } else if (unlocked) {
                 btn.className = 'sd-btn sd-btn--primary sd-btn--sm sd-btn--wide';
                 btn.textContent = 'Equip';
                 btn.onclick = () => {
                   this.store.equipGadget(gadget.id);
+                  this.bus.emit('SAVE_REQUESTED', { immediate:true });
                   renderTab();
                 };
               } else {
@@ -557,7 +592,7 @@ export class ModalManager {
               <div>
                 <span class="modal-tile-rarity" style="background: var(--c-gold)">3 MIN BOOST</span>
                 <div class="modal-tile-title">2× Cash Multiplier</div>
-                <div class="modal-tile-meta">Double all pedestal income for 3 minutes!</div>
+                <div class="modal-tile-meta">Add 3 minutes of double pedestal income this session.</div>
               </div>
             `;
             cashBoostCard.prepend(tileArt('art-cps'));
@@ -571,6 +606,7 @@ export class ModalManager {
               if (!ok && !ads) this.triggerInsufficientShake(cashBoostBtn, `Need ${BOOST_COIN_COST.cash - this.store.state.coins} more coins!`);
               if (ok) {
                 this.economy.activate2xCashBoost(180);
+                this.bus.emit('SAVE_REQUESTED',{immediate:true});
                 this.close();
               }
             };
@@ -583,7 +619,7 @@ export class ModalManager {
               <div>
                 <span class="modal-tile-rarity" style="background: var(--c-purple)">VIP TRIAL</span>
                 <div class="modal-tile-title">Ghost Cloak Trial</div>
-                <div class="modal-tile-meta">Turn invisible and reset Warden alerts for 3 minutes!</div>
+                <div class="modal-tile-meta">Borrow the cloak for 3 minutes. Activate it for 4.5 seconds of invisibility per use.</div>
               </div>
             `;
             vipCard.prepend(tileArt('art-ghost'));
@@ -591,11 +627,17 @@ export class ModalManager {
             vipBtn.type = 'button';
             vipBtn.className = 'sd-btn sd-btn--purple sd-btn--sm sd-btn--wide';
             vipBtn.append(createIcon(ads ? 'crown' : 'coin'), document.createTextNode(ads ? 'Watch Ad (VIP Cloak)' : `Buy · ${BOOST_COIN_COST.vip} Coins`));
+            const cloakOwned = this.store.state.unlockedGadgets.includes('cloak');
+            if (cloakOwned || !this.gadgetSystem) {
+              vipBtn.disabled = true;
+              vipBtn.textContent = cloakOwned ? 'Cloak already owned' : 'Unavailable';
+            }
             vipBtn.onclick = async () => {
               const ok = ads ? await this.adManager.showRewarded('shop_vip_trial') : this.store.spendCoins(BOOST_COIN_COST.vip);
               if (!ok && !ads) this.triggerInsufficientShake(vipBtn, `Need ${BOOST_COIN_COST.vip - this.store.state.coins} more coins!`);
               if (ok) {
                 this.gadgetSystem?.activateVipTrial('cloak', 180);
+                this.bus.emit('SAVE_REQUESTED',{immediate:true});
                 this.close();
               }
             };
@@ -604,7 +646,7 @@ export class ModalManager {
             grid.append(cashBoostCard, vipCard);
             content.appendChild(grid);
           } else {
-            let cosFilter: CosmeticCategory = 'shirt';
+            let cosFilter: CosmeticCategory = category;
             const catRow = document.createElement('div');
             catRow.className = 'modal-tabs';
             catRow.style.gridTemplateColumns = 'repeat(4, 1fr)';
@@ -646,7 +688,7 @@ export class ModalManager {
                 const isLegendGlow = item.id === 'trail_rainbow' || item.id === 'hat_crown';
                 tile.className = `modal-card-tile has-art ${equipped ? 'is-equipped' : ''}${isLegendGlow ? ' is-legendary' : ''}`;
                 tile.style.borderColor = item.cssColor ?? 'var(--panel-stroke)';
-                tile.appendChild(tileArt(COSMETIC_ART[item.category] ?? 'art-shirt', item.cssColor ?? 'var(--c-muted)'));
+                tile.appendChild(itemArt(cosmeticSvg(item)));
 
                 if (equipped) {
                   const badge = document.createElement('span');
@@ -719,8 +761,6 @@ export class ModalManager {
               catRow.appendChild(btn);
             }
 
-            // Ensure ALL_COSMETICS tree-shake sanity
-            void ALL_COSMETICS;
             content.append(catRow, cosGrid);
             renderCosmetics();
           }
@@ -764,25 +804,31 @@ export class ModalManager {
         if (this.store.state.incubators.length > 0) {
           const incBox = document.createElement('div');
           incBox.className = 'modal-fuse-bar';
-          const now = Date.now();
+          const ticks: (() => void)[] = [];
+          this.panelClock = window.setInterval(() => ticks.forEach(tick => tick()), 1000);
           for (const inc of this.store.state.incubators) {
-            const remMs = Math.max(0, inc.readyAt - now);
-            const ready = remMs <= 0;
             const incBtn = document.createElement('button');
             incBtn.type = 'button';
-            incBtn.className = `sd-btn ${ready ? 'sd-btn--cash' : 'sd-btn--purple'} sd-btn--sm`;
-            incBtn.textContent = ready
-              ? `Claim ${EGG_TIERS[inc.tier].name}!`
-              : `${EGG_TIERS[inc.tier].name}: ${formatCountdownMmSs(remMs)} (${this.adManager.adsEnabled ? 'Ad Skip' : `Skip · ${INCUBATOR_SKIP_DIAMONDS} 💎`})`;
+            const update = () => {
+              if (incBtn.classList.contains('sd-btn--error-shake')) return;
+              const remMs = Math.max(0, inc.readyAt - Date.now());
+              incBtn.className = 'sd-btn sd-btn--sm ' + (remMs ? 'sd-btn--purple' : 'sd-btn--cash');
+              const name = EGG_TIERS[inc.tier].name;
+              const skip = this.adManager.adsEnabled ? 'Ad skip' : 'Skip for '+INCUBATOR_SKIP_DIAMONDS+' diamonds';
+              incBtn.textContent = remMs ? name+' · '+formatCountdownMmSs(remMs)+' · '+skip : 'Claim '+name+'!';
+            };
+            update();
+            ticks.push(update);
             incBtn.onclick = async () => {
-              if (!ready) {
+              if (!this.store.state.incubators.some(e=>e.uid===inc.uid)) return;
+              if (inc.readyAt > Date.now()) {
                 const ok = this.adManager.adsEnabled ? await this.adManager.showRewarded('incubator_skip') : this.store.spendDiamonds(INCUBATOR_SKIP_DIAMONDS);
                 if (!ok) {
                   if (!this.adManager.adsEnabled) this.triggerInsufficientShake(incBtn, `Need ${INCUBATOR_SKIP_DIAMONDS} diamonds!`);
                   return;
                 }
               }
-              this.store.removeIncubatorEgg(inc.uid);
+              if (!this.store.removeIncubatorEgg(inc.uid)) return;
               const rolled = rollPetFromEgg(inc.tier);
               const variant = rollPetVariant();
               this.store.addPet(rolled.id, variant);
@@ -854,7 +900,7 @@ export class ModalManager {
           }
 
           for (const pet of ownedInstances) {
-            const mult = pet.isGolden ? GOLDEN_PET_MULTIPLIER : 1;
+            const variant = pet.variant ?? (pet.isGolden ? 'golden' : 'normal');
             const tile = document.createElement('div');
             const isLegPet = isLegendaryOrHigher(cfg.rarity) || pet.isGolden;
             tile.className = `modal-card-tile ${pet.equipped ? 'is-equipped' : ''}${isLegPet ? ' is-legendary' : ''}`;
@@ -874,7 +920,7 @@ export class ModalManager {
             rarityPill.style.background = pet.isGolden ? 'var(--c-gold)' : RARITY_COLORS[cfg.rarity];
             rarityPill.append(
               createIcon(rarityGem(cfg.rarity)),
-              document.createTextNode(`${pet.isGolden ? 'GOLDEN ' : ''}${cfg.rarity.toUpperCase()}`)
+              document.createTextNode(`${variant === 'normal' ? '' : variant.toUpperCase() + ' '}${cfg.rarity.toUpperCase()}`)
             );
 
             const title = document.createElement('div');
@@ -884,7 +930,7 @@ export class ModalManager {
             const nonGoldCopies = nonGoldCounts.get(cfg.id) ?? 0;
             const meta = document.createElement('div');
             meta.className = 'modal-tile-meta';
-            meta.textContent = `+${Math.round(cfg.incomeBonus * mult * 100)}% Cash/s · +${Math.round(cfg.speedBonus * mult * 100)}% Speed${!pet.isGolden ? ` · Fuse ${Math.min(3, nonGoldCopies)}/3` : ''}`;
+            meta.textContent = `${petStats(cfg,variant)}${!pet.isGolden ? ` · Fuse ${Math.min(3, nonGoldCopies)}/3` : ''}`;
             top.append(rarityPill, title, meta);
             rarityPill.insertAdjacentHTML('afterend', petPortrait(cfg.id, pet.variant ?? (pet.isGolden ? 'golden' : 'normal')));
 
@@ -936,7 +982,7 @@ export class ModalManager {
             row.innerHTML = `
               <div>
                 <div class="item-title">${pet.name}</div>
-                <div class="item-meta">${pet.rarity.toUpperCase()} · +${Math.round(pet.incomeBonus * 100)}% Cash/s · +${Math.round(pet.speedBonus * 100)}% Speed</div>
+                <div class="item-meta">${pet.rarity.toUpperCase()} · ${petStats(pet)}</div>
               </div>
               <span class="pill-chance">${pct}%</span>
             `;
@@ -967,17 +1013,10 @@ export class ModalManager {
             }
             this.triggerPurchaseFeedback(hatchBtn, `HATCHING ${egg.name.toUpperCase()}!`, egg.accentColor);
             if (isTimedIncubator) {
-              const durationMs = tier === 'rare' ? 10 * 60_000 : 30 * 60_000;
               const now = Date.now();
-              this.store.addIncubatorEgg({
-                uid: `inc_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-                tier,
-                startedAt: now,
-                readyAt: now + durationMs,
-                durationMs,
-              });
+              const egg = this.store.incubate(tier, now);
               this.bus.emit('SAVE_REQUESTED', { immediate: true });
-              renderIncubatingView();
+              renderIncubatingView(egg);
               return;
             }
             const hadHatchedBefore = this.store.state.pets.length > 0;
@@ -1001,7 +1040,7 @@ export class ModalManager {
           footer.appendChild(hatchBtn);
         };
 
-        const renderIncubatingView = () => {
+        const renderIncubatingView = (order: { uid: string; readyAt: number }) => {
           body.innerHTML = '';
           footer.innerHTML = '';
           const p = document.createElement('p');
@@ -1014,15 +1053,20 @@ export class ModalManager {
           const skipAdBtn = document.createElement('button');
           skipAdBtn.type = 'button';
           skipAdBtn.className = 'sd-btn sd-btn--purple sd-btn--wide';
-          skipAdBtn.textContent = ads ? 'Watch Ad to Hatch Now!' : `Hatch Now · ${INCUBATOR_SKIP_DIAMONDS} 💎`;
+          skipAdBtn.textContent = ads ? 'Watch Ad to Hatch Now!' : 'Hatch now · '+INCUBATOR_SKIP_DIAMONDS+' diamonds';
+          this.activeTimers.push(window.setTimeout(()=>{
+            p.textContent = egg.name+' is ready!';
+            skipAdBtn.textContent = 'Claim for free';
+          }, Math.max(0, order.readyAt - Date.now())));
           skipAdBtn.onclick = async () => {
-            const ok = ads ? await this.adManager.showRewarded('incubator_skip') : this.store.spendDiamonds(INCUBATOR_SKIP_DIAMONDS);
+            if (!this.store.state.incubators.some(i=>i.uid===order.uid)) return;
+            const ok = Date.now() >= order.readyAt ||
+              (ads ? await this.adManager.showRewarded('incubator_skip') : this.store.spendDiamonds(INCUBATOR_SKIP_DIAMONDS));
             if (!ok) {
-              if (!ads) this.triggerInsufficientShake(skipAdBtn, `Need ${INCUBATOR_SKIP_DIAMONDS} diamonds!`);
+              if (!ads) this.triggerInsufficientShake(skipAdBtn, 'Need '+INCUBATOR_SKIP_DIAMONDS+' diamonds!');
               return;
             }
-            const latest = [...this.store.state.incubators].reverse().find((i) => i.tier === tier);
-            if (latest) this.store.removeIncubatorEgg(latest.uid);
+            if (!this.store.removeIncubatorEgg(order.uid)) return;
             const rolled = rollPetFromEgg(tier);
             const variant = rollPetVariant();
             const added = this.store.addPet(rolled.id, variant);
@@ -1105,7 +1149,7 @@ export class ModalManager {
 
             const perkEl = document.createElement('div');
             perkEl.className = 'item-meta';
-            perkEl.textContent = rolled.perkLabel;
+            perkEl.textContent = petStats(rolled,variant);
 
             const statusEl = document.createElement('div');
             statusEl.className = 'item-meta';
@@ -1292,6 +1336,7 @@ export class ModalManager {
               rate.textContent = `+$${relic.baseCashPerSec * MUTATIONS[mut].multiplier}/s`;
 
               card.append(badge, title, rate);
+              badge.insertAdjacentHTML('afterend',relicSvg(relic.id));
             } else {
               const qMark = document.createElement('div');
               qMark.className = 'item-title';
@@ -1325,7 +1370,9 @@ export class ModalManager {
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
         sub.textContent = status.canClaim
-          ? `Day ${status.nextStreak} ready! Claim +${formatCash(status.rewardCash)} bonus cash.`
+          ? 'Day '+status.nextStreak+' · '+formatCash(status.rewardCash)+
+            (status.rewardDiamonds ? ' and '+status.rewardDiamonds+(status.rewardDiamonds===1?' diamond':' diamonds') : '')+
+            (status.grantsDiamondEgg ? ' plus a Diamond pet' : '')
           : `Today's reward claimed! Current streak: ${status.currentStreak} day(s). Come back tomorrow!`;
         body.appendChild(sub);
 
@@ -1334,14 +1381,14 @@ export class ModalManager {
         DAILY_REWARD_SCHEDULE.forEach((baseAmt, i) => {
           const dayNum = i + 1;
           const card = document.createElement('div');
-          const isClaimed = status.canClaim ? dayNum < status.nextStreak : dayNum <= status.currentStreak;
+          const isClaimed = status.canClaim ? dayNum < Math.min(7,status.nextStreak) : dayNum <= status.currentStreak;
           const isToday = status.canClaim && dayNum === Math.min(7, status.nextStreak);
           card.className = `daily-day-card${isClaimed ? ' is-claimed' : ''}${isToday ? ' is-today' : ''}`;
-          const bonusTag = dayNum === 7 ? ' + DIAMOND EGG!' : dayNum === 5 ? ' +3 Gems' : dayNum === 3 ? ' +1 Gem' : '';
-          card.innerHTML = `
-            <div>DAY ${dayNum}</div>
-            <div>${formatCash(baseAmt * getRebirthMultiplier(this.store.state.rebirths))}${bonusTag}</div>
-          `;
+          const diamonds = dailyDiamonds(dayNum);
+          const cash = Math.round(baseAmt * getRebirthMultiplier(this.store.state.rebirths));
+          card.innerHTML = '<div>Day '+dayNum+(dayNum===7?'+':'')+'</div><span>'+iconHtml('art-cash')+formatCash(cash)+'</span>'+
+            (diamonds ? '<span>'+iconHtml('art-gem')+'+'+diamonds+'<span class="sr-only"> diamonds</span></span>' : '')+
+            (dayNum===7 ? '<span>'+iconHtml('art-paw')+'Diamond pet</span>' : '');
           grid.appendChild(card);
         });
         body.appendChild(grid);
@@ -1391,7 +1438,7 @@ export class ModalManager {
     const bm = this.blackMarket;
     if (!bm) return;
     const state = bm.ensureInitialized();
-    const rem = bm.getRemainingMs();
+    const rem = Math.max(0,state.nextRefreshAt-Date.now());
 
     this.openPanel(
       'black_market',
@@ -1400,33 +1447,50 @@ export class ModalManager {
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
         sub.textContent = 'New stock every five minutes. Each item can be bought once per rotation.';
+        this.panelClock = window.setInterval(()=>{
+          if (Date.now() >= state.nextRefreshAt || state.rotationIndex !== this.store.state.blackMarket.rotationIndex) {
+            this.openBlackMarketModal(handlers);
+            return;
+          }
+          const node = this.backdrop.querySelector('.sd-panel-title')?.lastChild;
+          if (node?.nodeType === Node.TEXT_NODE) node.textContent = 'Black Market · '+formatCountdownMmSs(state.nextRefreshAt-Date.now());
+        },1000);
         body.appendChild(sub);
 
         const grid = document.createElement('div');
         grid.className = 'modal-grid';
         for (const slot of state.slots) {
-          const bought = state.purchasedIndices.includes(slot.slotIndex);
+          const owned = slot.kind === 'cosmetic' && this.store.state.cosmetics.unlockedIds.includes(slot.payloadId);
+          const bought = owned || state.purchasedIndices.includes(slot.slotIndex);
+          const relic = RELICS.find(r=>r.id===slot.payloadId);
+          const description = slot.kind === 'voucher' && relic ? 'Discover in Book · +' + formatCash(relic.baseCashPerSec * 25) + ' once'
+            : slot.kind === 'egg' ? (slot.payloadId === 'rare' ? '10 min' : '30 min') + ' · Claim in Pets'
+            : slot.kind === 'cosmetic' ? 'Unlock and equip' : 'Instant reward';
           const card = document.createElement('div');
           card.className = `modal-card-tile ${bought ? 'is-equipped' : ''}${slot.isLegendary ? ' is-legendary' : ''}`;
           card.style.borderColor = slot.isLegendary ? '#ffb020' : 'var(--panel-stroke)';
           card.innerHTML = `
             <div>
               <span class="modal-tile-rarity" style="background:${slot.isLegendary ? '#ffb020' : '#7c3aed'}">${slot.isLegendary ? 'LEGENDARY ' : ''}${slot.kind.toUpperCase()}</span>
-              <div class="modal-tile-title">${slot.label}</div>
-              <div class="modal-tile-meta">${slot.cost} ${slot.currency.toUpperCase()}</div>
+              <div class="modal-tile-title">${slot.kind === 'voucher' && relic ? relic.name + ' voucher' : ''}</div>
+              <div class="modal-tile-meta">${description}</div>
             </div>
           `;
           // SVG art per stock kind (eggs / cosmetics / vouchers / mystery boosts).
           card.classList.add('has-art');
-          const marketArt: Record<string, IconName> = { egg: 'art-paw', cosmetic: 'art-shirt', voucher: 'art-cash', mystery: 'art-question' };
-          card.prepend(tileArt(marketArt[slot.kind] ?? 'art-market'));
+          if (slot.kind !== 'voucher') card.querySelector('.modal-tile-title')!.textContent=slot.label;
+          const cosmetic = COSMETIC_BY_ID[slot.payloadId];
+          card.prepend(slot.kind==='egg' ? itemArt(eggPortrait(slot.payloadId as EggTierId)) :
+            slot.kind==='cosmetic' && cosmetic ? itemArt(cosmeticSvg(cosmetic)) :
+            slot.kind==='voucher' && relic ? itemArt(relicSvg(relic.id)) :
+            tileArt(slot.payloadId==='boost_2x'?'art-cps':slot.payloadId==='coin_bundle'?'art-coin':'art-gem'));
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `sd-btn ${bought ? 'sd-btn--muted' : slot.isLegendary ? 'sd-btn--gold' : 'sd-btn--cash'} sd-btn--sm sd-btn--wide`;
           btn.disabled = bought;
-          btn.textContent = bought ? 'Purchased' : `Buy (${slot.cost} ${slot.currency})`;
+          btn.textContent = owned ? 'Owned' : bought ? 'Purchased' : `Buy (${slot.cost} ${slot.currency})`;
           btn.onclick = () => {
-            const res = bm.buySlot(slot.slotIndex, handlers);
+            const res = bm.buySlot(slot.slotIndex, handlers, state.rotationIndex);
             if (!res.ok) {
               this.triggerInsufficientShake(btn, res.error ?? 'Not enough!');
               return;
@@ -1467,12 +1531,6 @@ export class ModalManager {
     const curMult = getRebirthMultiplier(rebirths);
     const nextMult = getRebirthMultiplier(rebirths + 1);
     const affordable = this.store.state.cash >= cost;
-    const ownsLegendary =
-      this.store.state.pedestals.some((p) => {
-        const r = RELICS.find((cfg) => cfg.id === p.relicId);
-        return r ? isLegendaryOrHigher(r.rarity) : false;
-      }) ||
-      this.store.state.discoveredRelics.some((k) => k.startsWith('void_diamond:') || k.startsWith('quantum_relic:') || k.startsWith('mythic_egg:'));
 
     this.openPanel(
       'rebirth',
@@ -1494,7 +1552,7 @@ export class ModalManager {
 
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
-        sub.textContent = `Goal: Own a Legendary relic (${ownsLegendary ? 'Done' : 'Missing'}) + ${formatCash(cost)} cash. Rewards: ${nextMult.toFixed(2)}× multiplier, +5 Diamonds, Vault Crown & Secret Bridge!`;
+        sub.textContent = `Rebirth costs ${formatCash(cost)}. Your cash, pads, plot and displayed relics reset. Keep pets, rooms, upgrades and keys. Earn +5 diamonds, the Vault Crown and ${nextMult.toFixed(2)}× relic income.`;
 
         const vaultBtn = document.createElement('button');
         vaultBtn.type = 'button';
@@ -1646,15 +1704,10 @@ export class ModalManager {
         const render = () => {
           body.innerHTML = '';
           const s = this.store.state;
-          const bal = document.createElement('div');
-          bal.className = 'modal-item';
-          bal.innerHTML = `
-            <div>
-              <div class="item-title">Cosmetic Floor Auras</div>
-              <div class="item-meta">Spend coins to change the glow beneath your feet.</div>
-            </div>
-          `;
-          body.appendChild(bal);
+          const intro = document.createElement('p');
+          intro.className = 'feature-intro';
+          intro.textContent = 'Choose a glow for your feet. Auras change your look without affecting speed or stealth.';
+          body.appendChild(intro);
 
           const grid = document.createElement('div');
           grid.className = 'modal-grid';
@@ -1667,7 +1720,7 @@ export class ModalManager {
             const tile = document.createElement('div');
             tile.className = `modal-card-tile has-art ${equipped ? 'is-equipped' : ''}`;
             tile.style.borderColor = aura.cssColor ?? '#a855f7';
-            tile.appendChild(tileArt('art-aura'));
+            tile.appendChild(itemArt(cosmeticSvg(aura)));
 
             const top = document.createElement('div');
             const title = document.createElement('div');
@@ -1689,6 +1742,7 @@ export class ModalManager {
               btn.textContent = 'Equip';
               btn.onclick = () => {
                 this.store.equipCosmetic(aura.id);
+                this.bus.emit('SAVE_REQUESTED', { immediate:true });
                 render();
               };
             } else {
@@ -1739,8 +1793,8 @@ export class ModalManager {
     const isMax = lv >= MAX_SPEED_LEVEL;
     const curDisplay = getDisplayedSpeed(lv);
     const nextDisplay = isMax ? curDisplay : getDisplayedSpeed(lv + 1);
-    const realPct = Math.round((getRealSpeedMultiplier(lv) - 1) * 100);
-    const nextRealPct = isMax ? realPct : Math.round((getRealSpeedMultiplier(lv + 1) - 1) * 100);
+    const realPct = Math.round((getRealSpeedMultiplier(lv) - 1) * 1000)/10;
+    const nextRealPct = isMax ? realPct : Math.round((getRealSpeedMultiplier(lv + 1) - 1) * 1000)/10;
     const cost = getSpeedUpgradeCost(lv);
     const affordable = !isMax && this.store.state.cash >= cost;
 
@@ -1835,7 +1889,7 @@ export class ModalManager {
   ): void {
     this.openPanel(
       'settings',
-      { title: 'Settings', icon: 'art-cog', headerBg: '#1564ca' },
+      { title: 'Settings', icon: 'art-cog', headerBg: '#008975' },
       body => {
         const s = this.store.state.settings;
         const section = (name: string, icon: IconName) => {
@@ -1938,11 +1992,23 @@ export class ModalManager {
       (body) => {
         const s = this.store.state;
         const activeGadget = this.store.getActiveGadget();
+        const trial = this.store.tempBoost.vipTrialRemaining;
         const gadgetLabel = activeGadget
-          ? `Active Gadget: ${GADGETS.find((g) => g.id === activeGadget)?.name ?? activeGadget}`
+          ? `${GADGETS.find((g) => g.id === activeGadget)?.name ?? activeGadget} · ${trial > 0 ? Math.ceil(trial)+'s trial' : 'Equipped'}`
           : 'No Gadget Equipped';
 
         // Stat strip: icon pills for every currency / stat.
+        const equipped = document.createElement('div');
+        equipped.className='bag-loadout';
+        for(const id of [s.cosmetics.shirtId,s.cosmetics.pantsId,s.cosmetics.hatId,s.cosmetics.trailId,s.cosmetics.auraId ?? 'aura_none']){
+          const item=COSMETIC_BY_ID[id];
+          if(!item) continue;
+          const chip=document.createElement('button');
+          chip.type='button';
+          chip.innerHTML=cosmeticSvg(item)+'<span>'+item.name+'</span>';
+          chip.onclick=()=>item.category==='aura'?this.openAuraShopModal():this.openShopModal('cosmetics',item.category);
+          equipped.append(chip);
+        }
         const statsStrip = document.createElement('div');
         statsStrip.className = 'modal-item more-stats';
         const stat = (icon: IconName, value: string, label: string) =>
@@ -1955,7 +2021,7 @@ export class ModalManager {
           ${stat('art-rebirth', `${getRebirthMultiplier(s.rebirths).toFixed(2)}×`, 'Rebirth multiplier')}
           <span class="more-stat more-stat--gadget">${iconHtml(activeGadget ? (GADGET_ART[activeGadget] ?? 'art-dash') : 'art-dash')}<span>${gadgetLabel}</span></span>
         `;
-        body.appendChild(statsStrip);
+        body.append(statsStrip, equipped);
 
         const dailyReady =
           s.dailyChest.lastClaimDay !== new Date().toISOString().slice(0, 10);
@@ -1979,6 +2045,11 @@ export class ModalManager {
         }
 
         const cards: MoreCard[] = [
+          ...(actions.onHeists ? [{
+            id: 'weekly', title:'Heist board', meta:'Weekly goals, secrets & ruby runs',
+            icon:'art-gem' as IconName, art:'ill-inventory' as IconName,
+            accent:'#018a81', btnClass:'sd-btn--cash', run: actions.onHeists,
+          }] : []),
           ...(actions.onOpenHouse
             ? [
                 {
@@ -2022,7 +2093,7 @@ export class ModalManager {
                 {
                   id: 'auras',
                   title: 'Aura Shop',
-                  meta: `${s.coins} Coins · 6 radiant rings`,
+                  meta: `${s.coins} Coins · ${AURA_COSMETICS.length-1} radiant rings`,
                   icon: 'sparkles' as IconName,
                   art: 'ill-aura-shop' as IconName,
                   accent: 'var(--cat-aura)',
@@ -2055,7 +2126,7 @@ export class ModalManager {
           {
             id: 'daily',
             title: 'Daily Chest',
-            meta: `Streak Day ${s.dailyChest.streak}`,
+            meta: dailyReady ? 'Claim today’s reward' : 'Claimed · Day '+s.dailyChest.streak,
             icon: 'gift',
             art: 'ill-daily-chest',
             accent: 'var(--cat-daily)',
@@ -2066,7 +2137,7 @@ export class ModalManager {
           {
             id: 'leaderboard',
             title: 'Leaderboard',
-            meta: 'Vault cash rankings & raids',
+            meta: 'Relic income rankings & raids',
             icon: 'trophy',
             art: 'ill-leaderboard',
             accent: 'var(--cat-leaderboard)',
@@ -2076,7 +2147,7 @@ export class ModalManager {
           {
             id: 'rebirth',
             title: 'Rebirth',
-            meta: `${getRebirthMultiplier(s.rebirths).toFixed(2)}× permanent cash`,
+            meta: `${getRebirthMultiplier(s.rebirths).toFixed(2)}× relic income`,
             icon: 'rebirth',
             art: 'ill-rebirth',
             accent: 'var(--cat-rebirth)',
@@ -2104,6 +2175,7 @@ export class ModalManager {
           cards.push({
             id: 'map',
             title: 'Map',
+            closeFirst: true,
             meta: 'Show or hide the minimap',
             icon: 'more',
             art: 'ill-map',
@@ -2146,6 +2218,12 @@ export class ModalManager {
           const meta = document.createElement('div');
           meta.className = 'modal-tile-meta';
           meta.textContent = item.meta;
+          if (item.id === 'market' && this.blackMarket) {
+            const market = this.blackMarket;
+            this.panelClock = window.setInterval(()=>{
+              meta.textContent = 'Refreshes in '+formatCountdownMmSs(market.getRemainingMs());
+            },1000);
+          }
 
           const run = () => {
             if (item.closeFirst) this.close();

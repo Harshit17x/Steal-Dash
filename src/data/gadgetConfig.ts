@@ -18,7 +18,7 @@ export const GADGETS: readonly GadgetConfig[] = [
     cooldown: 4.0,
     duration: 0.28,
     badgeColor: '#06b6d4',
-    description: 'Burst forward cleanly past sweeping lasers and saws.',
+    description: 'Burst forward for 0.28 seconds in the direction you face.',
   },
   {
     id: 'decoy',

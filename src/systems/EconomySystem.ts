@@ -113,10 +113,8 @@ export class EconomySystem {
   }
 
   activate2xCashBoost(durationSeconds = 180): void {
-    this.store.tempBoost.cashBoostRemaining = Math.max(
-      this.store.tempBoost.cashBoostRemaining,
-      durationSeconds
-    );
+    // A repeat purchase extends the session timer without multiplying the rate again.
+    this.store.tempBoost.cashBoostRemaining += Math.max(0, durationSeconds);
     this.recalculateRate();
     this.store.notify();
   }

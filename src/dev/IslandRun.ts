@@ -23,13 +23,13 @@ export class IslandRun {
     const index = save.sunKeys.length;
     const key = SUN_KEYS[index];
     const phase = heist?.step ?? index;
-    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg'].includes(heist.step)
+    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg', 'crew', 'drop', 'cache'].includes(heist.step)
       ? { ...heist.target, name: heist.step } : null : key;
     if (!goal && this.last === phase) return;
     this.elapsed += dt;
     const dist = (v: Pick<NavPoint, 'x' | 'z'>) => Math.hypot(v.x - p.x, v.z - p.z);
     if (phase !== this.last) {
-      if (index) this.times.push(SUN_KEYS[index - 1]!.name + ' ' + this.elapsed.toFixed(1) + 's');
+      if (index && !heist) this.times.push(SUN_KEYS[index - 1]!.name + ' ' + this.elapsed.toFixed(1) + 's');
       this.last = phase;
       this.path = [];
     }
@@ -85,7 +85,7 @@ export class IslandRun {
     if (this.status) {
       this.status.textContent = [this.input.isTouchMode() ? 'Touch' : 'Keyboard', heist ? save.pedestals.length + ' deposited' : index + '/4', ...this.times,
         waiting ? 'Waiting for the patrol' : heist?.step === 'egg' && hold ? 'At the egg booth' :
-          goal ? '→ ' + goal.name + '  (' + p.x.toFixed(1) + ', ' + p.z.toFixed(1) + ')' : heist ? 'Waiting for egg money' : 'Run complete'].join(' · ');
+          goal ? '→ ' + goal.name + '  (' + p.x.toFixed(1) + ', ' + p.z.toFixed(1) + ')' : heist ? heist.step==='idle'?'Delivery complete':'Waiting for egg money' : 'Run complete'].join(' · ');
     }
   }
 }

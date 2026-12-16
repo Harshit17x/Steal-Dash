@@ -40,7 +40,8 @@ export class GadgetSystem {
   }
 
   activateVipTrial(gadgetId: GadgetId = 'cloak', durationSeconds = 180): void {
-    this.store.tempBoost.vipTrialRemaining = durationSeconds;
+    const remaining = this.store.tempBoost.vipTrialGadget === gadgetId ? this.store.tempBoost.vipTrialRemaining : 0;
+    this.store.tempBoost.vipTrialRemaining = remaining + Math.max(0,durationSeconds);
     this.store.tempBoost.vipTrialGadget = gadgetId;
     this.store.gadgetCooldownRemaining = 0;
     this.store.notify();

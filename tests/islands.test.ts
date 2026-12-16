@@ -11,6 +11,10 @@ import { Interactions } from '../src/advanced/interact/Interactions';
 import { PlayerController } from '../src/entities/PlayerController';
 import { sunKeyHunt } from '../src/world/SunKeyHunt';
 import { RivalPlanner } from '../src/advanced/bots/RivalPlanner';
+import { CACHE_SITES, CREW_SAFE, DROP, HeistBoard, jobs } from '../src/systems/HeistBoard';
+import { heistSites } from '../src/world/HeistSites';
+import { TycoonSystem } from '../src/systems/TycoonSystem';
+import { RELICS } from '../src/data/lootConfig';
 import { SUN_KEYS } from '../src/data/sunKeys';
 import { LobbyBotManager } from '../src/entities/LobbyBotManager';
 import { LOBBY_BOT_PROFILES } from '../src/data/botConfig';
@@ -81,6 +85,90 @@ describe('island layout', () => {
     for (let x = sx; x >= bar.x; x--) {
       for (const offset of [-3, 0, 3]) expect(nav.heightAt(x, sz + offset)).toBe(0);
     }
+  });
+
+  it('keeps the daily stashes and both ends of the ruby run reachable outside the vaults', () => {
+    for (const {x,z,name} of [...CACHE_SITES, CREW_SAFE, DROP]) {
+      reachable(x,z);
+      for (const {shell} of COURSES) {
+        expect(x > shell.minX && x < shell.maxX && z > shell.minZ && z < shell.maxZ, name).toBe(false);
+      }
+    }
+  });
+
+  it.each(['keyboard','touch'])('walks to and opens every rotating chest, then brings a ruby home with %s',mode=>{
+    const bus = new EventBus();
+    const store = new GameStore(bus);
+    for (const {id} of SUN_KEYS) store.collectSunKey(id);
+    const player = new PlayerController(store,bus);
+    player.initVisuals(new Map(),new Map(),new THREE.MeshStandardMaterial(),level.playerSpawn);
+    const input = new InputManager();
+    if (mode==='touch') input.markTouchActive();
+    const interactions = new Interactions();
+    let now = Date.UTC(2026,11,16);
+    const board = new HeistBoard(store,()=>{},()=>now);
+    const visuals = heistSites(new THREE.Group(),board,interactions,player.position,()=>true,()=>board.takeRuby());
+    const run = new IslandRun(nav,input);
+    const p = player.position;
+    const yaw = level.playerSpawnYaw;
+    const dt = 1/60;
+    const travel = () => {
+      const goal = board.target!;
+      for(let tick=0;tick<60/dt && board.target===goal;tick++) {
+        visuals(tick*dt);
+        const snap = input.poll();
+        run.tick(dt,snap,p,yaw,store.state,{target:{...goal,y:0},step:board.carrying?'drop':board.route!});
+        player.update(dt,snap,yaw,level.staticColliders);
+        interactions.update(dt,{ x:p.x, y:p.y, z:p.z, yaw:player.getYaw(), held:!!snap.interactHeld,
+          pressed:snap.interactPressed, blocked:!player.isGrounded() });
+      }
+      expect(board.target,'stuck on route to '+goal.name+' at '+p.toArray()).not.toBe(goal);
+    };
+    for (let day=0;day<3;day++) {
+      board.refresh();
+      board.route='cache';
+      travel();
+      travel();
+      expect(board.sites).toEqual([]);
+      now+=86400000;
+    }
+    board.route='crew';
+    travel();
+    expect(board.carrying).toBe(true);
+    travel();
+    expect(board.carrying).toBe(false);
+    expect(board.state.escapes).toBe(1);
+  });
+
+  it('credits physical home placement, then permits only spare donations for a full vault', () => {
+    const bus = new EventBus();
+    const store = new GameStore(bus);
+    const board = new HeistBoard(store,()=>{});
+    for (const {id} of SUN_KEYS) store.collectSunKey(id);
+    const tycoon = new TycoonSystem(store,bus);
+    const player = new PlayerController(store,bus);
+    const starter = level.pedestals.find(p=>p.slotIndex===0)!;
+    tycoon.init(new Map(),new Map(),[starter],new Map(),new THREE.MeshStandardMaterial());
+    player.position.copy(starter.position);
+    bus.on('LOOT_PLACED',()=>board.deposit());
+    const bar = RELICS[0]!;
+    const loot = {...bar, relicId:bar.id, mutation:'normal' as const, effectiveCashPerSec:bar.baseCashPerSec};
+    store.takeHeld(loot);
+    expect(board.takeRuby()).toBe(false);
+    board.donate();
+    expect(store.heldLoot).toBe(loot);
+    tycoon.update(1/60,player);
+    expect(store.heldLoot).toBeNull();
+    expect(board.state.deposits).toBe(1);
+    const before = store.state.coins;
+    for (let i=1; i<jobs(board.state.week)[0].goal; i++) {
+      store.takeHeld(loot);
+      expect(board.target).toBe(DROP);
+      board.donate();
+      expect(store.heldLoot).toBeNull();
+    }
+    expect(store.state.coins-before).toBe(80);
+    expect(store.state.pedestals[0]?.relicId).toBe(loot.relicId);
   });
 
   it('leaves a walking route to all four Sun Keys', () => {

@@ -461,7 +461,8 @@ export class LootSpawner {
     player: PlayerController,
     onZone3HighLoot?: () => void,
     activeZones?: Record<ZoneId, boolean>,
-    pickupRangeBonus = 0
+    pickupRangeBonus = 0,
+    recoverDrops = true
   ): void {
     this.lastOnZone3HighLoot = onZone3HighLoot;
     this.lastActiveZones = activeZones;
@@ -480,7 +481,7 @@ export class LootSpawner {
         this.droppedRelics.splice(i, 1);
         continue;
       }
-      if (this.store.canCarryMore() && !player.isRespawning() && !player.isStunned()) {
+      if (recoverDrops && this.store.canCarryMore() && !player.isRespawning() && !player.isStunned()) {
         const pickupRadius = 1.45 + pickupRangeBonus * 0.18;
         const dx = player.position.x - d.position.x;
         const dz = player.position.z - d.position.z;

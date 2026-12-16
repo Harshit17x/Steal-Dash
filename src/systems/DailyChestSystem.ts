@@ -5,6 +5,10 @@ import type { GameStore } from '../state/GameStore';
 
 export const DAILY_REWARD_SCHEDULE = [100, 250, 500, 1000, 2000, 4000, 8000] as const;
 
+export function dailyDiamonds(day: number) {
+  return day >= 7 ? 5 : day >= 5 ? 3 : day >= 3 ? 1 : 0;
+}
+
 export function getUtcDayKey(now = Date.now()): string {
   return new Date(now).toISOString().slice(0, 10);
 }
@@ -40,7 +44,7 @@ export function getDailyChestStatus(store: GameStore, now = Date.now()): DailyCh
   const baseReward = DAILY_REWARD_SCHEDULE[tierIdx]!;
   const rewardCash = Math.round(baseReward * getRebirthMultiplier(store.state.rebirths));
 
-  const rewardDiamonds = nextStreak >= 7 ? 5 : nextStreak >= 5 ? 3 : nextStreak >= 3 ? 1 : 0;
+  const rewardDiamonds = dailyDiamonds(nextStreak);
   const grantsDiamondEgg = nextStreak >= 7;
 
   return {

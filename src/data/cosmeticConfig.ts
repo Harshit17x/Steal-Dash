@@ -213,7 +213,7 @@ export const AURA_COSMETICS: readonly CosmeticItemConfig[] = [
     cost: 0,
     coinsCost: 0,
     cssColor: '#94a3b8',
-    description: 'Stealth mode without a floor ring.',
+    description: 'Remove the glow beneath your feet.',
   },
   {
     id: 'aura_emerald',

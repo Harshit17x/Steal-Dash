@@ -41,14 +41,14 @@ export interface VaultEvents {
 }
 
 const COL = {
-  slab: 0x56607a,
-  top: 0xe9edf4,
+  slab: 0x258c95,
+  top: 0xfff6dc,
   trim: 0xff8a1f,
   ledgeLip: 0xffd23f,
   start: 0x2dd4bf,
   cage: 0xf5c542,
   exit: 0x4ade80,
-  beam: 0x39404f,
+  beam: 0xc5633c,
   wall: 0x2b3245,
   wallTrim: 0x46c6ff,
   moving: 0x5b8cff,
@@ -70,8 +70,8 @@ interface VaultTheme {
 }
 const THEMES: Record<1 | 2 | 3, VaultTheme> = {
   1: { wall: 0xf7ddab, plinth: 0xc69250, pilaster: 0xfffaeb, window: 0x0c9767, trim: 0xffb529, cornice: 0xffc54d, roof: 0xd2a56e },
-  2: { wall: 0x34435f, plinth: 0x1f2940, pilaster: 0x677c99, window: 0x27d7ef, trim: 0x25c4ff, cornice: 0x3e5a77, roof: 0x334a64, band: 0xffb61c },
-  3: { wall: 0x773dc5, plinth: 0x3e2063, pilaster: 0x9b66e5, window: 0xfee0ff, trim: 0xffca3d, cornice: 0xffc531, roof: 0x513085 },
+  2: { wall: 0x82ccce, plinth: 0x287486, pilaster: 0xf3ffff, window: 0x076f89, trim: 0xffa444, cornice: 0x22abb8, roof: 0x439aa1, band: 0xffb61c },
+  3: { wall: 0xb69af3, plinth: 0x704cb5, pilaster: 0xffdbfe, window: 0x62319a, trim: 0xffcf46, cornice: 0xffc531, roof: 0x9462da },
 };
 
 interface Mover {
@@ -104,6 +104,7 @@ interface VaultState {
   course: CourseDef;
   group: THREE.Group;
   wallMat: THREE.MeshStandardMaterial;
+  cutaway: THREE.Vector4;
   roof: THREE.Mesh;
   /** Interior meshes (pieces, void): hidden when the camera is far (walls + roof cover them). */
   interior: THREE.Object3D[];
@@ -153,6 +154,14 @@ function pieceGeometry(p: CoursePiece): THREE.BufferGeometry {
   parts.push(coloredBox(p.w, 0.06, t, trim, 0, 0.03, p.d / 2 - t / 2));
   parts.push(coloredBox(t, 0.06, p.d - 2 * t, trim, -p.w / 2 + t / 2, 0.03, 0));
   parts.push(coloredBox(t, 0.06, p.d - 2 * t, trim, p.w / 2 - t / 2, 0.03, 0));
+  // Steel inlays and corner rivets are batched with the platform.
+  if (p.w > 1.45 && p.d > 1.45) {
+    for (const x of [-1,1]) for (const z of [-1,1]) {
+      parts.push(coloredBox(.135,.025,.135,0x83614f,x*(p.w/2-.32),.048,z*(p.d/2-.32)));
+    }
+    for (let x=-p.w/2+1.15;x<p.w/2-.65;x+=1.15)
+      parts.push(coloredBox(.023,.012,p.d-.35,0xd4c0a0,x,.039,0));
+  }
   const g = mergeGeometries(parts, false)!;
   parts.forEach((x) => x.dispose());
   return g;
@@ -171,6 +180,7 @@ export class VaultRuntime {
   readonly group = new THREE.Group();
   /** Static + dynamic vault colliders (dynamic ones are mutated in place). */
   readonly colliders: AABB[] = [];
+  readonly shells = new Map<AABB,string>();
   private vaults: VaultState[] = [];
   private lasers: Laser[] = [];
   private laserMesh: THREE.InstancedMesh | null = null;
@@ -214,6 +224,17 @@ export class VaultRuntime {
         else if (p.kind === 'crumble') crumbles.push({ piece: p, col, index: crumbles.length, state: 'idle', timer: 0, dropY: 0 });
         else {
           const geo = pieceGeometry(p);
+          const next = course.pieces[course.pieces.indexOf(p)+1];
+          if (next && Math.min(p.w,p.d)>1.6 && p.kind!=='cage') {
+            const yaw = Math.atan2(next.x-p.x,next.z-p.z);
+            // Painted chevrons point in the local direction of the next jump.
+            for(const side of [-1,1]) {
+              const stripe=coloredBox(.15,.018,.62,0x155f68,0,0,0);
+              stripe.rotateY(-side*.84).translate(side*.211,.062,.38).rotateY(yaw);
+              stripe.translate(p.x,p.y,p.z);
+              statics.push(stripe);
+            }
+          }
           geo.translate(p.x, p.y, p.z);
           statics.push(geo);
         }
@@ -248,12 +269,28 @@ export class VaultRuntime {
       const roofBox = boxes[boxes.length - 1]!;
       const th = THEMES[course.zone];
       for (const b of boxes) {
-        this.colliders.push({ ...b, enabled: true });
+        const collider = { ...b, enabled: true };
+        this.colliders.push(collider);
+        this.shells.set(collider,course.id);
         if (b === roofBox) continue;
         walls.push(...facadeGeometry(b, course, th));
       }
       walls.push(...openingFrames(course, th));
       const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, transparent: true, opacity: 1 });
+      // Only remove the facade between the lens and runner. The far wall
+      // stays opaque to give the player a stable reference for jumps.
+      const cutaway = new THREE.Vector4();
+      wallMat.onBeforeCompile = shader => {
+        shader.uniforms.cutaway = {value:cutaway};
+        shader.fragmentShader='uniform vec4 cutaway;\n'+shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>', `
+          #include <clipping_planes_fragment>
+          if (cutaway.w > 0.5) {
+            float depth = -(viewMatrix * vec4(cutaway.xyz, 1.0)).z;
+            if (vViewPosition.z < depth - 0.18) discard;
+          }`
+        );
+      };
       const wallMesh = new THREE.Mesh(mergeGeometries(walls, false)!, wallMat);
       walls.forEach((x) => x.dispose());
       wallMesh.name = `v4_course_${course.id}_shell`;
@@ -283,7 +320,7 @@ export class VaultRuntime {
       const s = course.shell;
       const voidMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(s.maxX - s.minX, s.maxZ - s.minZ).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: [0, 0x713832, 0x122c50, 0x39105b][course.zone]!, transparent: true, opacity: 0.86, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: [0, 0xce6239, 0x1b737f, 0x783d97][course.zone]!, transparent: true, opacity: 0.86, depthWrite: false })
       );
       voidMesh.position.set((s.minX + s.maxX) / 2, s.voidY + 0.5, (s.minZ + s.maxZ) / 2);
       voidMesh.name = `v4_course_${course.id}_void`;
@@ -297,7 +334,7 @@ export class VaultRuntime {
       }
 
       this.group.add(g);
-      this.vaults.push({ course, group: g, wallMat, roof, interior: [staticMesh, voidMesh], checkpoint: 0, movers, crumbles, flagIndexByPiece, reached: new Set([0]), fallsSinceCheckpoint: 0, laserTime: 0, laserSpeed: 1 });
+      this.vaults.push({ course, group: g, wallMat, cutaway, roof, interior: [staticMesh, voidMesh], checkpoint: 0, movers, crumbles, flagIndexByPiece, reached: new Set([0]), fallsSinceCheckpoint: 0, laserTime: 0, laserSpeed: 1 });
       this.moverMesh.push(movers.length ? this.instanced(movers.map((m) => m.piece), `v4_course_${course.id}_movers`, mat) : null);
       this.crumbleMesh.push(crumbles.length ? this.instanced(crumbles.map((c) => c.piece), `v4_course_${course.id}_crumbles`, mat) : null);
     }
@@ -488,9 +525,10 @@ export class VaultRuntime {
       const selected = !overview || this.overviewZone === v.course.zone;
       v.group.visible = selected;
       const near = overview || camIn || v === this.inside;
-      const target = near ? 0.28 : 1;
-      v.wallMat.opacity = overview ? 0.12 : v.wallMat.opacity + (target - v.wallMat.opacity) * Math.min(1, dt * 8);
-      v.wallMat.depthWrite = v.wallMat.opacity > 0.95;
+      const cut = !overview && (v === this.inside || camIn);
+      v.cutaway.set(pp.x,pp.y+1.12,pp.z,cut ? 1 : 0);
+      v.wallMat.opacity = overview ? .12 : 1;
+      v.wallMat.depthWrite = !overview;
       v.roof.visible = !near;
       // Interior only matters within sight of the door / cutaway.
       const m = 25;
@@ -590,6 +628,11 @@ function facadeGeometry(b: { minX: number; maxX: number; minY: number; maxY: num
     if (n.alongX) out.push(coloredBox(sa, sh, proud, col, a, y, cz + n.z * off));
     else out.push(coloredBox(proud, sh, sa, col, cx + n.x * off, y, a));
   };
+  // Horizontal courses of masonry wrap the inside face too.
+  for (let y=Math.max(b.minY + 1,1.1); y<b.maxY-.4; y+=1.6) {
+    out.push(coloredBox(w+.012,.048,d+.012,th.plinth,cx,y,cz));
+    if (y<2) out.push(coloredBox(w+.025,.14,d+.025,th.trim,cx,y+.15,cz));
+  }
   const a0 = n.alongX ? b.minX : b.minZ;
   const centreA = n.alongX ? cx : cz;
   const top = b.maxY;

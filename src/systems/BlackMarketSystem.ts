@@ -165,10 +165,13 @@ export class BlackMarketSystem {
       onEggPurchased?: (tier: 'common' | 'rare' | 'mythic') => void;
       onVoucherPurchased?: (relicId: string) => void;
       onBoostPurchased?: () => void;
-    }
+    },
+    rotation?: number
   ): { ok: boolean; error?: string; label?: string } {
     const bm = this.ensureInitialized();
     const slot = bm.slots.find((s) => s.slotIndex === slotIndex);
+    if (rotation !== undefined && rotation !== bm.rotationIndex) return {ok:false,error:'Stock changed. Reopen the market.'};
+    if (slot?.kind === 'cosmetic' && this.store.state.cosmetics.unlockedIds.includes(slot.payloadId)) return {ok:false,error:'Already owned'};
     if (!slot) return { ok: false, error: 'Unavailable' };
     if (bm.purchasedIndices.includes(slotIndex)) return { ok: false, error: 'Already bought' };
 
@@ -182,6 +185,7 @@ export class BlackMarketSystem {
     }
 
     if (slot.kind === 'egg') {
+      this.store.incubate(slot.payloadId as 'rare'|'mythic');
       handlers.onEggPurchased?.(slot.payloadId as 'common' | 'rare' | 'mythic');
     } else if (slot.kind === 'cosmetic') {
       this.store.unlockCosmetic(slot.payloadId);

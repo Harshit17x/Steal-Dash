@@ -38,6 +38,8 @@ export function compassRoleForKind(kind?: string): CompassRoleStyle {
     return { role: 'escape', color: '#ff5a36', label: 'ESCAPE' };
   }
   if (kind === 'key') return { role: 'relic', color: '#ffcc4a', label: 'SUN KEY' };
+  if (kind === 'drop') return { role:'home', color:'#27dc98', label:'RUBY DROP' };
+  if (kind === 'crew' || kind === 'cache') return { role:'relic', color:'#f5adff', label:kind==='crew'?'TWIN VAULT':'CHEST' };
   if (kind === 'gate') return { role: 'buy', color: '#48efff', label: 'GATE' };
   if (kind === 'shop') return { role: 'buy', color: '#48efff', label: 'MARKET' };
   if (kind === 'home') {

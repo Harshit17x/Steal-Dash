@@ -46,6 +46,14 @@ export const ICONS_24 = {
     <path d="M5.4 9.2a7.4 7.4 0 0 1 3.6-3.8" ${hi(1.6)}/>
   `),
 
+  'art-ruby': def(`
+    <path d="M8 2H16L22 8V16L16 22H8L2 16V8Z" fill="#ff486e" ${ol()}/>
+    <path d="M2.9 9 8.4 2.8H16L14 7H9L7 10Z" fill="#ffb6b0"/>
+    <path d="M8 21 10 17H14L17 14 21 8V15.5L15.7 21Z" fill="#aa164e"/>
+    <path d="M9 7H15L17 10V14L14 17H10L7 14V10Z" fill="#fd2455" ${ol(1.2)}/>
+    <path d="m5 6 3-2" ${hi(1.5)}/>
+  `),
+
   /** Diamonds (premium currency). */
   'art-gem': def(`
     <path d="M6.5 3.5h11l4 5.6L12 21.2 2.5 9.1z" fill="#4fd8ff"/>
