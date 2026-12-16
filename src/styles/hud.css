@@ -563,8 +563,8 @@ body.sd-reduce-flashing .hud-screen-flash.is-flashing {
   bottom: max(18px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  min-width: 250px;
-  max-width: 88vw;
+  width: min(310px, 88vw);
+  line-height: 1.2;
   padding: 10px 16px;
   border-radius: var(--radius-m);
   background: rgba(255, 255, 255, 0.96);
@@ -1380,7 +1380,7 @@ body.sd-reduce-flashing .hud-speed-lines {
 .sd-interact {
   position: fixed;
   left: 50%;
-  bottom: 112px;
+  bottom: 130px;
   transform: translateX(-50%);
   z-index: 55;
   display: inline-flex;
@@ -1403,6 +1403,9 @@ body.sd-reduce-flashing .hud-speed-lines {
   transition: transform 90ms ease;
 }
 
+@media (max-width: 768px) and (min-height: 501px) {
+  body:has(.sd-interact:not(.hidden)) .hud-loot-card {bottom:18px}
+}
 .sd-interact.is-holding {
   transform: translateX(-50%) scale(1.05);
 }

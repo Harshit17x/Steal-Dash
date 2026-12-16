@@ -14,7 +14,7 @@ export const CACHE_SITES = [
 export const CREW_SAFE = { name: 'Twin vault', x: -72, z: 23 };
 export const DROP = { name: 'Plaza drop', x: -32, z: 20 };
 export type Job = 'deposits' | 'caches' | 'escapes';
-export type Route = 'crew' | 'cache' | null;
+export type Route = 'crew' | 'cache' | 'builder' | null;
 export interface WeeklyState {
   week: number;
   day: number;
@@ -99,6 +99,7 @@ export class HeistBoard {
     const job = tasks.find(j => j.id === id)!;
     const completed = s[id] < job.goal && ++s[id] === job.goal;
     if (completed) coins += job.reward;
+    if (completed && id === 'deposits' && this.route === 'builder') this.route = null;
     const jackpot = completed && tasks.every(j => s[j.id] >= j.goal);
     if (jackpot) this.store.addDiamonds(10);
     if (coins) this.store.addCoins(coins);

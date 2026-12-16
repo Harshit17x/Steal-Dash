@@ -33,7 +33,10 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     const onOpenRebirth = vi.fn();
     const onOpenSettings = vi.fn();
 
+    let petBonus = 0, surplus = false;
     const hud = new HudController(host, store, bus, {
+      petCarryBonus: () => petBonus,
+      isSurplus: () => surplus,
       onOpenShop,
       onOpenPets,
       onOpenQuests,
@@ -47,6 +50,16 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     hud.setObjectiveOverride({ label: 'Grab a relic in The Lobby', progress: 0.12, text: '0/1' });
     expect(host.querySelector('.hud-objective-chip')?.textContent).toContain('Grab a relic in The Lobby');
     hud.setObjectiveOverride(null);
+
+    const economy = new EconomySystem(store, bus);
+    economy.setPetIncomeBonusProvider(() => 0.08);
+    store.state.pedestals.push({slotIndex:0, relicId:'gold_bar', mutation:'normal'});
+    economy.update(1);
+    expect(host.querySelector('.hud-rate-val')?.textContent).toBe('+$12.96/s');
+    store.removePedestalRelic(0);
+    economy.update(1/60);
+    hud.tickVisual(1/60);
+    expect(host.querySelector('.hud-rate-val')?.textContent).toBe('+$0/s');
 
     // Holding a relic displays speed penalty & income preview
     store.heldLoot = {
@@ -63,6 +76,13 @@ describe('Phase 2 HUD, Modals & World UI', () => {
 
     expect(host.querySelector('.hud-loot-card')?.classList.contains('hidden')).toBe(false);
     expect(host.querySelector('.hud-loot-meta')?.textContent).toContain('−44% speed');
+    petBonus = 0.5;
+    surplus = true;
+    store.carryStack.push({...store.heldLoot, weight:0.12});
+    store.notify();
+    expect(host.querySelector('.hud-loot-meta')?.textContent).toContain('−28% speed');
+    expect(host.querySelector('.hud-loot-hint')?.textContent).toContain('Donate');
+    expect(host.querySelector('.hud-loot-meta')?.textContent).not.toContain('when placed');
     expect(host.querySelector('.hud-warden-vignette')?.classList.contains('hidden')).toBe(false);
     expect(host.querySelector('.hud-warden-alert')?.classList.contains('hidden')).toBe(false);
 

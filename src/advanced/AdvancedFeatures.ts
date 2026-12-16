@@ -62,6 +62,9 @@ export interface AdvancedDeps {
   getBotPositions?: () => readonly THREE.Vector3[];
   /** Current objective for the ground guide arrows (null hides them). Polled ~4×/s. */
   getGuideTarget?: () => GuideTarget | null;
+  /** Invalidate the cached destination immediately when the tracked job or cargo changes. */
+  guideKey?: () => unknown;
+  persistPlayTime?: boolean;
   /** Hazard circles the guide path should avoid. */
   guideAvoid?: AvoidPoint[];
   /** V4 D6: traversal links (parkour courses) layered over the NavGrid. */
@@ -182,7 +185,8 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
   root.add(guide.group);
   let guideTarget: GuideTarget | null = null;
   let guidePoll = 0;
-  const director = new GuideDirector(Number(localStorage.getItem('sd_playtime') ?? 0) || 0, (x, y, z) => new THREE.Vector3(x, y, z));
+  let lastGuideKey: unknown;
+  const director = new GuideDirector(deps.persistPlayTime === false ? 0 : Number(localStorage.getItem('sd_playtime') ?? 0) || 0, (x, y, z) => new THREE.Vector3(x, y, z));
   let playtimeSave = 10;
 
   // --- Relic guards (C1) -------------------------------------------------
@@ -332,7 +336,9 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
     props.update(dt);
     relicToss.update(dt);
     guidePoll -= dt;
-    if (guidePoll <= 0) {
+    const key = deps.guideKey?.();
+    if (guidePoll <= 0 || key !== lastGuideKey) {
+      lastGuideKey = key;
       guidePoll = 0.25;
       guideTarget = deps.getGuideTarget?.() ?? null;
     }
@@ -358,7 +364,7 @@ export function installAdvancedFeatures(deps: AdvancedDeps): AdvancedHandle {
     guide.alpha = director.alpha;
     guide.update(dt, pl.position, directed);
     playtimeSave -= dt;
-    if (playtimeSave <= 0) {
+    if (deps.persistPlayTime !== false && playtimeSave <= 0) {
       playtimeSave = 10;
       try {
         localStorage.setItem('sd_playtime', String(Math.round(director.playTime)));

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { twinPanel } from '../src/ui/HeistPanel';
+import { showBoard, twinPanel } from '../src/ui/HeistPanel';
 import { SUN_KEYS } from '../src/data/sunKeys';
 import { GameStore } from '../src/state/GameStore';
 import { sanitizeSaveData } from '../src/state/SaveManager';
@@ -13,6 +13,47 @@ function unlock(store:GameStore) {
 }
 
 describe('weekly heists', () => {
+  it('keeps the three trackers beside their goals, clears finished routes and still allows ruby replays', () => {
+    const store = new GameStore();
+    unlock(store);
+    const board = new HeistBoard(store, vi.fn(), () => wednesday);
+    const panel = document.createElement('div');
+    const draw = () => {
+      panel.replaceChildren();
+      showBoard(panel, board, route => { board.route = route; }, vi.fn());
+      return Array.from(panel.querySelectorAll('article button')) as HTMLButtonElement[];
+    };
+    const buttons = draw();
+    expect(buttons.map(b => b.ariaLabel)).toEqual(['Track Vault builder','Track Secret stashes','Track Twin vault']);
+    buttons[0]!.click();
+    expect(board.route).toBe('builder');
+    const stop = draw()[0]!;
+    expect(stop.textContent).toBe('Stop');
+    stop.click();
+    expect(board.route).toBeNull();
+    draw()[0]!.click();
+    for (let i = 0; i < jobs(board.state.week)[0].goal; i++) board.deposit();
+    expect(board.route).toBeNull();
+    draw()[0]!.click();
+    expect(board.route).toBe('cache');
+    for (const site of board.sites) board.openCache(site);
+    expect(board.route).toBeNull();
+    for (let i = 0; i < jobs(board.state.week)[2].goal; i++) {
+      draw()[0]!.click();
+      expect(board.target).toBe(CREW_SAFE);
+      board.takeRuby();
+      expect(draw()).toHaveLength(0);
+      expect(panel.textContent).toContain('green Plaza drop');
+      board.deliver();
+    }
+    const replay = draw();
+    expect(replay).toHaveLength(1);
+    expect(panel.textContent).toContain('10 bonus diamonds earned');
+    expect(panel.textContent?.match(/Paid/g)).toHaveLength(3);
+    replay[0]!.click();
+    expect(board.target).toBe(CREW_SAFE);
+  });
+
   it('gates all payouts, pays each job and jackpot once and preserves the save on reload', () => {
     const store = new GameStore();
     const report = vi.fn();

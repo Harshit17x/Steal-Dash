@@ -505,7 +505,7 @@ export class GameEngine {
     if (zone) {
       const bounds = {
         hub: [-57, 59, -14.9, 69], z1: [-114, -44.9, -9, 58],
-        z2: [-111, -34, -61, 1.91], z3: [-35, 59, -81, -12.1],
+        z2: [-111, -34, -61, 1.91], z3: [-35, 59, -81, -11.5],
       } as const;
       const [left, right, north, south] = bounds[zone];
       this.renderer.clippingPlanes = [
@@ -532,8 +532,8 @@ export class GameEngine {
   // Render the actual arena from above without changing the gameplay camera.
   private overview(zone: ZoneLightId): THREE.OrthographicCamera {
     const views = {
-      hub: [5, 23.5, 107, 81], z1: [-82.5, 27, 70, 73],
-      z2: [-71, -31, 85, 72], z3: [8, -51, 96, 84],
+      hub: [1, 26, 122, 81], z1: [-79.5, 24.5, 76, 73],
+      z2: [-72.5, -30, 85, 72], z3: [12, -47, 102, 84],
     } as const;
     const [x, z, width, depth] = views[zone];
     const cam = this.mapCamera;
@@ -570,7 +570,7 @@ export class GameEngine {
   }
 
   setStaticColliders(colliders: readonly AABB[]): void {
-    this.staticColliders = colliders;
+    this.staticColliders = colliders.filter(c => !c.cameraCutaway);
   }
 
   setAutoFollow(enabled: boolean): void {

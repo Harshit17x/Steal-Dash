@@ -24,6 +24,8 @@ export function formatCash(value: number): string {
 }
 
 export interface HudActions {
+  isSurplus?: () => boolean;
+  petCarryBonus?: () => number;
   onOpenShop: () => void;
   onOpenPets: () => void;
   onOpenQuests: () => void;
@@ -63,6 +65,7 @@ export class HudController {
   private cashChip: HTMLDivElement;
   private cashEl: HTMLSpanElement;
   private rateEl: HTMLSpanElement;
+  private displayedRate = -1;
   private subCurrencyEl: HTMLDivElement;
   private coinsValEl: HTMLSpanElement;
   private diamondsValEl: HTMLSpanElement;
@@ -102,6 +105,7 @@ export class HudController {
   private lootRarityEl: HTMLSpanElement;
   private lootNameEl: HTMLSpanElement;
   private lootMetaEl: HTMLDivElement;
+  private lootHint = document.createElement('div');
 
   private gadgetCard: HTMLDivElement;
   private gadgetNameEl: HTMLDivElement;
@@ -331,10 +335,8 @@ export class HudController {
 
     this.lootMetaEl = document.createElement('div');
     this.lootMetaEl.className = 'hud-loot-meta';
-    const lootHint = document.createElement('div');
-    lootHint.className = 'hud-loot-hint';
-    lootHint.append(createIcon('art-pedestal'), document.createTextNode('Carry back to a Base Pedestal!'));
-    this.lootCard.append(lootHead, this.lootMetaEl, lootHint);
+    this.lootHint.className = 'hud-loot-hint';
+    this.lootCard.append(lootHead, this.lootMetaEl, this.lootHint);
 
     // Desktop gadget badge (kept hidden unless gadget equipped & active HUD kept <= 6)
     this.gadgetCard = document.createElement('div');
@@ -547,8 +549,19 @@ export class HudController {
     }
   }
 
+  private renderRate(): void {
+    const rate = this.store.cashPerSec;
+    if (this.displayedRate === rate) return;
+    this.displayedRate = rate;
+    // Small pet boosts can be less than a dollar per second.
+    const amount = rate > 0 && rate < 1000 ? '$' + Number(rate.toFixed(2)) : formatCash(rate);
+    this.rateEl.textContent = '+' + amount + '/s';
+  }
+
   /** Smoothly counts displayed cash upward & animates counter bounce on gain. */
   tickVisual(dt: number): void {
+    // Losing the last relic stops cash notifications after the rate recalculates.
+    this.renderRate();
     const target = this.store.state.cash;
     if (Math.abs(target - this.displayedCash) > 0.5) {
       if (target < this.displayedCash) {
@@ -609,7 +622,7 @@ export class HudController {
     this.lastKnownCash = s.cash;
 
     this.cashEl.textContent = formatCash(this.displayedCash);
-    this.rateEl.textContent = `+${formatCash(this.store.cashPerSec)}/s`;
+    this.renderRate();
     this.coinsValEl.textContent = String(s.coins);
     this.diamondsValEl.textContent = String(s.diamonds);
     this.speedValEl.textContent = String(getDisplayedSpeed(s.speedLevel ?? 0));
@@ -674,10 +687,14 @@ export class HudController {
       this.lootNameEl.textContent = `${mut}${held.name}`;
       this.lootNameEl.style.color = rarityColor;
 
-      const carryUpgrade = getCarryUpgradeFromPads(s.unlockedPads);
-      const carryFactor = Math.max(0.45, 1 - held.weight * (1 - carryUpgrade));
+      const carryUpgrade = Math.min(0.85, getCarryUpgradeFromPads(s.unlockedPads) + (this.actions.petCarryBonus?.() ?? 0));
+      const carryFactor = Math.max(0.45, 1 - this.store.carryWeight() * (1 - carryUpgrade));
       const speedPenaltyPct = Math.round((1 - carryFactor) * 100);
-      this.lootMetaEl.textContent = `+${formatCash(held.effectiveCashPerSec)}/s when placed · −${speedPenaltyPct}% speed`;
+      const donate = this.actions.isSurplus?.() ?? false;
+      const income = donate ? 'No pedestal upgrade' : '+' + formatCash(held.effectiveCashPerSec) + '/s when placed';
+      this.lootMetaEl.textContent = income + ' · −' + speedPenaltyPct + '% speed';
+      this.lootHint.replaceChildren(createIcon(donate ? 'art-gem' : 'art-pedestal'),
+        donate ? 'Donate at the green Plaza drop' : 'Bring this relic to a home pedestal');
     } else {
       this.lootCard.classList.add('hidden');
     }

@@ -1,5 +1,5 @@
 import { CACHE_SITES, jobs, TwinLock, type HeistBoard, type Route } from '../systems/HeistBoard';
-import { createIcon, type IconName } from './icons';
+import { createIcon } from './icons';
 
 function action(label:string, run:()=>void, tone='primary') {
   const b = document.createElement('button');
@@ -18,47 +18,57 @@ export function showBoard(body:HTMLElement, board:HeistBoard, track:(route:Route
   const intro=document.createElement('div');
   intro.className='week-intro';
   const monday=new Date((s.week*7+4)*86400000).toUTCString().slice(0,11);
-  intro.innerHTML='<div><strong>Weekly heists · '+done+'/3</strong><p>All three earn 10 bonus diamonds. Rewards arrive automatically.</p><small>Resets '+monday+' at 00:00 UTC</small></div>';
+  const bonus = done === tasks.length ? '10 bonus diamonds earned!' : 'Finish all three for 10 bonus diamonds.';
+  intro.innerHTML='<div><strong>Weekly heists · '+done+'/'+tasks.length+'</strong><p>'+bonus+'</p><small>Resets '+monday+' at 00:00 UTC</small></div>';
   intro.prepend(createIcon('ill-vault-shop'));
   body.append(intro);
-  const row=(icon:IconName,title:string,desc:string)=>{
-    const article=document.createElement('article');
-    const text=document.createElement('div');
-    text.innerHTML='<strong>'+title+'</strong><p>'+desc+'</p>';
-    article.append(createIcon(icon), text);
-    body.append(article);
-    return {article,text};
-  };
+  const first = board.sites[0];
+  const cache = first === undefined ? undefined : CACHE_SITES[first];
+  const routes = {
+    deposits: { icon:'art-cash', route:'builder' },
+    caches: { icon:'ill-daily-chest', route:'cache' },
+    escapes: { icon:'art-ruby', route:'crew' },
+  } as const;
   for (const task of tasks) {
-    const progress=Math.min(s[task.id],task.goal);
-    const reward=progress===task.goal?'Paid':'+'+task.reward+' coins';
-    const {article,text}=row(({deposits:'art-cash',caches:'art-coin',escapes:'art-ruby'} as const)[task.id],
-      task.title+' · '+progress+'/'+task.goal,task.text);
-    const meter=document.createElement('progress');
-    meter.max=task.goal;
-    meter.value=progress;
-    meter.ariaLabel=task.title;
-    text.append(meter);
-    const flag=document.createElement('b');
-    flag.textContent=reward;
-    article.append(flag);
-  }
-  const title=document.createElement('h3');
-  title.textContent='Choose a run';
-  body.append(title);
-  const first=board.sites[0];
-  const cache=first===undefined?undefined:CACHE_SITES[first];
-  const secret=row('ill-daily-chest','Daily secrets · '+(2-board.sites.length)+'/2',
-    cache?cache.hint+'. Each chest pays 20 coins.':'Both found! Two new locations at 00:00 UTC.');
-  const crew=row('ill-vault-house',board.carrying?'Bring the ruby home':'Twin Vault · Gold Bank',
-    board.carrying?'Follow the green trail to the drop and hold Use.':'Match three signals from your lookout, then bring the ruby home for 35 coins.');
-  const routeButton=(parent:HTMLElement,route:Route)=>{
-    const active=board.route===route;
-    parent.append(action(active?'Stop':'Track',()=>track(active?null:route),active?'muted':'cash'));
-  };
-  if(!board.carrying) {
-    if(cache) routeButton(secret.article,'cache');
-    routeButton(crew.article,'crew');
+    const {icon, route} = routes[task.id];
+    const progress = Math.min(s[task.id], task.goal);
+    const paid = progress === task.goal;
+    const article = document.createElement('article');
+    const text = document.createElement('div');
+    const heading = document.createElement('strong');
+    heading.textContent = task.title+' · '+progress+'/'+task.goal;
+    const hint = document.createElement('p');
+    if (route === 'cache') {
+      hint.textContent = cache
+        ? cache.hint+'. Each chest pays 20 coins.'
+        : 'Both found today. Two new locations at 00:00 UTC.';
+    } else if (route === 'crew') {
+      hint.textContent = board.carrying
+        ? 'Hold Use at the green Plaza drop to deliver the ruby.'
+        : 'Match three signals at Gold Bank. Bring the ruby home for 35 coins per run.';
+    } else {
+      hint.textContent = task.text;
+    }
+    const meter = document.createElement('progress');
+    meter.max = task.goal;
+    meter.value = progress;
+    meter.ariaLabel = task.title;
+    text.append(heading, hint, meter);
+
+    const actions = document.createElement('div');
+    actions.className = 'job-actions';
+    const reward = document.createElement('b');
+    reward.textContent = paid ? 'Paid' : '+'+task.reward+' coins';
+    actions.append(reward);
+    const available = route === 'crew' || (route === 'cache' ? !!cache : !paid);
+    if (!board.carrying && available) {
+      const active = board.route === route;
+      const button = action(active?'Stop':'Track', () => track(active?null:route), active?'muted':'cash');
+      button.ariaLabel = button.textContent+' '+task.title;
+      actions.append(button);
+    }
+    article.append(createIcon(icon), text, actions);
+    body.append(article);
   }
   body.append(action('Sun Keys · 4/4',journal));
 }

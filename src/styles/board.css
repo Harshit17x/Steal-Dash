@@ -17,6 +17,23 @@
 .hud-goal-line.is-long .hud-goal-fill {background:#914ccc}
 .hud-vault-tooltip,.egg-pet-rarity {background:#fff8dd; color:#583411}
 .in-vault .hud-goal-stack,.in-vault .hud-vault-bar {display:none}
+.hud-objective-pct {flex:none;white-space:nowrap}
+@media (max-height:500px), (max-width:520px) {
+  .hud-objective-label {white-space:normal}
+}
+@media (max-height:500px) and (min-width:521px) {
+  /* Leave the middle of the course open so players can see the next landing. */
+  .in-vault .hud-bottom-left,.in-vault .hud-night-chip {display:none}
+  .in-vault .hud-left-rail {left:max(10px,env(safe-area-inset-left))}
+  .in-vault .hud-top-left {top:calc(max(8px,env(safe-area-inset-top)) + 56px);width:auto}
+  .in-vault .route-tools button:first-child span {display:none}
+  .in-vault .hud-objective-wrap {
+    top:max(8px,env(safe-area-inset-top));margin:0;
+    left:calc(max(10px,env(safe-area-inset-left)) + 112px);
+    right:calc(max(10px,env(safe-area-inset-right)) + 112px);
+  }
+  .in-vault .hud-objective-chip {padding:5px 10px;width:min(285px,100%)}
+}
 .daily-days-grid {grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px}
 .daily-day-card {font:600 14px/1.45 var(--font-body);color:#392c3f}
 .daily-day-card span {display:flex;align-items:center;justify-content:center;gap:5px}
@@ -44,7 +61,10 @@
 .jobs article>svg {width:34px;height:34px;flex:none}
 .jobs article p {margin:3px 0;color:#5e5269;font-size:14px}
 .jobs article b {color:#13714b;font-size:14px}
-.jobs article progress {width:100%;height:10px;accent-color:#0d986d}
+.jobs article progress {display:block;width:100%;height:10px;margin-top:6px;accent-color:#0d986d}
+.jobs article .job-actions {flex:0 0 82px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.jobs .job-actions .sd-btn {width:100%;min-height:44px;padding:4px}
+.jobs article:has(.sd-btn--muted) {background:#f1faf6;border-color:#63cfa2}
 .week-intro {background:linear-gradient(127deg,#fff4ba,#ffe6d9);margin-bottom:12px}
 .week-intro svg {width:70px;height:70px;flex:none}
 .week-intro strong {font-size:24px}
@@ -60,6 +80,8 @@
  .jobs article {padding:9px;gap:6px}
  .jobs strong {font-size:17px}
  .jobs article>svg {width:25px}
+ .jobs article .job-actions {flex-basis:74px}
+ .week-intro svg {width:50px;height:50px}
  .jobs .sd-btn {padding-left:6px;padding-right:6px}
  .lock-controls .sd-btn {padding:4px 0}
  .shop-wallet span {padding:2px 5px}

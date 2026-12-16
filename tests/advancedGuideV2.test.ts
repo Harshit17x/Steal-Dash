@@ -21,6 +21,23 @@ function step(d: GuideDirector, secs: number, over: Partial<Parameters<GuideDire
 }
 
 describe('Guide v2 (C8)', () => {
+  it.each(['donate','drop','home'])('keeps the %s hand-in during pursuit and steers around the chaser', kind => {
+    const d = new GuideDirector(0, vec);
+    const base = { position: vec(-32, 0, 20), kind, pinned: true };
+    const out = step(d, 0.2, { base, chaser: { x: 11, z: 1 } })!;
+    expect(d.mode).toBe('chased');
+    expect(out.position).toBe(base.position);
+    expect(out.kind).toBe(kind);
+    expect(out.avoid?.[0]).toMatchObject({ x: 11, z: 1 });
+  });
+  it('keeps automatic guide hints separate from the player locator countdown', () => {
+    const d = new GuideDirector(EXPERT_AFTER_SEC + 1, vec);
+    step(d, 0.2);
+    expect(d.alpha).toBe(1);
+    expect(d.locatorRemaining).toBe(0);
+    step(d, 0.2, {locator:true});
+    expect(d.locatorRemaining).toBe(4);
+  });
   it('chased mode points to the nearest safe point in red-orange and avoids the chaser', () => {
     const d = new GuideDirector(0, vec);
     const out = step(d, 0.2, { chaser: { x: 12, z: 0 } })!;

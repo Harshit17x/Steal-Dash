@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cameraCutaway } from './islands/Scenery';
 import { BEAM_COLOR, laserBatch } from './LaserVisuals';
 import { capsuleIntersectsAABB, type AABB, type CapsuleCollider } from '../core/Physics';
 import type { GameStore } from '../state/GameStore';
@@ -111,6 +112,7 @@ export class HazardManager {
     this.sawTrackMesh = null;
     this.spotlightMesh = null;
     this.crumbleMesh = null;
+    if (this.platformMesh?.material instanceof THREE.Material) this.platformMesh.material.dispose();
     this.platformMesh = null;
     this.launchRingMesh = null;
 
@@ -263,12 +265,17 @@ export class HazardManager {
 
     if (platforms.length > 0) {
       this.platformBaseSize.copy(platforms[0]!.size);
-      this.platformMesh = new THREE.InstancedMesh(platforms[0]!.geometry, paletteMaterial, platforms.length);
+      // Use the same cutaway as the catwalk without changing the shared character palette.
+      const deckMaterial = paletteMaterial.clone();
+      cameraCutaway(deckMaterial);
+      this.platformMesh = new THREE.InstancedMesh(platforms[0]!.geometry, deckMaterial, platforms.length);
+      this.platformMesh.frustumCulled = false;
       this.platformMesh.castShadow = true;
       this.platformMesh.receiveShadow = true;
       this.group.add(this.platformMesh);
       platforms.forEach((desc, idx) => {
         const collider: AABB = {
+          cameraCutaway: true,
           minX: desc.basePosition.x - desc.size.x * 0.5,
           minY: desc.basePosition.y - desc.size.y * 0.5,
           minZ: desc.basePosition.z - desc.size.z * 0.5,

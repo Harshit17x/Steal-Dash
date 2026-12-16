@@ -85,7 +85,12 @@ interaction until the game awards it. At the Deep Vault bridge they wait for the
 Warden to move east. Capture sends them back to the plaza with their keys intact.
 The strip above each view reports the pickups and simulation time.
 
-Use `/?islandRun=heist` for the first relic and pedestal tutorial. Once the vault
+Use `/tests/runs.html?journey` for the tutorial, all four keys and the weekly
+board in both layouts. Choose Track on a weekly job to walk its route. Match
+the three Twin Vault signals yourself and check the counters above each view.
+These runs also skip the saved playtime used for automatic guide hints.
+
+Use `/tests/runs.html?heist` for a side-by-side check of the first relic and pedestal tutorial. Once the vault
 earns enough cash, the player walks to the Vault Egg booth. Select Hatch to test
 the reveal and take over movement. Use `/tests/phone.html` to compare portrait
 and landscape controls. These development runs bypass local and cloud game

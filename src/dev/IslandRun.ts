@@ -23,13 +23,13 @@ export class IslandRun {
     const index = save.sunKeys.length;
     const key = SUN_KEYS[index];
     const phase = heist?.step ?? index;
-    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg', 'crew', 'drop', 'cache'].includes(heist.step)
+    const goal = heist ? heist.target && ['grab_gold_bar', 'return_home', 'buy_pad_2', 'egg', 'crew', 'drop', 'cache', 'donate', 'relic', 'home'].includes(heist.step)
       ? { ...heist.target, name: heist.step } : null : key;
     if (!goal && this.last === phase) return;
     this.elapsed += dt;
     const dist = (v: Pick<NavPoint, 'x' | 'z'>) => Math.hypot(v.x - p.x, v.z - p.z);
     if (phase !== this.last) {
-      if (index && !heist) this.times.push(SUN_KEYS[index - 1]!.name + ' ' + this.elapsed.toFixed(1) + 's');
+      if (index && (this.last === index - 1)) this.times.push(SUN_KEYS[index - 1]!.name + ' ' + this.elapsed.toFixed(1) + 's');
       this.last = phase;
       this.path = [];
     }
@@ -48,7 +48,7 @@ export class IslandRun {
     }
     while (this.path.length > 1 && dist(this.path[0]!) < 0.56) this.path.shift();
     const next = this.path[0];
-    const waiting = key?.id === 'z3' && this.warden && patrolCrossing(p, this.warden);
+    const waiting = !heist && key?.id === 'z3' && this.warden && patrolCrossing(p, this.warden);
     const hold = !!goal && dist(goal) < (heist ? 0.9 : 1.25);
     let x = 0, z = 0;
     if (waiting) {
@@ -83,9 +83,9 @@ export class IslandRun {
     }
     this.held = hold;
     if (this.status) {
-      this.status.textContent = [this.input.isTouchMode() ? 'Touch' : 'Keyboard', heist ? save.pedestals.length + ' deposited' : index + '/4', ...this.times,
+      this.status.textContent = [this.input.isTouchMode() ? 'Touch' : 'Keyboard', index===4 ? '4/4 · Builds '+save.weekly.deposits+' · Chests '+save.weekly.caches+' · Rubies '+save.weekly.escapes+' · Diamonds '+save.diamonds : heist ? save.pedestals.length + ' deposited' : index + '/4', ...this.times,
         waiting ? 'Waiting for the patrol' : heist?.step === 'egg' && hold ? 'At the egg booth' :
-          goal ? '→ ' + goal.name + '  (' + p.x.toFixed(1) + ', ' + p.z.toFixed(1) + ')' : heist ? heist.step==='idle'?'Delivery complete':'Waiting for egg money' : 'Run complete'].join(' · ');
+          goal ? '→ ' + goal.name + '  (' + p.x.toFixed(1) + ', ' + p.z.toFixed(1) + ')' : heist ? heist.step==='idle'?'Ready':heist.step==='laser_hall_hint'?'Laser Hall hint':'Waiting for egg money' : 'Run complete'].join(' · ');
     }
   }
 }

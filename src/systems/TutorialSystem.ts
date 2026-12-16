@@ -16,7 +16,7 @@ export interface TutorialTargetProvider {
   getGoldBarPosition: () => THREE.Vector3 | null;
   getPedestal1Position: () => THREE.Vector3 | null;
   getPad2Position: () => THREE.Vector3 | null;
-  getLaserHallEntrancePosition: () => THREE.Vector3;
+  getUpgradePosition: (id: string) => THREE.Vector3 | null;
 }
 
 export interface TutorialObjectiveDisplay {
@@ -144,22 +144,25 @@ export class TutorialSystem {
     }
     if (this.step === 'return_home') {
       return {
-        label: 'Bring the gold bar home',
+        label: 'Bring the relic home',
         progress: 0.45,
         text: 'Pedestal 1',
       };
     }
     if (this.step === 'buy_pad_2') {
       const cost = TYCOON_PAD_BY_ID['pad_ped2']?.cost ?? 180;
+      const remaining = cost - this.store.state.cash;
+      const seconds = this.store.cashPerSec > 0 ? Math.ceil(remaining / this.store.cashPerSec) : 0;
       return {
-        label: 'Stand on the Pedestal #2 pad',
+        label: seconds > 0 ? 'Pedestal #2 ready in ' + seconds + 's' : 'Stand on the Pedestal #2 pad',
         progress: Math.max(0, Math.min(1, this.store.state.cash / cost)),
         text: `$${Math.min(cost, Math.floor(this.store.state.cash))}/$${cost}`,
       };
     }
     // V3 balance: Zone 2 is gated (data/zoneAccessConfig) — point at the goal, not a locked door.
     return {
-      label: 'Buy Pedestal #4 for Laser Hall loot',
+      label: this.store.state.unlockedPads.includes('pad_ped4') ? 'Laser Hall loot unlocked' :
+        this.store.state.unlockedPads.includes('pad_ped3') ? 'Buy Pedestal #4 for Laser Hall' : 'Buy #3, then #4 for Laser Hall',
       progress: 0.9,
       text: 'ZONE 2',
     };
@@ -172,6 +175,8 @@ export class TutorialSystem {
     }
 
     this.elapsed += dt;
+    // Hazards can remove the carried relic without emitting PLAYER_CAUGHT.
+    if (this.step === 'return_home' && !this.store.heldLoot) this.setStep('grab_gold_bar');
 
     if (this.step === 'swoop') {
       this.swoopTimer -= dt;
@@ -244,7 +249,8 @@ export class TutorialSystem {
       case 'buy_pad_2':
         return this.targets.getPad2Position();
       case 'laser_hall_hint':
-        return this.targets.getLaserHallEntrancePosition();
+        if (this.store.state.unlockedPads.includes('pad_ped4')) return null;
+        return this.targets.getUpgradePosition(this.store.state.unlockedPads.includes('pad_ped3') ? 'pad_ped4' : 'pad_ped3');
       default:
         return null;
     }

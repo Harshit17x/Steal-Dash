@@ -273,7 +273,7 @@ export class LootSpawner {
   }
 
   forceTutorialGoldBar(): THREE.Vector3 | null {
-    const slot = this.slots.find((s) => s.zone === 1);
+    const slot = this.slots.find((s) => s.zone === 1 && !s.vault);
     const goldBar = RELIC_BY_ID['gold_bar'];
     if (!slot || !goldBar) return null;
     slot.relic = goldBar;

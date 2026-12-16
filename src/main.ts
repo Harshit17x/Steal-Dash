@@ -12,7 +12,7 @@ import './styles/mobile.css';
 import * as THREE from 'three';
 import { injectIconSprite, createIcon } from './ui/icons';
 import { keyAvoid, patrolCrossing, SUN_KEYS, type KeyId } from './data/sunKeys';
-import { DROP, HeistBoard } from './systems/HeistBoard';
+import { DROP, HeistBoard, jobs } from './systems/HeistBoard';
 import { heistSites } from './world/HeistSites';
 import { sunKeyHunt } from './world/SunKeyHunt';
 import './styles/islandUI.css';
@@ -105,7 +105,7 @@ async function bootstrap(): Promise<void> {
     loadingStatus.textContent = message;
   };
   const mode = import.meta.env.DEV ? new URLSearchParams(location.search).get('islandRun') : null;
-  const qa = mode === 'mobile' || mode === 'desktop' || mode === 'heist' || mode === 'crew' || mode === 'parkour' ? mode : null;
+  const qa = mode === 'mobile' || mode === 'desktop' || mode === 'heist' || mode === 'journey' || mode === 'crew' || mode === 'parkour' ? mode : null;
   const levelLoader = new LevelLoader();
   const levelReady = levelLoader.loadAll(pct =>
     progress(pct * 0.88, pct < 70 ? 'Building the islands…' : 'Placing the relics…'));
@@ -418,7 +418,7 @@ async function bootstrap(): Promise<void> {
     getGoldBarPosition: () => lootSpawner.getTutorialTargetPosition(),
     getPedestal1Position: () => tycoonSystem.getPedestalPosition(0),
     getPad2Position: () => tycoonSystem.getPadPosition('pad_ped2'),
-    getLaserHallEntrancePosition: () => new THREE.Vector3(-78, 1.0, -16),
+    getUpgradePosition: id => tycoonSystem.getPadPosition(id),
   });
 
   const activeZones: Record<ZoneId, boolean> = {
@@ -616,6 +616,8 @@ async function bootstrap(): Promise<void> {
     });
 
   const hud = new HudController(hudRoot, store, bus, {
+    isSurplus: () => board.surplus,
+    petCarryBonus: () => petFollower.getCarryBonus(),
     onOpenShop: () => modalManager.openShopModal('gadgets'),
     onOpenPets: () => modalManager.openPetIndexModal(),
     onOpenQuests: () => modalManager.openQuestsModal(),
@@ -696,7 +698,11 @@ async function bootstrap(): Promise<void> {
   const renderRoute = () => {
     const key = SUN_KEYS.find(k => k.id === trackedKey);
     const label = board.unlocked ? 'Weekly heists' : (key ? key.name : 'Sun Keys') + '  ' + store.state.sunKeys.length + '/4';
-    if (huntText.textContent !== label) huntText.textContent = label;
+    if (huntText.textContent !== label) {
+      huntText.textContent = label;
+      huntButton.ariaLabel = label;
+      huntButton.title = label;
+    }
   };
   renderRoute();
   store.subscribe(renderRoute);
@@ -713,7 +719,7 @@ async function bootstrap(): Promise<void> {
     trackedKey = null;
     pinnedPad = null;
     if (route) notifier.notify({key:'job',priority:1,icon:'art-gem',variant:'gold',
-      text:store.heldLoot?'Deposit your relic first.':route==='cache'?'Follow the purple trail to the chest.':'Follow the purple trail to Gold Bank.'});
+      text:store.heldLoot?'Deposit your relic first.':route==='builder'?'Follow the gold trail to a relic.':route==='cache'?'Follow the purple trail to the chest.':'Follow the purple trail to Gold Bank.'});
   },showJournal);
   huntButton.onclick = () => board.unlocked ? showHeists() : showJournal();
   const openGoalTarget = (g: Goal) => {
@@ -776,7 +782,8 @@ async function bootstrap(): Promise<void> {
   bus.on('QUEST_UPDATED', ({ claimableCount }) => {
     hud.setQuestDot(claimableCount > 0);
   });
-  bus.on('TUTORIAL_STEP_CHANGED', () => {
+  bus.on('TUTORIAL_STEP_CHANGED', ({step}) => {
+    if (step === 'grab_gold_bar') lootSpawner.forceTutorialGoldBar();
     hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
     syncV4HudProgress();
   });
@@ -915,18 +922,18 @@ async function bootstrap(): Promise<void> {
     const destination=board.target;
     if (destination) return {
       position:guideTargetPos.set(destination.x,0.08,destination.z), pinned:true,
-      kind:destination===DROP?'drop':board.route!, color:destination===DROP?0x17ce86:0xbc52ff,
+      kind:destination===DROP?(board.carrying?'drop':'donate'):board.route!, color:destination===DROP?0x17ce86:0xbc52ff,
       avoid: destination.z < -50 ? keyAvoid('z3') : undefined,
     };
     if (trackedKey && !store.heldLoot) {
       const key = SUN_KEYS.find(k => k.id === trackedKey);
       if (key) return { position: guideTargetPos.set(key.x, 0.08, key.z), color: 0xffc837, kind: 'key', pinned: true, avoid: keyAvoid(key.id) };
     }
-    if (tutorialSystem.isActive()) {
+    if (tutorialSystem.isActive() && board.route !== 'builder') {
       const t = tutorialSystem.getActiveTarget();
       const step = tutorialSystem.getStep();
       const kind = step === 'return_home' ? 'home' : step === 'buy_pad_2' ? 'buy' :
-        step === 'laser_hall_hint' ? 'gate' : 'tutorial';
+        step === 'laser_hall_hint' ? 'buy' : 'tutorial';
       const color = kind === 'home' ? 0x3ddc84 : kind === 'buy' ? 0x36e3ff : 0xffd34d;
       return t ? { position: guideTargetPos.copy(t), color, kind, pinned: kind !== 'tutorial' } : null;
     }
@@ -946,7 +953,20 @@ async function bootstrap(): Promise<void> {
           best = p;
         }
       }
-      return best ? { position: guideTargetPos.copy(best), color: 0x3ddc84, kind: 'home' } : null;
+      return best ? { position: guideTargetPos.copy(best), color: 0x3ddc84, kind: 'home', pinned:board.route==='builder' } : null;
+    }
+    if (board.route === 'builder') {
+      // The weekly run is for street loot. Keep its route out of optional parkour cages.
+      let nearest = Infinity;
+      for (const slot of guideSlots) {
+        if (slot.vaultId || !slot.active || !slot.relic || !zoneOpen(slot.zone)) continue;
+        const d = player.position.distanceToSquared(slot.position);
+        if (d < nearest) {
+          nearest = d;
+          guideTargetPos.copy(slot.position);
+        }
+      }
+      return Number.isFinite(nearest) ? {position:guideTargetPos, kind:'relic', color:0xffcc25, pinned:true} : null;
     }
     if (pinnedPad) {
       const pad = tycoonSystem.getPadPosition(pinnedPad);
@@ -1009,12 +1029,12 @@ async function bootstrap(): Promise<void> {
     ()=>!store.heldLoot,()=>modalManager.openTwinVault(()=>{
       if(!board.takeRuby()) return;
       advanced.guards?.onSteal(1,player.position.x,player.position.z);
-      notifier.notify({key:'ruby',priority:0,icon:'art-ruby',variant:'gold',text:'Run home! Hold Use on the green drop.'});
+      notifier.notify({key:'ruby',priority:0,icon:'art-ruby',variant:'gold',text:'Green Plaza drop · Hold F or Use.'});
     }));
   const animateKeys = sunKeyHunt(store, interactions, assets.level.arenaGroup, (name, reward, point) => {
     if (trackedKey && store.state.sunKeys.includes(trackedKey)) trackedKey = null;
     renderRoute();
-    if (board.unlocked) notifier.notify({ key:'board_unlock',priority:1,variant:'success',icon:'art-gem',text:'Heist board unlocked! Open Heists for weekly goals.' });
+    if (board.unlocked) notifier.notify({ key:'board_unlock',priority:1,variant:'success',icon:'art-gem',text:'All four keys found! Open Weekly heists.' });
     notifier.notify({ key: 'sun_key', priority: 1, icon: 'sun-key', variant: 'gold', text: name + ' · ' + reward });
     bus.emit('PARTICLE_BURST', { color: 0xffc337, count: 26, position: point });
     audio.playPadBuy();
@@ -1183,6 +1203,8 @@ async function bootstrap(): Promise<void> {
     getPlayer: () => player,
     getBotPositions: () => lobbyBots.getBotLabels().map((b) => b.position),
     getGuideTarget: pickGuideTarget,
+    guideKey: () => board.target ?? store.heldLoot ?? board.route ?? trackedKey ?? tutorialSystem.getStep(),
+    persistPlayTime: !qa,
     guideAvoid: buildHazardAvoidPoints(assets.level),
     getHeatAlertness: () => heatAlertness,
     guideRoute: (from, to, grid) => {
@@ -1268,7 +1290,6 @@ async function bootstrap(): Promise<void> {
   }
   engine.setCameraTarget(player.position.x, player.position.y, player.position.z, true);
   if (tutorialSystem.isActive()) {
-    lootSpawner.forceTutorialGoldBar();
     tutorialSystem.skipSwoop();
   }
   engine.precompile();
@@ -1300,7 +1321,7 @@ async function bootstrap(): Promise<void> {
     }
     run = new IslandRun(advanced.nav, input, status, wardenAI.position);
     if (qa === 'crew') board.route='crew';
-    else if (qa !== 'heist') trackedKey = 'hub';
+    else if (qa !== 'heist' && qa !== 'journey') trackedKey = 'hub';
     renderRoute();
   }
   const replay = run;
@@ -1310,11 +1331,16 @@ async function bootstrap(): Promise<void> {
         const visitEgg = qa === 'heist' && !tutorialSystem.isActive() && store.state.cash >= EGG_TIERS.common.cost;
         const target = visitEgg ? assets.level.hubInteractables.find(n => n.id === 'egg_common')?.position ?? null :
           qa === 'heist' ? tutorialSystem.getActiveTarget() : null;
-        if (qa !== 'heist' && qa !== 'crew') {
+        const intro = qa === 'journey' && tutorialSystem.isActive();
+        const weekly = qa === 'journey' && !intro && board.unlocked;
+        if (qa !== 'heist' && qa !== 'crew' && !intro && !weekly) {
           trackedKey = SUN_KEYS[store.state.sunKeys.length]?.id ?? null;
           renderRoute();
         }
+        const tracked = weekly && (board.target || board.route === 'builder') ? pickGuideTarget() : null;
         replay.tick(dt, snap, player.position, engine.getCameraYaw(), store.state,
+          intro ? { target:tutorialSystem.getActiveTarget(), step:tutorialSystem.getStep() } :
+          weekly ? { target: tracked?.position ?? null, step:tracked?.kind ?? 'idle' } :
           qa === 'crew' ? { target:board.target ? {...board.target,y:0}:null, step:board.carrying?'drop':board.route ?? 'idle' } :
           qa === 'heist' ? { target, step: visitEgg ? 'egg' : tutorialSystem.getStep() } : undefined);
       }
@@ -1461,7 +1487,7 @@ async function bootstrap(): Promise<void> {
       tycoonSystem.update(dt, player);
       economySystem.update(dt);
       tutorialSystem.update(dt, player.position);
-      if ((trackedKey || board.target) && !store.heldLoot) tutorialSystem.group.visible = false;
+      if (board.route === 'builder' || ((trackedKey || board.target) && !store.heldLoot)) tutorialSystem.group.visible = false;
 
       // C6: single focused interactable (relics + hub kiosks), hold-to-steal.
       const ist = interactions.update(dt, {
@@ -1476,7 +1502,7 @@ async function bootstrap(): Promise<void> {
       nearestInteractable = ist.focusId ? hubById.get(ist.focusId) ?? null : null;
       interactPrompt.update(ist, input.isTouchMode());
       hud.setContextPrompt(null);
-      if (ist.focusId) {
+      if (ist.focusId && !ist.locked) {
         const isRelic = ist.focusId.startsWith('relic_');
         const pct = ist.progress > 0 ? ` ${Math.round(ist.progress * 100)}%` : '';
         mobileControls.setInteractVisible(true, isRelic ? `STEAL${pct}` : 'USE', ist.progress);
@@ -1523,15 +1549,28 @@ async function bootstrap(): Promise<void> {
       const activeRaid = lobbyBots.getActiveRaidTarget();
       const jobTarget=board.target;
       const course=vaults.currentCourse();
-      if (course) {
+      const action = interactions.state;
+      if (input.isTouchMode() && action.focusId && !action.completedId) {
+        // The touch layout has no desktop F prompt. Name the target and explain locked loot.
+        const button = action.focusId.startsWith('relic_') ? 'Steal' : 'Use';
+        hud.setObjectiveOverride({
+          label: action.label.replace(/^Locked · |^Steal · /, ''),
+          text: action.locked ? 'Locked' : (action.holdTime ? 'Hold ' : 'Tap ') + button,
+          progress: action.progress,
+        });
+      } else if (course) {
         const piece=pieceIndexAt(course,focus.x,focus.y,focus.z);
         const here=course.pieces[piece]!;
-        const tip = here.kind==='cage' ? (store.heldLoot?'Head to the exit':'Hold Use at the cage') :
+        const tip = here.kind==='cage' ? (store.heldLoot?'Head to the exit':input.isTouchMode()?'Hold Steal at the cage':'Hold F at the cage') :
           here.kind==='exit' ? 'Leave the vault' : course.pieces[piece+1]?.kind==='ledge'?'Hold jump to climb':'Jump near the edge';
         hud.setObjectiveOverride({label:tip, progress:piece/(course.pieces.length-1),text:(piece+1)+'/'+course.pieces.length});
       } else if (jobTarget) {
         const d=Math.hypot(player.position.x-jobTarget.x,player.position.z-jobTarget.z);
         hud.setObjectiveOverride({ label:board.carrying?'Deliver ruby · Plaza':jobTarget===DROP?'Donate spare relic':jobTarget.name, progress:Math.max(0,1-d/100), text:Math.round(d)+'m' });
+      } else if (board.route === 'builder') {
+        const target = jobs(board.state.week)[0].goal;
+        hud.setObjectiveOverride({ label: store.heldLoot ? 'Return to the marked pedestal' : 'Steal the marked relic',
+          progress:board.state.deposits/target, text:board.state.deposits+'/'+target });
       } else if (activeRaid) {
         const rx = activeRaid.position.x - player.group.position.x;
         const rz = activeRaid.position.z - player.group.position.z;
@@ -1577,6 +1616,8 @@ async function bootstrap(): Promise<void> {
         playerPos: player.position,
         hidden: !!cameraCourse || viewingMap || modalManager.isOpen() || notifyLog.isOpen() || !compassTarget,
         touch: input.isTouchMode(),
+        carrying: !!store.heldLoot,
+        promptVisible: interactPrompt.isVisible(),
         locatorRemaining: advanced.guideDirector.locatorRemaining,
       });
       mobileControls.setLocateState(advanced.guideDirector.locatorRemaining, LOCATOR_SHOW_SEC);

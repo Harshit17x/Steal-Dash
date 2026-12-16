@@ -46,6 +46,7 @@ export class GuideDirector {
   lastTarget: GuideTarget | null = null;
   private idle = 0;
   private showTimer = 0;
+  private locatorTimer = 0;
   private seenKinds = new Set<string>();
   private chasedTarget: GuideTarget;
 
@@ -56,13 +57,14 @@ export class GuideDirector {
 
   /** Remaining seconds on the active locator pulse (0..LOCATOR_SHOW_SEC). */
   get locatorRemaining(): number {
-    return this.showTimer;
+    return this.locatorTimer;
   }
 
   update(i: DirectorInput): GuideTarget | null {
     this.playTime += i.dt;
     this.idle = i.moving ? 0 : this.idle + i.dt;
     this.showTimer = Math.max(0, this.showTimer - i.dt);
+    this.locatorTimer = i.locator ? LOCATOR_SHOW_SEC : Math.max(0, this.locatorTimer - i.dt);
 
     if (i.chaser && i.safe.length > 0) {
       let best = i.safe[0]!;
@@ -75,18 +77,22 @@ export class GuideDirector {
       this.fadeTo(1, i.dt);
       this.chasedTarget.position.set(best.x, best.y, best.z);
       this.chasedTarget.avoid = [{ x: i.chaser.x, z: i.chaser.z, r: 7, cost: 16 }];
+      // A generic safe point cannot bank cargo. Keep the marked hand-in and route around the guard.
+      if (i.base?.kind === 'drop' || i.base?.kind === 'donate' || (i.base?.kind === 'home' && i.base.pinned)) {
+        this.lastTarget = { ...i.base, avoid: this.chasedTarget.avoid, repathEvery: 0.5 };
+        return this.lastTarget;
+      }
       this.lastTarget = this.chasedTarget;
       return this.chasedTarget;
     }
 
-    if (i.locator) this.showTimer = Math.max(this.showTimer, LOCATOR_SHOW_SEC);
     const kind = i.base?.kind;
     if (kind && !this.seenKinds.has(kind)) {
       this.seenKinds.add(kind);
       if (this.playTime >= EXPERT_AFTER_SEC) this.showTimer = NEW_KIND_SHOW_SEC;
     }
     const expert = (this.playTime >= EXPERT_AFTER_SEC || i.retireAfterTutorial === true) && kind !== 'tutorial';
-    const show = i.base?.pinned || !expert || this.idle >= IDLE_SHOW_SEC || this.showTimer > 0;
+    const show = i.base?.pinned || !expert || this.idle >= IDLE_SHOW_SEC || this.showTimer > 0 || this.locatorTimer > 0;
     this.mode = show ? 'normal' : 'retired';
     this.fadeTo(show ? 1 : 0, i.dt);
     this.lastTarget = i.base;

@@ -24,6 +24,8 @@ export interface LocatorCompassUpdate {
   playerPos: { x: number; y: number; z: number };
   hidden: boolean;
   touch: boolean;
+  carrying?: boolean;
+  promptVisible?: boolean;
   locatorRemaining: number;
   width?: number;
   height?: number;
@@ -38,6 +40,7 @@ export function compassRoleForKind(kind?: string): CompassRoleStyle {
     return { role: 'escape', color: '#ff5a36', label: 'ESCAPE' };
   }
   if (kind === 'key') return { role: 'relic', color: '#ffcc4a', label: 'SUN KEY' };
+  if (kind === 'donate') return { role:'home', color:'#27dc98', label:'DONATE' };
   if (kind === 'drop') return { role:'home', color:'#27dc98', label:'RUBY DROP' };
   if (kind === 'crew' || kind === 'cache') return { role:'relic', color:'#f5adff', label:kind==='crew'?'TWIN VAULT':'CHEST' };
   if (kind === 'gate') return { role: 'buy', color: '#48efff', label: 'GATE' };
@@ -192,8 +195,16 @@ export class LocatorCompass {
     const compact = width <= 768 || height <= 500;
     const inset = compact ? 110 : 135;
     const x = Math.max(Math.min(width / 2, inset), proj.x);
-    const y = THREE.MathUtils.clamp(proj.y, Math.min(height * 0.4, compact ? 164 : 99),
-      height - Math.min(height * 0.3, touch ? 164 : 64));
+    // Reserve the centre lane above the loot card, interaction prompt and touch controls.
+    const portraitControls = width <= 768 && (height > 500 || width <= 520);
+    let bottom = touch ? 164 : 64;
+    if (Math.abs(x - width / 2) < 220) {
+      if (params.carrying) bottom = Math.max(bottom, portraitControls ? 256 : 148);
+      if (params.promptVisible) bottom = Math.max(bottom, 224);
+    }
+    const top = compact ? 182 : x < 335 ? 272 : 99;
+    const y = THREE.MathUtils.clamp(proj.y, Math.min(height * 0.48, top),
+      height - Math.min(height * 0.55, bottom));
     this.pip.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     this.pipArrow.style.transform = `rotate(${proj.angleDeg.toFixed(1)}deg)`;
     this.pipTag.textContent = style.label;

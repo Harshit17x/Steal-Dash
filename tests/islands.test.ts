@@ -6,6 +6,8 @@ import { NavGrid } from '../src/advanced/guide/NavGrid';
 import { IslandRun } from '../src/dev/IslandRun';
 import { GameStore } from '../src/state/GameStore';
 import { EventBus } from '../src/core/EventBus';
+import { GameEngine } from '../src/core/GameEngine';
+import { resolveCapsuleAABBs } from '../src/core/Physics';
 import { InputManager } from '../src/core/InputManager';
 import { Interactions } from '../src/advanced/interact/Interactions';
 import { PlayerController } from '../src/entities/PlayerController';
@@ -20,6 +22,7 @@ import { LobbyBotManager } from '../src/entities/LobbyBotManager';
 import { LOBBY_BOT_PROFILES } from '../src/data/botConfig';
 import { COURSES } from '../src/data/courseConfig';
 import { HOUSE_TOWER } from '../src/data/layoutV4';
+import { HazardManager } from '../src/world/HazardManager';
 import { LevelLoader } from '../src/world/LevelLoader';
 import { buildIslands } from '../src/world/islands/Islands';
 import { TUNNELS } from '../src/world/islands/HeistRoutes';
@@ -169,6 +172,33 @@ describe('island layout', () => {
     }
     expect(store.state.coins-before).toBe(80);
     expect(store.state.pedestals[0]?.relicId).toBe(loot.relicId);
+  });
+
+  it('keeps a third-person view along the Laser Hall bridge approach', () => {
+    const engine = Object.assign(Object.create(GameEngine.prototype), {
+      camYaw:level.playerSpawnYaw, camPitch:0.5, camDistance:12, parkourBlend:0,
+      camTarget:new THREE.Vector3(), camLookSmooth:new THREE.Vector3(), camLookAheadTarget:new THREE.Vector3(),
+      camLookAheadSmooth:new THREE.Vector3(), lookPosTmp:new THREE.Vector3(), camera:new THREE.PerspectiveCamera(),
+      skyDome:new THREE.Object3D(), baseFov:60, fovOffset:0,
+    });
+    const hazards = new HazardManager(new GameStore());
+    const movers = hazards.init(level.hazards.filter(h => h.kind === 'platform'), [], new THREE.MeshStandardMaterial());
+    expect(movers).toHaveLength(2);
+    engine.setStaticColliders([...level.staticColliders, ...movers]);
+    const landing = resolveCapsuleAABBs({x:-56, y:2.99, z:-38, height:1.8, radius:0.45},
+      -1, level.staticColliders, undefined, {prevY:3.01});
+    expect(landing.grounded).toBe(true);
+    expect(landing.y).toBeCloseTo(3);
+    expect(nav.heightAt(-56, -38)).toBeCloseTo(0); // Street route underneath
+    let min = Infinity;
+    for (let i = 0; i < 180; i++) {
+      const x = -66 + 0.14*i;
+      engine.setCameraTarget(x,0,-39.9,i===0,7.2,0);
+      engine.updateCameraTransform(1/60);
+      const distance = engine.getCameraFollowDistance();
+      min = Math.min(min, distance);
+    }
+    expect(min).toBeGreaterThan(2.45);
   });
 
   it('leaves a walking route to all four Sun Keys', () => {

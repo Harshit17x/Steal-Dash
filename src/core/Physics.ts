@@ -6,6 +6,8 @@ export interface AABB {
   maxY: number;
   maxZ: number;
   enabled?: boolean;
+  /** Solid to characters, with a visual cutaway where it crosses the camera. */
+  cameraCutaway?: boolean;
 }
 
 export interface CapsuleCollider {

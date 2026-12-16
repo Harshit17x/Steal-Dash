@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { EventBus } from '../src/core/EventBus';
 import { InputManager, type InputSnapshot } from '../src/core/InputManager';
 import { GameEngine } from '../src/core/GameEngine';
+import { COURSES } from '../src/data/courseConfig';
 import { PlayerController, computeEffectiveSpeed } from '../src/entities/PlayerController';
 import { GameStore } from '../src/state/GameStore';
 
@@ -33,6 +34,26 @@ function run(hz:number, x=1, z=0) {
   const {x:dx,z:dz}=player.position;
   return {ticks,peak,distance:Math.hypot(dx,dz)};
 }
+
+describe('island maps', () => {
+  it.each([390/844, 844/390, 16/9])('frames all six vault buildings at aspect %f', aspect => {
+    const engine = Object.assign(Object.create(GameEngine.prototype), {
+      mapCamera: new THREE.OrthographicCamera(-1,1,1,-1,0.1,210),
+      camera: { aspect },
+    });
+    for (const {zone,shell} of COURSES) {
+      const camera = engine.overview('z' + zone);
+      camera.updateMatrixWorld();
+      for (const x of [shell.minX,shell.maxX]) for (const z of [shell.minZ,shell.maxZ]) {
+        for (const y of [0,shell.top]) {
+          const p = new THREE.Vector3(x,y,z).project(camera);
+          expect(Math.abs(p.x)).toBeLessThan(0.97);
+          expect(Math.abs(p.y)).toBeLessThan(0.97);
+        }
+      }
+    }
+  });
+});
 
 describe('runner physics',()=>{
   it('keeps sprint distance and jump height constant across display rates',()=>{

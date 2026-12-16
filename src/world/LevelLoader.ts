@@ -493,6 +493,9 @@ export class LevelLoader {
       if (name.startsWith('col_wall_')) {
         if (name === 'col_wall_z2_south_e') box.max.x = -44; // Plaza shortcut
         const collider = box3ToAABB(box);
+        // The low catwalk uses the island cutaway shader. A camera ray underneath
+        // would otherwise collapse the orbit all the way into the player.
+        if (name === 'col_wall_z2_catwalk') collider.cameraCutaway = true;
         staticColliders.push(collider);
         const district = name.includes('_z1_') ? 'z1' : name.includes('_z2_') ? 'z2' : 'z3';
         architecture(facades[district], name, collider, staticColliders);

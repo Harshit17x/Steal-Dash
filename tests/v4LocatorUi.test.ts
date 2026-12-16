@@ -15,6 +15,22 @@ function makeCamera(): THREE.PerspectiveCamera {
 }
 
 describe('V4 AG-9 Locator & Compass UI', () => {
+  it.each([[1280,720,140],[390,844,245],[844,390,140]])('keeps the donation marker clear of loot at %ix%i', (width,height,gap) => {
+    const compass = new LocatorCompass(document.createElement('div'));
+    const camera = makeCamera();
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    compass.update({
+      camera, width, height, touch:width < 1000, carrying:true, hidden:false, locatorRemaining:0,
+      target: { position: new THREE.Vector3(0, 0, 25), kind:'donate' },
+      playerPos: { x:0, y:0, z:0 },
+    });
+    expect(compass.pip.textContent).toContain('DONATE');
+    const y = Number(compass.pip.style.transform.split(',')[1]!.replace('px',''));
+    expect(y).toBeLessThan(height - gap);
+    expect(y).toBeGreaterThan(height * 0.5);
+    compass.dispose();
+  });
   it('maps target kinds to relic gold, home green, escape red, and buy cyan roles', () => {
     expect(compassRoleForKind('relic')).toEqual({ role: 'relic', color: '#ffd34d', label: 'RELIC' });
     expect(compassRoleForKind('home')).toEqual({ role: 'home', color: '#3ddc84', label: 'HOME' });

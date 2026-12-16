@@ -51,7 +51,7 @@ export function heistSites(root: THREE.Group, board: HeistBoard, interactions: I
   const ruby = gem.mesh('stolen_ruby',false);
   collection.add(safe,ruby,drop);
   interactions.register({ id:'crew_safe', position:safe.position, radius:2.55, maxDy:1.7, holdTime:.45,
-    label:()=>canStart()?'Open Twin Vault':'Deposit your relic first', color:'#ff3978',
+    label:'Open Twin Vault', locked:()=>canStart()?null:'Deposit your relic first', color:'#ff3978',
     canUse:()=>safe.visible, onComplete:()=>{ if(canStart()) open(); }});
   interactions.register({ id:'crew_drop', position:drop.position, radius:2.4, maxDy:1.7, holdTime:.28,
     label:()=>board.carrying?'Deliver ruby':'Donate spare relic', color:'#19d78e',

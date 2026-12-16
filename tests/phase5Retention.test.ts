@@ -33,7 +33,7 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
       getGoldBarPosition: () => new THREE.Vector3(-13.5, 0.5, 11.5),
       getPedestal1Position: () => new THREE.Vector3(0, 0.5, 22),
       getPad2Position: () => new THREE.Vector3(-4, 0.2, 22),
-      getLaserHallEntrancePosition: () => new THREE.Vector3(0, 1, 9.5),
+      getUpgradePosition: id => new THREE.Vector3(id === 'pad_ped3' ? 3 : 4, 1, 9.5),
     });
 
     expect(tutorial.getStep()).toBe('swoop');
@@ -46,6 +46,9 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
       position: { x: -13.5, y: 0.5, z: 11.5 },
     });
     expect(tutorial.getStep()).toBe('return_home');
+    tutorial.update(0.1, new THREE.Vector3());
+    expect(tutorial.getStep()).toBe('grab_gold_bar');
+    expect(tutorial.getActiveTarget()?.x).toBe(-13.5);
 
     bus.emit('LOOT_PLACED', {
       slotIndex: 0,
@@ -55,6 +58,10 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
       position: { x: 0, y: 0.5, z: 22 },
     });
     expect(tutorial.getStep()).toBe('buy_pad_2');
+    store.cashPerSec = 12;
+    expect(tutorial.getObjectiveDisplay()?.label).toContain('15s');
+    store.addCash(180);
+    expect(tutorial.getObjectiveDisplay()?.label).toContain('Stand on');
 
     store.unlockPad('pad_ped2');
     bus.emit('PAD_PURCHASED', {
@@ -63,6 +70,11 @@ describe('Phase 5 FTUE, Quests, Daily Chest, Golden Hour & Leaderboard', () => {
       position: { x: -4, y: 0.2, z: 22 },
     });
     expect(tutorial.getStep()).toBe('laser_hall_hint');
+    tutorial.update(0.1, new THREE.Vector3());
+    expect(tutorial.getActiveTarget()?.x).toBe(3);
+    store.unlockPad('pad_ped3');
+    tutorial.update(0.1, new THREE.Vector3());
+    expect(tutorial.getActiveTarget()?.x).toBe(4);
 
     // Entering Laser Hall / Crossing bridge completes tutorial
     tutorial.update(0.1, new THREE.Vector3(-78, 0.5, -16));

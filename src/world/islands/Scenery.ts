@@ -46,7 +46,7 @@ const normal = new THREE.Matrix3();
 // leaves and overhanging eaves. No transparency sorting or extra draw pass.
 export const sceneryFocus = new THREE.Vector4();
 
-function cameraCutaway(material: THREE.MeshLambertMaterial): void {
+export function cameraCutaway(material: THREE.MeshLambertMaterial | THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.islandFocus = { value: sceneryFocus };
     shader.fragmentShader = 'uniform vec4 islandFocus;\n' + shader.fragmentShader.replace(
