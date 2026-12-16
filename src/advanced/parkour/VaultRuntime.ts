@@ -57,7 +57,7 @@ const COL = {
   laser: 0xff2d55,
 };
 
-/** Bright per-zone facades (match the arena zone palette: Z1 ice, Z2 lavender, Z3 royal gold). */
+/** Match the sandstone bank, steel hall and violet citadel. */
 interface VaultTheme {
   wall: number;
   plinth: number;
@@ -69,9 +69,9 @@ interface VaultTheme {
   band?: number;
 }
 const THEMES: Record<1 | 2 | 3, VaultTheme> = {
-  1: { wall: 0x5aa9e6, plinth: 0x2f6fb3, pilaster: 0xe8f6ff, window: 0xbff3ff, trim: 0xff8a1f, cornice: 0xffffff, roof: 0xdbeafe },
-  2: { wall: 0x9b7bff, plinth: 0x5b3fb8, pilaster: 0xf3e8ff, window: 0xffd6f0, trim: 0xff3d9a, cornice: 0xffe047, roof: 0xede9fe, band: 0xffe047 },
-  3: { wall: 0x3f4fa3, plinth: 0x27306b, pilaster: 0xf6e7c1, window: 0xfff3b0, trim: 0xffc531, cornice: 0xffc531, roof: 0xe0e7ff },
+  1: { wall: 0xf7ddab, plinth: 0xc69250, pilaster: 0xfffaeb, window: 0x0c9767, trim: 0xffb529, cornice: 0xffc54d, roof: 0xd2a56e },
+  2: { wall: 0x34435f, plinth: 0x1f2940, pilaster: 0x677c99, window: 0x27d7ef, trim: 0x25c4ff, cornice: 0x3e5a77, roof: 0x334a64, band: 0xffb61c },
+  3: { wall: 0x773dc5, plinth: 0x3e2063, pilaster: 0x9b66e5, window: 0xfee0ff, trim: 0xffca3d, cornice: 0xffc531, roof: 0x513085 },
 };
 
 interface Mover {
@@ -178,6 +178,12 @@ export class VaultRuntime {
   private moverMesh: (THREE.InstancedMesh | null)[] = [];
   private crumbleMesh: (THREE.InstancedMesh | null)[] = [];
   private time = 0;
+  private overviewZone: number | null = null;
+
+  setOverview(zone: number | null): void {
+    this.overviewZone = zone;
+    this.group.visible = zone !== 0;
+  }
   private inside: VaultState | null = null;
   private onBeam = false;
 
@@ -229,8 +235,6 @@ export class VaultRuntime {
         statics.push(coloredBox(2 * r + 0.12, 0.12, 2 * r + 0.12, COL.cage, cage.x, cage.y + hgt, cage.z));
         statics.push(coloredBox(2 * r + 0.3, 0.1, 2 * r + 0.3, 0x8a6a1f, cage.x, cage.y + 0.05, cage.z));
       }
-      // Landmark blockout on/near the roof (AG-4 replaces).
-      statics.push(...landmarkGeometry(course));
       const staticGeo = mergeGeometries(statics, false)!;
       statics.forEach((x) => x.dispose());
       const staticMesh = new THREE.Mesh(staticGeo, mat);
@@ -280,7 +284,7 @@ export class VaultRuntime {
       const s = course.shell;
       const voidMesh = new THREE.Mesh(
         new THREE.PlaneGeometry(s.maxX - s.minX, s.maxZ - s.minZ).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x080b14, transparent: true, opacity: 0.92, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: [0, 0x713832, 0x122c50, 0x39105b][course.zone]!, transparent: true, opacity: 0.86, depthWrite: false })
       );
       voidMesh.position.set((s.minX + s.maxX) / 2, s.voidY + 0.5, (s.minZ + s.maxZ) / 2);
       voidMesh.name = `v4_course_${course.id}_void`;
@@ -475,14 +479,17 @@ export class VaultRuntime {
     for (const v of this.vaults) {
       const s = v.course.shell;
       const camIn = cameraPos.x > s.minX - 2 && cameraPos.x < s.maxX + 2 && cameraPos.z > s.minZ - 2 && cameraPos.z < s.maxZ + 2;
-      const near = camIn || v === this.inside;
+      const overview = this.overviewZone !== null;
+      const selected = !overview || this.overviewZone === v.course.zone;
+      v.group.visible = selected;
+      const near = overview || camIn || v === this.inside;
       const target = near ? 0.28 : 1;
-      v.wallMat.opacity += (target - v.wallMat.opacity) * Math.min(1, dt * 8);
+      v.wallMat.opacity = overview ? 0.12 : v.wallMat.opacity + (target - v.wallMat.opacity) * Math.min(1, dt * 8);
       v.wallMat.depthWrite = v.wallMat.opacity > 0.95;
       v.roof.visible = !near;
       // Interior only matters within sight of the door / cutaway.
       const m = 25;
-      const show = near || (cameraPos.x > s.minX - m && cameraPos.x < s.maxX + m && cameraPos.z > s.minZ - m && cameraPos.z < s.maxZ + m);
+      const show = selected && (near || (cameraPos.x > s.minX - m && cameraPos.x < s.maxX + m && cameraPos.z > s.minZ - m && cameraPos.z < s.maxZ + m));
       for (const o of v.interior) o.visible = show;
       const vi = this.vaults.indexOf(v);
       const mm = this.moverMesh[vi];
@@ -609,7 +616,7 @@ function openingFrames(c: CourseDef, th: VaultTheme): THREE.BufferGeometry[] {
     if (o === c.door) {
       // Diamond emblem in the zone trim colour above the entrance.
       const ey = o.bottom + o.height + 1.3;
-      const em = new THREE.OctahedronGeometry(0.7, 0).toNonIndexed();
+      const em = new THREE.OctahedronGeometry(0.7, 0);
       em.scale(1, 1.25, alongX ? 0.35 : 1);
       if (!alongX) em.scale(0.35, 1, 1 / 0.35);
       em.translate(alongX ? o.center : fixed, ey, alongX ? fixed : o.center);

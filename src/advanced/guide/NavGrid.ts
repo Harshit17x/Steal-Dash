@@ -57,7 +57,9 @@ export class NavGrid {
   private heapF: Float32Array;
   private heapSize = 0;
 
-  constructor(colliders: readonly AABB[], opts: NavOptions = {}) {
+  private readonly surfaces: AABB[];
+
+  constructor(colliders: readonly AABB[], private readonly opts: NavOptions = {}) {
     this.cell = opts.cell ?? 1;
     const clearance = opts.clearance ?? 1.7;
     this.maxClimb = opts.maxClimb ?? 0.65;
@@ -66,6 +68,7 @@ export class NavGrid {
 
     const usable = colliders.filter((c) => c.maxY <= maxSurfaceY + clearance && c.maxX - c.minX < 600 && c.maxZ - c.minZ < 600);
     let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    this.surfaces = usable;
     for (const c of usable) {
       if (c.maxY > maxSurfaceY) continue;
       minX = Math.min(minX, c.minX); minZ = Math.min(minZ, c.minZ);
@@ -77,7 +80,7 @@ export class NavGrid {
     this.w = Math.max(1, Math.ceil((maxX - this.minX) / this.cell) + 2);
     this.h = Math.max(1, Math.ceil((maxZ - this.minZ) / this.cell) + 2);
     const n = this.w * this.h;
-    this.height = new Float32Array(n).fill(BLOCKED);
+    this.height = new Float32Array(n);
     this.penalty = new Float32Array(n);
     this.g = new Float32Array(n);
     this.parent = new Int32Array(n);
@@ -86,10 +89,23 @@ export class NavGrid {
     // Lazy-deletion A* can push a cell several times.
     this.heap = new Int32Array(n * 4);
     this.heapF = new Float32Array(n * 4);
+    this.refresh();
+  }
+
+  /** Rebuild on layout changes without invalidating guide, guard and rival references. */
+  refresh(): void {
+    const usable = this.surfaces;
+    const opts = this.opts;
+    const n = this.height.length;
+    const maxSurfaceY = opts.maxSurfaceY ?? 40;
+    const clearance = opts.clearance ?? 1.7;
+    this.height.fill(BLOCKED);
+    this.penalty.fill(0);
 
     // Rasterise collider indices into cells (sampled at cell centres).
     const lists: number[][] = new Array(n);
     usable.forEach((c, idx) => {
+      if (c.enabled === false || c.maxY > maxSurfaceY + clearance) return;
       const x0 = Math.max(0, Math.ceil((c.minX - this.minX) / this.cell - 0.5));
       const x1 = Math.min(this.w - 1, Math.floor((c.maxX - this.minX) / this.cell - 0.5));
       const z0 = Math.max(0, Math.ceil((c.minZ - this.minZ) / this.cell - 0.5));

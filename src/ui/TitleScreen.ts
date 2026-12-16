@@ -11,6 +11,7 @@ export interface TitleScreenOptions {
   /** Show the "2× Ad" offline button (off for the no-ads launch). */
   adsEnabled?: boolean;
   onOpenSettings: () => void;
+  onMapView?: (zone: 'hub' | 'z1' | 'z2' | 'z3' | null) => void;
   onToggleSound: () => boolean;
 }
 
@@ -118,11 +119,55 @@ export class TitleScreen {
     subRow.append(settingsBtn, this.soundBtn);
     card.append(this.playBtn, subRow);
     this.container.append(hero, card);
+    const atlas = document.createElement('div');
+    atlas.className = 'title-atlas hidden';
+    const map = document.createElement('button');
+    map.className = 'sd-btn sd-btn--gold sd-btn--sm';
+    map.textContent = 'Map';
+    const showAtlas = (open: boolean) => {
+      hero.classList.toggle('hidden', open);
+      card.classList.toggle('hidden', open);
+      atlas.classList.toggle('hidden', !open);
+      this.container.classList.toggle('viewing-map', open);
+      if (!open) {
+        opts.onMapView?.(null);
+        map.focus();
+      }
+    };
+    if (opts.onMapView) {
+      const tabs = [['hub', 'Home Plaza'], ['z1', 'Gold Bank'], ['z2', 'Laser Hall'], ['z3', 'Deep Vault']] as const;
+      for (const [zone, label] of tabs) {
+        const btn = document.createElement('button');
+        btn.className = 'sd-btn sd-btn--sm sd-btn--muted';
+        btn.textContent = label;
+        btn.onclick = () => {
+          for (const tab of atlas.querySelectorAll('button:not(:last-child)')) tab.setAttribute('aria-pressed', String(tab === btn));
+          atlas.dataset.zone = zone;
+          atlas.dataset.title = label;
+          opts.onMapView?.(zone);
+        };
+        atlas.append(btn);
+      }
+      const back = document.createElement('button');
+      back.className = 'sd-btn sd-btn--cash sd-btn--sm';
+      back.textContent = 'Back';
+      back.onclick = () => showAtlas(false);
+      atlas.append(back);
+      map.onclick = () => {
+        showAtlas(true);
+        const home = atlas.querySelector('button')!;
+        home.click();
+        home.focus();
+      };
+      subRow.prepend(map);
+      this.container.append(atlas);
+    }
     this.root.appendChild(this.container);
 
     this.keyListener = (e: KeyboardEvent) => {
       if (!this.visible || this.launching) return;
-      if (e.code === 'Enter') {
+      if (e.code === 'Escape' && !atlas.classList.contains('hidden')) showAtlas(false);
+      if (e.code === 'Enter' && atlas.classList.contains('hidden') && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         void this.triggerPlay(false);
       }

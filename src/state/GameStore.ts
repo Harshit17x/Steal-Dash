@@ -426,7 +426,7 @@ export class GameStore {
     const muts: MutationType[] = ['normal', 'golden', 'diamond', 'rainbow'];
     const discovered = new Set(this.data.discoveredRelics);
     const groups = [
-      { id: 'page_1', title: 'The Lobby Relics', relics: RELICS.slice(0, 3) },
+      { id: 'page_1', title: 'Gold Bank Relics', relics: RELICS.slice(0, 3) },
       { id: 'page_2', title: 'Laser Hall Relics', relics: RELICS.slice(3, 6) },
       { id: 'page_3', title: 'Deep Vault Relics', relics: RELICS.slice(6, 9) },
     ];

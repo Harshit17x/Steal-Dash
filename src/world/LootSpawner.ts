@@ -139,6 +139,13 @@ export class LootSpawner {
   nightBoost = 0;
   private lastOnZone3HighLoot: (() => void) | undefined;
   private lastActiveZones: Record<ZoneId, boolean> | undefined;
+  private overviewZone: ZoneId | null = null;
+
+  setOverview(zone: ZoneId | null): void {
+    this.overviewZone = zone;
+    this.slotColorsDirty = true;
+    this.syncVisuals(this.lastActiveZones);
+  }
   private relicInstMeshes = new Map<string, THREE.InstancedMesh>();
   private standMesh: THREE.InstancedMesh | null = null;
   private beamMesh: THREE.InstancedMesh | null = null;
@@ -199,7 +206,7 @@ export class LootSpawner {
       roughness: 0.45,
       metalness: 0,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.22,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -614,7 +621,7 @@ export class LootSpawner {
     const updateColors = this.slotColorsDirty || Boolean(activeZones) || hasAnimatedBeams;
     this.slots.forEach((slot, idx) => {
       const zKey: ZoneId = slot.zone === 1 ? 'z1' : slot.zone === 2 ? 'z2' : 'z3';
-      const culled = Boolean(activeZones && activeZones[zKey] === false);
+      const culled = this.overviewZone ? zKey !== this.overviewZone : activeZones?.[zKey] === false;
 
       if (this.standMesh && updateColors) {
         this.dummy.position.copy(slot.position);
@@ -652,7 +659,7 @@ export class LootSpawner {
         } else {
           const isSpecial = slot.mutation !== 'normal' || isLegendaryOrHigher(slot.relic.rarity);
           const nightTall = RARITY_RANK[slot.relic.rarity] >= RARITY_RANK.epic ? 1 + this.nightBoost * 0.8 : 1;
-          this.dummy.scale.set(isSpecial ? 1.35 : 0.85, (isSpecial ? 1.4 : 0.75) * nightTall, isSpecial ? 1.35 : 0.85);
+          this.dummy.scale.set(isSpecial ? 1.08 : 0.61, (isSpecial ? 0.89 : 0.36) * nightTall, isSpecial ? 1.35 : 0.85);
           this.dummy.updateMatrix();
           this.beamMesh.setMatrixAt(idx, this.dummy.matrix);
           if (this.slotColorsDirty || slot.mutation === 'rainbow') {
@@ -672,8 +679,8 @@ export class LootSpawner {
         if (inst) {
           const c = counts.get(slot.relic.meshName) ?? 0;
           const bob = Math.sin(this.elapsed * 2.5 + slot.position.x) * 0.14;
-          const scaleBoost = slot.mutation === 'normal' ? 1.0 : 1.18;
-          this.dummy.position.set(slot.position.x, slot.position.y + 0.35 + bob, slot.position.z);
+          const scaleBoost = slot.isTutorialTarget ? 2.1 : slot.mutation === 'normal' ? 1.0 : 1.18;
+          this.dummy.position.set(slot.position.x, slot.position.y + (slot.isTutorialTarget ? 1.04 : 0.35) + bob, slot.position.z);
           this.dummy.rotation.set(0, this.elapsed * 1.8 + idx * 0.6, 0);
           this.dummy.scale.setScalar(scaleBoost);
           this.dummy.updateMatrix();

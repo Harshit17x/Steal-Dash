@@ -321,9 +321,8 @@ export class LobbyBotManager {
 
     LOBBY_BOT_PROFILES.forEach((profile, idx) => {
       const baseNode = rivalBases.get(profile.rivalBaseId);
-      const baseOffset = profile.id === 'bot_4' ? new THREE.Vector3(4.5, 0, 0) : new THREE.Vector3(0, 0, 0);
       const homePos = baseNode
-        ? baseNode.position.clone().add(new THREE.Vector3(0, 0.4, 0)).add(baseOffset)
+        ? baseNode.position.clone().add(new THREE.Vector3(0, 0.4, 0))
         : new THREE.Vector3(-20 + idx * 5, 0.4, 30);
 
       let petMesh: THREE.Mesh | null = null;
@@ -835,7 +834,7 @@ export class LobbyBotManager {
         if (bot.completedRuns > 0 || bot.baseStoredRelic) {
           this.dummy.position.set(
             bot.homePos.x,
-            bot.homePos.y + 0.9 + Math.sin(this.elapsed * 2.4 + idx) * 0.14,
+            bot.homePos.y + 2.8 + Math.sin(this.elapsed * 2.4 + idx) * 0.14,
             bot.homePos.z
           );
           this.dummy.rotation.set(0, this.elapsed * 1.8 + idx, 0);

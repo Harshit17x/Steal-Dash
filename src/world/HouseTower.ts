@@ -119,6 +119,7 @@ export class HouseTower {
     for (let f = 1; f <= Math.min(top, NAMED_FLOORS); f++) if ([0, 1, 2, 3].some((r) => tierOf(house, f, r) > 0)) towerTop = f;
     this.collider.maxY = towerTop * HOUSE_TOWER.floorHeight;
     this.collider.enabled = towerTop > 0;
+    if (!this.collider.enabled) this.ghost.visible = false;
   }
 
   update(dt: number): void {

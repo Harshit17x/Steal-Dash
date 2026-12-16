@@ -40,8 +40,8 @@ export const QUEST_CATALOG: readonly QuestConfig[] = [
   },
   {
     id: 'q_z1_2',
-    title: 'Lobby Dash',
-    description: 'Grab 2 relics from The Lobby.',
+    title: 'Bank Dash',
+    description: 'Grab 2 relics from Gold Bank.',
     kind: 'pickup_z1',
     target: 2,
     rewardCash: 180,

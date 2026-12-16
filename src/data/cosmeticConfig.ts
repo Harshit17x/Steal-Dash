@@ -253,7 +253,7 @@ export const AURA_COSMETICS: readonly CosmeticItemConfig[] = [
     coinsCost: 240,
     hexColor: 0xff5a36,
     cssColor: '#ff5a36',
-    description: 'Fiery ember orbit that turns heads in The Lobby.',
+    description: 'Fiery ember orbit that turns heads in Gold Bank.',
   },
   {
     id: 'aura_violet',

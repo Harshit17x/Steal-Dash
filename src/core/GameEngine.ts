@@ -251,6 +251,9 @@ export class GameEngine {
   private modalPaused = false;
   private tabHidden = false;
   private titleMode = false;
+  private mapView: ZoneLightId | null = null;
+  private readonly mapCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 210);
+  private wallLift = 0;
   private quality: 'low' | 'high' = 'high';
 
   private rafId: number | null = null;
@@ -485,19 +488,69 @@ export class GameEngine {
     this.onAdaptiveDecorVisible?.(tier < 4);
   }
 
+  setMapView(zone: ZoneLightId | null): void {
+    this.mapView = zone;
+    // Crop the live world at bridge ends. A tall phone view otherwise includes
+    // neighboring islands, their hazards and the studio props off the map.
+    if (zone) {
+      const bounds = {
+        hub: [-57, 59, -14.9, 69], z1: [-114, -44.9, -9, 58],
+        z2: [-111, -34, -61, 1.91], z3: [-35, 59, -81, -12.1],
+      } as const;
+      const [left, right, north, south] = bounds[zone];
+      this.renderer.clippingPlanes = [
+        new THREE.Plane(new THREE.Vector3(1, 0, 0), -left),
+        new THREE.Plane(new THREE.Vector3(-1, 0, 0), right),
+        new THREE.Plane(new THREE.Vector3(0, 0, 1), -north),
+        new THREE.Plane(new THREE.Vector3(0, 0, -1), south),
+      ];
+    } else {
+      this.renderer.clippingPlanes = [];
+      this.dirLight.target.position.set(0, 0, 0);
+      this.dirLight.position.copy(this.sunOffset);
+    }
+    this.prevSnappedShadow.setScalar(Infinity);
+    for (const layer of this.cloudLayers) layer.mesh.visible = !zone;
+    const birds = this.scene.getObjectByName('advanced_birds');
+    if (birds) birds.visible = !zone;
+    const shadow = this.dirLight.shadow.camera;
+    shadow.zoom = !zone ? 1 : zone === 'hub' ? 0.27 : 0.4;
+    shadow.far = zone ? 154 : 70;
+    shadow.updateProjectionMatrix();
+  }
+
+  // Render the actual arena from above without changing the gameplay camera.
+  private overview(zone: ZoneLightId): THREE.OrthographicCamera {
+    const views = {
+      hub: [5, 23.5, 107, 81], z1: [-82.5, 27, 70, 73],
+      z2: [-71, -31, 85, 72], z3: [8, -51, 96, 84],
+    } as const;
+    const [x, z, width, depth] = views[zone];
+    const cam = this.mapCamera;
+    const h = Math.max(depth, width / this.camera.aspect) / 2;
+    cam.top = h;
+    cam.bottom = -h;
+    cam.right = h * this.camera.aspect;
+    cam.left = -cam.right;
+    if (zone === 'z1') cam.position.set(x + 58, 76, z);
+    else cam.position.set(x, 76, z + 58);
+    cam.lookAt(x, 0, z);
+    cam.updateProjectionMatrix();
+    return cam;
+  }
+
   setTitleMode(enabled: boolean): void {
+    this.setMapView(null);
     this.titleMode = enabled;
     if (enabled) {
-      this.camDistance = 15.2;
-      this.currentCamDistance = 15.2;
-      this.camPitch = 0.42;
-      this.camYaw = 0.45;
+      this.camDistance = this.currentCamDistance = 35;
+      this.camPitch = 0.63;
+      this.camYaw = -0.22;
       this.setCameraTarget(0, 2.0, 12.0, true);
     } else {
-      this.camDistance = 11.0;
-      this.currentCamDistance = 11.0;
-      this.camPitch = 0.45;
-      this.camYaw = -1.5;
+      this.camDistance = this.currentCamDistance = 12;
+      this.camPitch = 0.5;
+      this.camYaw = Math.PI / 2;
     }
   }
 
@@ -634,7 +687,7 @@ export class GameEngine {
       profile.sunIntensity * (1 - NIGHT_LIGHT.sunDim * n),
       alpha
     );
-    this.hemiLight.intensity = 0.75 * (1 - NIGHT_LIGHT.hemiDim * n);
+    this.hemiLight.intensity = 1.47 * (1 - NIGHT_LIGHT.hemiDim * n);
     this.scene.environmentIntensity = 0.12 * (1 - 0.3 * n);
   }
 
@@ -893,7 +946,14 @@ export class GameEngine {
     this.callbacks?.onInterpolate?.(alpha);
     this.updateCameraTransform(clampedDt);
     this.callbacks?.onVisualUpdate(clampedDt, this.visualTime);
-    this.renderer.render(this.scene, this.camera);
+    if (this.mapView) {
+      const map = this.overview(this.mapView);
+      this.dirLight.target.position.copy(map.position).addScaledVector(map.getWorldDirection(this.snappedShadowTmp), Math.hypot(76, 58));
+      this.dirLight.position.copy(this.dirLight.target.position).addScaledVector(this.sunOffset, 1.95);
+      this.renderer.render(this.scene, map);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private buildDaytimeBackdrop(): void {
@@ -1040,8 +1100,8 @@ export class GameEngine {
 
   private updateCameraTransform(dt: number): void {
     if (this.titleMode) {
-      this.camYaw += dt * 0.14;
-      this.camTarget.set(0, 1.8, 19.5);
+      this.camYaw = Math.sin(this.visualTime * 0.1) * 0.48;
+      this.camTarget.set(0, 1.8, 12);
       this.camLookAheadTarget.set(0, 0, 0);
     }
     const lerpAlpha = 1 - Math.exp(-12 * dt);
@@ -1057,28 +1117,41 @@ export class GameEngine {
       desiredDist += this.pullBackExtra * Math.sin(t * Math.PI);
     }
 
-    const dirX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
-    const dirY = Math.sin(this.camPitch);
-    const dirZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
-
+    const sx = Math.sin(this.camYaw), sz = Math.cos(this.camYaw);
     let safeDistance = desiredDist;
+    let pitch = this.camPitch;
     if (!this.titleMode && this.staticColliders.length > 0) {
-      const hitDist = raycastCollidersDistance(
-        lookPos.x,
-        lookPos.y,
-        lookPos.z,
-        dirX,
-        dirY,
-        dirZ,
-        desiredDist,
-        this.staticColliders
+      // Anchor to the avatar near buildings. A look-ahead pivot can cross a
+      // wall and send the camera through it when the player reverses.
+      const clearance = (p: number) => raycastCollidersDistance(
+        lookPos.x, lookPos.y, lookPos.z,
+        sx * Math.cos(p), Math.sin(p), sz * Math.cos(p),
+        desiredDist, this.staticColliders
       );
-      if (hitDist < desiredDist) {
-        // Hug the obstacle instead of clamping to 2 m (which pushed the camera
-        // through walls / lobby buildings when the player stood next to them).
-        safeDistance = Math.max(0.25, hitDist - 0.35);
+      const ahead = lookPos.distanceTo(this.camTarget);
+      if (ahead > 0.05 && raycastCollidersDistance(
+        this.camTarget.x, this.camTarget.y, this.camTarget.z,
+        (lookPos.x - this.camTarget.x) / ahead, (lookPos.y - this.camTarget.y) / ahead,
+        (lookPos.z - this.camTarget.z) / ahead, ahead + 0.3, this.staticColliders
+      ) < ahead + 0.3) lookPos.copy(this.camTarget);
+      let hit = clearance(pitch);
+      if (hit < 5) {
+        lookPos.copy(this.camTarget);
+        hit = clearance(pitch);
       }
+      // Lift the boom over low railings and steeply alongside house walls
+      // before shortening it. Keep a little hysteresis when leaving the wall.
+      while (hit < 5 && pitch < 1.535) {
+        pitch = Math.min(1.535, pitch + 0.12);
+        hit = clearance(pitch);
+      }
+      this.wallLift = Math.max(pitch - this.camPitch, this.wallLift - dt * 1.9);
+      pitch = Math.min(1.535, this.camPitch + this.wallLift);
+      hit = clearance(pitch);
+      if (hit < desiredDist) safeDistance = Math.max(0.25, hit - 0.35);
     }
+    const dirX = sx * Math.cos(pitch), dirZ = sz * Math.cos(pitch);
+    const dirY = Math.sin(pitch);
 
     if (safeDistance < this.currentCamDistance) {
       this.currentCamDistance = safeDistance;
@@ -1094,16 +1167,12 @@ export class GameEngine {
     if (this.introSwoopActive && !this.titleMode) {
       this.introSwoopElapsed += dt;
       const rawT = Math.min(1, this.introSwoopElapsed / this.introSwoopDuration);
-      // Cubic smoothstep from vault landmark to player follow camera
+      // Descend toward the bank bridge without losing sight of the first relic.
       const smooth = rawT * rawT * (3 - 2 * rawT);
       camX = THREE.MathUtils.lerp(this.introSwoopFrom.x, camX, smooth);
       camY = THREE.MathUtils.lerp(this.introSwoopFrom.y, camY, smooth);
-      camZ = THREE.MathUtils.lerp(this.introSwoopFrom.z + 10, camZ, smooth);
-      lookPos.set(
-        THREE.MathUtils.lerp(this.introSwoopFrom.x, this.camLookSmooth.x, smooth),
-        THREE.MathUtils.lerp(Math.max(1.8, this.introSwoopFrom.y - 5.5), this.camLookSmooth.y, smooth),
-        THREE.MathUtils.lerp(this.introSwoopFrom.z, this.camLookSmooth.z, smooth)
-      );
+      camZ = THREE.MathUtils.lerp(this.introSwoopFrom.z, camZ, smooth);
+      lookPos.x -= 14 * (1 - smooth);
       if (rawT >= 1) {
         this.introSwoopActive = false;
       }

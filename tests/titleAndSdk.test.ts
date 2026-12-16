@@ -65,6 +65,24 @@ describe('Phase 1 First Impression (Loading, TitleScreen & SDK)', () => {
     title.dispose();
   });
 
+  it('previews all four islands and returns to the title without starting play', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const onMapView = vi.fn(), onPlay = vi.fn();
+    const title = new TitleScreen(host, {
+      offlineAmount: 0, savedCash: 0, hasSave: false, muted: true,
+      onPlay, onMapView, onOpenSettings: vi.fn(), onToggleSound: () => false,
+    });
+    const button = (label: string) => [...host.querySelectorAll('button')].find(b => b.textContent === label)!;
+    for (const name of ['Map', 'Gold Bank', 'Laser Hall', 'Deep Vault']) button(name).click();
+    expect(button('Deep Vault').getAttribute('aria-pressed')).toBe('true');
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape' }));
+    expect(onMapView.mock.calls).toEqual([['hub'], ['z1'], ['z2'], ['z3'], [null]]);
+    expect(document.activeElement).toBe(button('Map'));
+    expect(onPlay).not.toHaveBeenCalled();
+    title.dispose();
+  });
+
   it('does not call gameplayStart on modal close while still on TitleScreen', async () => {
     const bus = new EventBus();
     const startSpy = vi.fn();

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { architecture } from './islands/HeistRoutes';
+import { Scenery } from './islands/Scenery';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -156,7 +158,6 @@ export interface LoadedLevel {
   hubInteractables: InteractiveHubNode[];
   rivalBases: Map<string, RivalBaseNode>;
   rebirthGate: RebirthGateNode | null;
-  vaultBeacon: THREE.Object3D | null;
 }
 
 export function distanceToAABBXZ(pos: { x: number; z: number }, box: AABB): number {
@@ -366,6 +367,7 @@ export class LevelLoader {
       }
       bucket.geoms.push(normalizeGeometry(o.geometry, o.matrixWorld));
     };
+    const facades = { z1: new Scenery(), z2: new Scenery(), z3: new Scenery() };
     const staticColliders: AABB[] = [];
     const pads = new Map<string, PadNode>();
     const buildGeoms = new Map<string, { geoms: THREE.BufferGeometry[]; colliders: AABB[] }>();
@@ -391,8 +393,6 @@ export class LevelLoader {
       z2: { minX: -92, minY: -2, minZ: -56, maxX: -36, maxY: 16, maxZ: -16 },
       z3: { minX: -30, minY: -2, minZ: -74, maxX: 30, maxY: 32, maxZ: -30 },
     };
-    let rebirthGate: RebirthGateNode | null = null;
-    let vaultBeacon: THREE.Object3D | null = null;
 
     const worldPos = new THREE.Vector3();
     const box = new THREE.Box3();
@@ -485,45 +485,17 @@ export class LevelLoader {
       box.setFromObject(obj);
       box.getSize(size);
 
-      if (name === 'deco_vault_beacon') {
-        const clone = obj.clone();
-        clone.material = paletteMaterial;
-        clone.castShadow = false;
-        arenaGroup.add(clone);
-        vaultBeacon = clone;
-        return;
-      }
-
-      if (name === 'rebirth_shortcut_gate') {
-        const clone = obj.clone();
-        clone.material = paletteMaterial.clone();
-        clone.castShadow = true;
-        arenaGroup.add(clone);
-        const collider = box3ToAABB(box, true);
-        staticColliders.push(collider);
-        rebirthGate = {
-          mesh: clone,
-          collider,
-          requiredRebirths: Number(ud.requiredRebirths ?? 1),
-        };
-        return;
-      }
+      // Keep the GLB for gameplay anchors, build groups and collision boundaries.
+      // The new island meshes replace its original walls and plaza decorations.
+      if (name.startsWith('deco_') || name.startsWith('rival_base_') || name === 'rebirth_shortcut_gate' ||
+          name.startsWith('col_wall_hub_') || name === 'col_wall_plaza_fountain') return;
 
       if (name.startsWith('col_wall_')) {
-        staticColliders.push(box3ToAABB(box));
-        addStatic(obj, box, ud);
-        return;
-      }
-
-      if (name.startsWith('deco_') || name.startsWith('rival_base_')) {
-        if (name.startsWith('rival_base_') && !name.includes('_pillar_')) {
-          rivalBases.set(name, {
-            id: name,
-            position: worldPos.clone(),
-            isVip: Boolean(ud.isVip) || name === 'rival_base_vip',
-          });
-        }
-        addStatic(obj, box, ud);
+        if (name === 'col_wall_z2_south_e') box.max.x = -44; // Plaza shortcut
+        const collider = box3ToAABB(box);
+        staticColliders.push(collider);
+        const district = name.includes('_z1_') ? 'z1' : name.includes('_z2_') ? 'z2' : 'z3';
+        architecture(facades[district], name, collider);
         return;
       }
 
@@ -573,7 +545,6 @@ export class LevelLoader {
         name === 'ad_booth_vip' ||
         name === 'black_market_kiosk'
       ) {
-        addStatic(obj, box, ud);
         if (name.startsWith('egg_')) {
           const tier = (ud.tier as EggTierId | undefined) ?? (name.replace('egg_', '') as EggTierId);
           hubInteractables.push({
@@ -672,7 +643,10 @@ export class LevelLoader {
       }
     });
 
-    // Merge all static arena architecture into 1 draw call
+    for (const [key, scenery] of Object.entries(facades)) {
+      arenaGroup.add(scenery.mesh('island_' + key));
+    }
+    // Merge the remaining GLB landmarks by zone.
     for (const [key, bucket] of staticBuckets.entries()) {
       const merged = mergeGeometries(bucket.geoms, false);
       if (!merged) continue;
@@ -749,8 +723,7 @@ export class LevelLoader {
       botWaypoints: botWps.map((w) => w.position),
       hubInteractables,
       rivalBases,
-      rebirthGate,
-      vaultBeacon,
+      rebirthGate: null,
     };
   }
 

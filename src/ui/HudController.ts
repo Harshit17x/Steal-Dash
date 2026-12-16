@@ -250,7 +250,7 @@ export class HudController {
     const zones = [
       { cls: 'hud-mm-zone hud-mm-z3', title: 'Deep Vault' },
       { cls: 'hud-mm-zone hud-mm-z2', title: 'Laser Hall' },
-      { cls: 'hud-mm-zone hud-mm-z1', title: 'The Lobby' },
+      { cls: 'hud-mm-zone hud-mm-z1', title: 'Gold Bank' },
       { cls: 'hud-mm-zone hud-mm-hub', title: 'Home Plaza' },
       { cls: 'hud-mm-base', title: 'Your Base' },
       { cls: 'hud-mm-tower', title: 'Gold Tower' },
@@ -572,8 +572,8 @@ export class HudController {
   }
 
   updateMinimap(playerX: number, playerZ: number, carryingLoot: boolean): void {
-    const leftPct = Math.max(4, Math.min(96, ((playerX + 112) / 160) * 100));
-    const topPct = Math.max(4, Math.min(96, ((playerZ + 76) / 136) * 100));
+    const leftPct = Math.max(4, Math.min(96, ((playerX + 112) / 169) * 100));
+    const topPct = Math.max(4, Math.min(96, ((playerZ + 76) / 143) * 100));
     this.minimapPlayerDot.style.left = `${leftPct.toFixed(1)}%`;
     this.minimapPlayerDot.style.top = `${topPct.toFixed(1)}%`;
 
@@ -715,7 +715,7 @@ export class HudController {
     }
 
     if (s.pedestals.length === 0) {
-      this.objectiveLabelEl.textContent = 'Grab a relic in The Lobby';
+      this.objectiveLabelEl.textContent = 'Grab a relic in Gold Bank';
       this.objectivePctEl.textContent = '0/1';
       this.objectiveFillEl.style.width = '12%';
       return;

@@ -15,29 +15,29 @@ interface SignSpec {
 
 const SIGN_SPECS: readonly SignSpec[] = [
   {
-    title: 'THE LOBBY',
+    title: 'GOLD BANK',
     subtitle: 'EASY · COMMON / UNCOMMON',
-    bg: '#2fd6ff',
+    bg: '#df8d16',
     accent: '#ffffff',
-    pos: [-59.72, 6.05, 20.0],
+    pos: [-59.82, 6.05, 20.0],
     size: [5.0, 1.05],
     rotY: Math.PI * 0.5,
   },
   {
     title: 'LASER HALL',
     subtitle: 'MEDIUM · RARE / EPIC',
-    bg: '#ff3d9a',
+    bg: '#148fce',
     accent: '#ffe6ee',
-    pos: [-78.0, 6.25, -15.72],
+    pos: [-78.0, 6.25, -15.8],
     size: [5.8, 1.05],
     rotY: 0,
   },
   {
     title: 'DEEP VAULT',
     subtitle: 'DANGER · LEGENDARY / MYTHIC',
-    bg: '#ffc531',
+    bg: '#8d43da',
     accent: '#2b3a67',
-    pos: [0, 6.65, -29.72],
+    pos: [0, 6.65, -29.8],
     size: [6.4, 1.08],
     rotY: 0,
   },
@@ -55,10 +55,11 @@ const SIGN_SPECS: readonly SignSpec[] = [
 function createSignAtlasTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 1536;
+  canvas.height = 768;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
+  ctx.scale(3, 3);
 
   SIGN_SPECS.forEach((spec, idx) => {
     const col = idx % 2;
@@ -76,7 +77,7 @@ function createSignAtlasTexture(): THREE.CanvasTexture | null {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    ctx.font = '900 32px "Lilita One", sans-serif';
+    ctx.font = '900 33px "Lilita One", sans-serif';
     ctx.lineWidth = 6;
     ctx.strokeStyle = '#1d2433';
     ctx.strokeText(spec.title, x + 128, y + 48);
