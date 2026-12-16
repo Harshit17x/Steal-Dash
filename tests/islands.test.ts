@@ -3,6 +3,16 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import { NavGrid } from '../src/advanced/guide/NavGrid';
+import { IslandRun } from '../src/dev/IslandRun';
+import { GameStore } from '../src/state/GameStore';
+import { EventBus } from '../src/core/EventBus';
+import { InputManager } from '../src/core/InputManager';
+import { Interactions } from '../src/advanced/interact/Interactions';
+import { PlayerController } from '../src/entities/PlayerController';
+import { sunKeyHunt } from '../src/world/SunKeyHunt';
+import { RivalPlanner } from '../src/advanced/bots/RivalPlanner';
+import { SUN_KEYS } from '../src/data/sunKeys';
+import { LobbyBotManager } from '../src/entities/LobbyBotManager';
 import { LOBBY_BOT_PROFILES } from '../src/data/botConfig';
 import { COURSES } from '../src/data/courseConfig';
 import { HOUSE_TOWER } from '../src/data/layoutV4';
@@ -71,6 +81,59 @@ describe('island layout', () => {
     for (let x = sx; x >= bar.x; x--) {
       for (const offset of [-3, 0, 3]) expect(nav.heightAt(x, sz + offset)).toBe(0);
     }
+  });
+
+  it('leaves a walking route to all four Sun Keys', () => {
+    for (const key of SUN_KEYS) reachable(key.x, key.z);
+  });
+
+  it.each(['keyboard', 'touch'])('walks all four islands and holds to collect the keys with %s controls', mode => {
+    const bus = new EventBus();
+    const store = new GameStore(bus);
+    const player = new PlayerController(store, bus);
+    player.initVisuals(new Map(), new Map(), new THREE.MeshStandardMaterial(), level.playerSpawn);
+    const input = new InputManager();
+    if (mode === 'touch') input.markTouchActive();
+    const interactions = new Interactions();
+    const received: string[] = [];
+    sunKeyHunt(store, interactions, new THREE.Group(), name => received.push(name));
+    const run = new IslandRun(nav, input);
+    const dt = 1 / 60;
+    for (let tick = 0; tick < 120 / dt && store.state.sunKeys.length < 4; tick++) {
+      const snap = input.poll();
+      const yaw = level.playerSpawnYaw;
+      const p = player.position;
+      run.tick(dt, snap, p, yaw, store.state);
+      player.update(dt, snap, yaw, level.staticColliders);
+      interactions.update(dt, { x: p.x, y: p.y, z: p.z, yaw: player.getYaw(),
+        held: !!snap.interactHeld, pressed: snap.interactPressed, blocked: !player.isGrounded() });
+    }
+    expect(received, 'Stopped at ' + player.position.toArray()).toEqual(SUN_KEYS.map(k => k.name));
+    expect(store.state.sunKeys).toEqual(['hub', 'z1', 'z2', 'z3']);
+  });
+
+  it('lets every rival complete a heist on the island layout', () => {
+    const bots = new LobbyBotManager();
+    bots.init(new Map(), new Map(), new Map(), level.rivalBases, level.botWaypoints, new THREE.MeshStandardMaterial());
+    bots.setTargetBotCount(7);
+    const slots = ([1, 2, 3] as const).flatMap(zone =>
+      level[`spawnsZ${zone}`].map(({ x, y, z }) => ({ zone, x, y, z, active: true, rarityRank: zone })));
+    bots.setPlanner(new RivalPlanner(nav, { getSlots: () => slots }));
+    const rivals = bots.getLeaderboardEntries(0).filter(b => !b.isPlayer);
+    expect(rivals.length).toBe(7);
+    const start = new Map(rivals.map(b => [b.id, b.cashPerSec]));
+    let high = 0, missed = 0;
+    for (let tick = 0; tick < 120 * 30; tick++) {
+      bots.update(1 / 30);
+      bots.forEachBotPosition((x, y, z) => {
+        if (nav.heightAt(x, z) === null) missed++;
+        high = Math.max(high, y);
+      });
+    }
+    const idle = bots.getLeaderboardEntries(0).filter(b => !b.isPlayer && b.cashPerSec <= start.get(b.id)!);
+    expect(idle).toEqual([]);
+    expect(missed).toBe(0);
+    expect(high).toBeLessThan(1.5);
   });
 
   it('opens a direct Laser Hall route when unlocked and closes it again after reset', () => {

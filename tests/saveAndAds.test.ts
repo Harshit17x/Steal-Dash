@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventBus } from '../src/core/EventBus';
+import { EconomySystem } from '../src/systems/EconomySystem';
 import { AdManager } from '../src/sdk/AdManager';
 import { CrazyGamesService } from '../src/sdk/CrazyGamesService';
 import { createDefaultSaveData, GameStore } from '../src/state/GameStore';
@@ -49,6 +50,36 @@ describe('SaveManager persistence & cloud reconciliation', () => {
     const loaded = await saveMgr.load();
     expect(loaded.cash).toBe(9999);
     expect(pickNewerSave(createDefaultSaveData(500), cloudSnapshot).cash).toBe(9999);
+  });
+
+  it('keeps the original earning interval through title settings, reloads and a single Play claim', async () => {
+    const start = 1_000_000;
+    const bus = new EventBus();
+    const save = createDefaultSaveData(start);
+    save.pedestals = [{ slotIndex: 0, relicId: 'gold_bar', mutation: 'normal' }];
+    const store = new GameStore(bus, save);
+    const manager = new SaveManager(store, bus);
+    const economy = new EconomySystem(store, bus);
+    const at = start + 3600_000;
+    const expected = economy.checkOfflineEarnings(at).amount;
+    expect(expected).toBeGreaterThan(0);
+    manager.setTitleMode(true);
+    store.setMuted(true);
+    await manager.save(at);
+    const updated = await manager.load();
+    expect(updated.settings.muted).toBe(true);
+    expect(updated.lastSavedTimestamp).toBe(at);
+    expect(economy.checkOfflineEarnings(at).amount).toBe(expected);
+    await manager.save(at + 1000);
+    await manager.load();
+    const grant = economy.checkOfflineEarnings(at + 2000).amount;
+    expect(grant).toBeGreaterThanOrEqual(expected);
+    store.addCash(grant);
+    manager.setTitleMode(false);
+    await manager.save(at + 2000);
+    const claimed = await manager.load();
+    expect(claimed.cash).toBe(grant);
+    expect(economy.checkOfflineEarnings(at + 2000).amount).toBe(0);
   });
 
   it('sanitizes malformed save data safely', () => {

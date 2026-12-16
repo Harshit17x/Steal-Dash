@@ -27,6 +27,22 @@ export interface NavPoint {
   z: number;
 }
 
+// A separation impulse or a turn taken just before a waypoint can push a
+// walker off its planned lane. Check the final step, sliding along the
+// obstacle when possible. Never use the top of that obstacle as the floor.
+export function groundedStep(grid: { heightAt?(x: number, z: number): number | null },
+  from: NavPoint, x: number, z: number): NavPoint | null {
+  if (!grid.heightAt) return null;
+  const usable = (h: number | null): h is number => h !== null && Math.abs(h - from.y) <= 0.8;
+  const y = grid.heightAt(x, z);
+  if (usable(y)) return { x, y, z };
+  const alongX = grid.heightAt(x, from.z);
+  if (usable(alongX) && Math.abs(x - from.x) > 0.0001) return { x, y: alongX, z: from.z };
+  const alongZ = grid.heightAt(from.x, z);
+  if (usable(alongZ) && Math.abs(z - from.z) > 0.0001) return { x: from.x, y: alongZ, z };
+  return null;
+}
+
 const BLOCKED = -1e9;
 const SQRT2 = Math.SQRT2;
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [
@@ -58,6 +74,7 @@ export class NavGrid {
   private heapSize = 0;
 
   private readonly surfaces: AABB[];
+  revision = 0;
 
   constructor(colliders: readonly AABB[], private readonly opts: NavOptions = {}) {
     this.cell = opts.cell ?? 1;
@@ -94,6 +111,7 @@ export class NavGrid {
 
   /** Rebuild on layout changes without invalidating guide, guard and rival references. */
   refresh(): void {
+    this.revision++;
     const usable = this.surfaces;
     const opts = this.opts;
     const n = this.height.length;
@@ -291,7 +309,7 @@ export class NavGrid {
           // No corner cutting.
           const a = this.idx(x + dx, z);
           const b = this.idx(x, z + dz);
-          if (a < 0 || b < 0 || this.height[a] === BLOCKED || this.height[b] === BLOCKED) continue;
+          if (a < 0 || b < 0 || !this.canStep(hy, this.height[a]!) || !this.canStep(hy, this.height[b]!)) continue;
         }
         const ng = this.g[k]! + cost * this.cell + this.penalty[nk]! * cost;
         if (this.stamp[nk] !== s || ng < this.g[nk]!) {
@@ -351,9 +369,8 @@ export class NavGrid {
         const k = this.idx(Math.floor(fx + 0.5 + ox), Math.floor(fz + 0.5 + oz));
         if (k < 0) return false;
         const hk = this.height[k]!;
-        if (hk === BLOCKED || this.penalty[k]! >= 6) return false;
+        if (hk === BLOCKED || this.penalty[k]! >= 6 || !this.canStep(prevH, hk)) return false;
         if (ox === 0 && oz === 0) {
-          if (!this.canStep(prevH, hk)) return false;
           prevH = hk;
         }
       }

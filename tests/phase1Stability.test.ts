@@ -95,11 +95,11 @@ describe('Phase 1 Stability, Texel-Snapped Shadows & Anti-Flash', () => {
       () => {}
     );
 
-    expect(document.body.textContent).toContain('Reduce Flashing');
-    const btns = Array.from(document.body.querySelectorAll('button'));
-    const flashBtn = btns.find((b) => b.textContent?.trim() === 'OFF' && b.closest('.modal-item')?.textContent?.includes('Reduce Flashing'));
-    expect(flashBtn).toBeTruthy();
+    const flashBtn = document.querySelector<HTMLButtonElement>('[data-setting="flashing"]');
+    expect(flashBtn?.getAttribute('aria-label')).toBe('Reduce flashing');
+    expect(flashBtn?.getAttribute('aria-checked')).toBe('false');
     flashBtn?.click();
+    expect(flashBtn?.getAttribute('aria-checked')).toBe('true');
     expect(store.state.settings.reduceFlashing).toBe(true);
 
     const migrated = sanitizeSaveData({ version: 3, cash: 250, settings: { muted: true, quality: 'low' } });

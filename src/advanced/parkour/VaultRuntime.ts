@@ -16,6 +16,7 @@
  * Draw calls per vault: ~8 (merged statics, instanced movers/crumbles/flags/lasers).
  */
 import * as THREE from 'three';
+import { BEAM_COLOR, laserBatch } from '../../world/LaserVisuals';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { AABB } from '../../core/Physics';
 import type { CourseDef, CoursePiece } from '../../data/courseConfig';
@@ -54,7 +55,6 @@ const COL = {
   crumble: 0xa1673f,
   flagOff: 0x9aa4b8,
   flagOn: 0x22c55e,
-  laser: 0xff2d55,
 };
 
 /** Match the sandstone bank, steel hall and violet citadel. */
@@ -197,8 +197,7 @@ export class VaultRuntime {
     let flagI = 0;
 
     const laserCount = courses.reduce((n, c) => n + c.hazards.length, 0);
-    this.laserMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: COL.laser, transparent: true, opacity: 0.85 }), Math.max(1, laserCount));
-    this.laserMesh.name = 'v4_course_lasers';
+    this.laserMesh = laserBatch('v4_course_lasers', laserCount);
     let laserI = 0;
 
     for (const course of courses) {
@@ -469,10 +468,16 @@ export class VaultRuntime {
         const t = (lt + L.def.phase) % cyc;
         L.on = t < L.def.onSec;
         const b = L.box;
-        _m.compose(_p.set((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2), _q.identity(), _s.set(L.on ? b.maxX - b.minX : 0.001, L.on ? b.maxY - b.minY : 0.001, L.on ? b.maxZ - b.minZ : 0.001));
+        const warning = !L.on && cyc - t < 0.38;
+        const width = L.on ? 0.27 : warning ? 0.12 : 0.045;
+        this.laserMesh.setColorAt(L.index, _c.setHex(L.on ? BEAM_COLOR.grid : warning ? BEAM_COLOR.warmup : BEAM_COLOR.off));
+        _s.set(L.def.axis === 'x' ? b.maxX - b.minX : width, width, L.def.axis === 'z' ? b.maxZ - b.minZ : width);
+        if (this.overviewZone !== null && this.overviewZone !== L.course.zone) _s.setScalar(0);
+        _m.compose(_p.set(L.def.x, L.def.y, L.def.z), _q.identity(), _s);
         this.laserMesh.setMatrixAt(L.index, _m);
       }
       this.laserMesh.instanceMatrix.needsUpdate = true;
+      if (this.laserMesh.instanceColor) this.laserMesh.instanceColor.needsUpdate = true;
     }
 
     // Camera cutaway: fade walls and hide the roof while the camera or player is inside.

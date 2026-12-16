@@ -101,7 +101,7 @@ export class EconomySystem {
   checkOfflineEarnings(now = Date.now()): { amount: number; elapsedSeconds: number } {
     const rate = this.recalculateRate();
     const result = calculateOfflineEarnings(
-      this.store.state.lastSavedTimestamp,
+      this.store.state.offlineSince ?? this.store.state.lastSavedTimestamp,
       now,
       rate,
       this.store.getVaultCapHours()

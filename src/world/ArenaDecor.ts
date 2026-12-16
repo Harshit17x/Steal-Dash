@@ -16,7 +16,7 @@ interface SignSpec {
 const SIGN_SPECS: readonly SignSpec[] = [
   {
     title: 'GOLD BANK',
-    subtitle: 'EASY · COMMON / UNCOMMON',
+    subtitle: 'EASY',
     bg: '#df8d16',
     accent: '#ffffff',
     pos: [-59.82, 6.05, 20.0],
@@ -25,7 +25,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   },
   {
     title: 'LASER HALL',
-    subtitle: 'MEDIUM · RARE / EPIC',
+    subtitle: 'MEDIUM',
     bg: '#148fce',
     accent: '#ffe6ee',
     pos: [-78.0, 6.25, -15.8],
@@ -34,16 +34,16 @@ const SIGN_SPECS: readonly SignSpec[] = [
   },
   {
     title: 'DEEP VAULT',
-    subtitle: 'DANGER · LEGENDARY / MYTHIC',
+    subtitle: 'EXPERT',
     bg: '#8d43da',
-    accent: '#2b3a67',
+    accent: '#fbf4ff',
     pos: [0, 6.65, -29.8],
     size: [6.4, 1.08],
     rotY: 0,
   },
   {
     title: 'YOUR BASE',
-    subtitle: 'HOME PLAZA · SAFE',
+    subtitle: 'HOME PLAZA',
     bg: '#5bd16a',
     accent: '#ffffff',
     pos: [0, 2.55, 42.8],
@@ -77,21 +77,28 @@ function createSignAtlasTexture(): THREE.CanvasTexture | null {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    ctx.font = '900 33px "Lilita One", sans-serif';
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#1d2433';
-    ctx.strokeText(spec.title, x + 128, y + 48);
+    // The boards in the world are much wider than the atlas regions.
+    // Scale glyphs to the surface aspect instead of stretching the words.
+    ctx.save();
+    ctx.translate(x + 128, y);
+    ctx.scale(2 * spec.size[1] / spec.size[0], 1);
+    ctx.font = '400 58px "Lilita One", sans-serif';
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = '#152242';
+    ctx.strokeText(spec.title, 0, 46);
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(spec.title, x + 128, y + 48);
-
-    ctx.font = '700 15px "Fredoka", sans-serif';
+    ctx.fillText(spec.title, 0, 46);
+    ctx.font = '600 32px "Fredoka", sans-serif';
+    ctx.strokeText(spec.subtitle, 0, 96);
     ctx.fillStyle = spec.accent;
-    ctx.fillText(spec.subtitle, x + 128, y + 92);
+    ctx.fillText(spec.subtitle, 0, 96);
+    ctx.restore();
   });
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.flipY = false;
+  tex.anisotropy = 4;
   return tex;
 }
 

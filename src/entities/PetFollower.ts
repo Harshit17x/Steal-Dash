@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { animateCompanion, companion } from './Companion';
 import type { EventBus } from '../core/EventBus';
 import { RARITY_COLORS } from '../data/lootConfig';
 import { PET_BY_ID, type PetVariant, VARIANT_MULTIPLIER } from '../data/petConfig';
@@ -30,11 +31,6 @@ RADAR_ARROW_GEO.rotateX(-Math.PI * 0.5);
 
 export class PetFollower {
   readonly group = new THREE.Group();
-  private petGeometries = new Map<string, THREE.BufferGeometry>();
-  private paletteMaterial: THREE.MeshStandardMaterial | null = null;
-  private goldenMaterial: THREE.MeshStandardMaterial;
-  private diamondMaterial: THREE.MeshStandardMaterial;
-  private rainbowMaterial: THREE.MeshStandardMaterial;
   private auraMaterials = new Map<string, THREE.MeshBasicMaterial>();
   private radarMaterial = new THREE.MeshBasicMaterial({ color: 0x2fd6ff });
   private orbiters: ActivePetOrbiter[] = [];
@@ -44,39 +40,11 @@ export class PetFollower {
 
   constructor(private store: GameStore, private bus?: EventBus) {
     this.group.name = 'player_pets_root';
-    this.goldenMaterial = new THREE.MeshStandardMaterial({
-      color: 0xfde047,
-      roughness: 0.28,
-      metalness: 0.65,
-      emissive: 0x713f12,
-      emissiveIntensity: 0.35,
-    });
-    this.diamondMaterial = new THREE.MeshStandardMaterial({
-      color: 0xb8f3ff,
-      roughness: 0.14,
-      metalness: 0.25,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.28,
-      transparent: true,
-      opacity: 0.86,
-      flatShading: true,
-    });
-    this.rainbowMaterial = new THREE.MeshStandardMaterial({
-      color: 0xff4df0,
-      roughness: 0.3,
-      metalness: 0.25,
-      emissive: 0x4c1d95,
-      emissiveIntensity: 0.22,
-    });
   }
 
-  init(
-    petGeometries: Map<string, THREE.BufferGeometry>,
-    paletteMaterial: THREE.MeshStandardMaterial
-  ): void {
-    this.petGeometries = petGeometries;
-    this.paletteMaterial = paletteMaterial;
-    this.syncEquippedPets(new THREE.Vector3(-38, 0.8, -4));
+  init(_petGeometries: Map<string, THREE.BufferGeometry>, _paletteMaterial: THREE.MeshStandardMaterial,
+    spawn = new THREE.Vector3(-38, 0.15, 20)): void {
+    this.syncEquippedPets(spawn);
   }
 
   private getPetVariant(p: { isGolden: boolean; variant?: PetVariant }): PetVariant {
@@ -167,17 +135,7 @@ export class PetFollower {
       if (existingIds.has(pet.uid)) continue;
       const cfg = PET_BY_ID[pet.petId];
       const variant = this.getPetVariant(pet);
-      const geo = (cfg ? this.petGeometries.get(cfg.meshName) : undefined) ?? new THREE.BoxGeometry(0.45, 0.45, 0.45);
-      const mat =
-        variant === 'golden'
-          ? this.goldenMaterial
-          : variant === 'diamond'
-            ? this.diamondMaterial
-            : variant === 'rainbow'
-              ? this.rainbowMaterial
-              : (this.paletteMaterial ?? this.goldenMaterial);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = true;
+      const mesh = companion(pet.petId, variant);
       const startPos = anchorPos.clone().add(new THREE.Vector3(1.2, 0.5, 1.2));
       mesh.position.copy(startPos);
       this.group.add(mesh);
@@ -235,7 +193,6 @@ export class PetFollower {
     nearestRelicPos?: THREE.Vector3 | null
   ): void {
     this.elapsed += dt;
-    this.rainbowMaterial.color.setHSL((this.elapsed * 0.35) % 1, 0.82, 0.58);
     this.syncEquippedPets(playerPos);
 
     if (!this.hasPrevPlayer) {
@@ -270,6 +227,11 @@ export class PetFollower {
       const targetX = playerPos.x - fwdX * backDist + rightX * sideDist;
       const targetZ = playerPos.z - fwdZ * backDist + rightZ * sideDist;
 
+      // Recover instantly on teleports instead of springing across the whole map.
+      if (Math.hypot(targetX - orb.position.x, targetZ - orb.position.z) > 9) {
+        orb.position.set(targetX, playerPos.y + 0.5, targetZ);
+        orb.velocity.set(0, 0, 0);
+      }
       const ax = (targetX - orb.position.x) * stiffness - orb.velocity.x * damping;
       const az = (targetZ - orb.position.z) * stiffness - orb.velocity.z * damping;
 
@@ -287,7 +249,7 @@ export class PetFollower {
         ? groundY + 1.25 + Math.sin(this.elapsed * 3.1 + i * 1.3) * 0.16
         : isFollowing
           ? groundY + 0.42 + Math.abs(Math.sin(this.elapsed * 9.5 + i * 0.9)) * 0.28
-          : groundY + 0.34;
+          : groundY + 0.402;
       orb.position.y = THREE.MathUtils.lerp(orb.position.y, targetY, Math.min(1, 12 * dt));
 
       // Face movement direction while trailing, then smoothly face forward on sit
@@ -301,6 +263,7 @@ export class PetFollower {
       orb.mesh.position.copy(orb.position);
       orb.mesh.rotation.set(0, orb.yaw, 0);
       orb.mesh.scale.setScalar(orb.baseScale);
+      animateCompanion(orb.mesh, this.elapsed + i, orb.sitting);
 
       // Distinct idle/personality animations per pet
       if (orb.petId === 'blocky_pup') {

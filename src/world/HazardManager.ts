@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BEAM_COLOR, laserBatch } from './LaserVisuals';
 import { capsuleIntersectsAABB, type AABB, type CapsuleCollider } from '../core/Physics';
 import type { GameStore } from '../state/GameStore';
 import type { HazardDescriptor, LaunchPadNode, ZoneId } from '../world/LevelLoader';
@@ -14,8 +15,6 @@ export interface RuntimeHazard {
   crumblePopTimer: number;
   laserCategory: 'static' | 'sweep' | 'grid';
   laserState: 'off' | 'warmup' | 'active';
-  laserScale: number;
-  laserBrightness: number;
   collider?: AABB;
   culled: boolean;
 }
@@ -28,11 +27,6 @@ export interface HazardTickResult {
   anyLaserWarmup: boolean;
 }
 
-const LASER_COLOR_HEX: Record<'static' | 'sweep' | 'grid', number> = {
-  static: 0xff2244, // Red = jump it
-  sweep: 0xff48b0,  // Pink = time the sweep
-  grid: 0xfbbf24,   // Gold = timed Vault grid
-};
 
 const LASER_GRID_PERIOD = 3.6;
 const LASER_GRID_OFF = 1.2;
@@ -79,7 +73,6 @@ export class HazardManager {
   private platformMesh: THREE.InstancedMesh | null = null;
   private launchRingMesh: THREE.InstancedMesh | null = null;
 
-  private laserBaseSize = new THREE.Vector3(1, 1, 1);
   private sawBaseSize = new THREE.Vector3(1, 1, 1);
   private spotlightBaseSize = new THREE.Vector3(1, 1, 1);
   private crumbleBaseSize = new THREE.Vector3(1, 1, 1);
@@ -128,77 +121,12 @@ export class HazardManager {
     const platforms = descriptors.filter((d) => d.kind === 'platform');
 
     if (lasers.length > 0) {
-      this.laserBaseSize.copy(lasers[0]!.size);
-      const injectInstancedEmissive = (mat: THREE.MeshStandardMaterial) => {
-        mat.onBeforeCompile = (shader) => {
-          shader.fragmentShader = shader.fragmentShader.replace(
-            '#include <emissivemap_fragment>',
-            `#include <emissivemap_fragment>
-            #ifdef USE_INSTANCING_COLOR
-              totalEmissiveRadiance *= vColor.rgb;
-            #endif`
-          );
-        };
-      };
-      const laserMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0xffffff,
-        emissiveIntensity: 1.0,
-        roughness: 0.4,
-        metalness: 0,
-      });
-      injectInstancedEmissive(laserMat);
-      this.laserMesh = new THREE.InstancedMesh(lasers[0]!.geometry, laserMat, lasers.length);
-      this.laserMesh.castShadow = false;
-      this.group.add(this.laserMesh);
-
-      // Camera-facing additive glow billboard around each laser bar
-      const glowGeo = new THREE.PlaneGeometry(1, 1);
-      const glowMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.85,
-        roughness: 0.5,
-        metalness: 0,
-        transparent: true,
-        opacity: 0.44,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      injectInstancedEmissive(glowMat);
-      this.laserGlowMesh = new THREE.InstancedMesh(glowGeo, glowMat, lasers.length);
-      this.laserGlowMesh.castShadow = false;
-      this.group.add(this.laserGlowMesh);
-
-      // Emitter housings at both ends + colored floor warning line
-      const emitGeo = new THREE.BoxGeometry(0.45, 0.45, 0.45);
-      const emitMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.25,
-        roughness: 0.55,
-        metalness: 0.1,
-      });
-      injectInstancedEmissive(emitMat);
-      this.laserEmitterMesh = new THREE.InstancedMesh(emitGeo, emitMat, lasers.length * 2);
-      this.laserEmitterMesh.castShadow = false;
-
-      const lineGeo = new THREE.BoxGeometry(1, 0.025, 1);
-      const lineMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        emissive: 0xffffff,
-        emissiveIntensity: 0.35,
-        roughness: 0.75,
-        metalness: 0,
-        transparent: true,
-        opacity: 0.28,
-        depthWrite: false,
-      });
-      injectInstancedEmissive(lineMat);
-      this.laserFloorLineMesh = new THREE.InstancedMesh(lineGeo, lineMat, lasers.length);
-      this.laserFloorLineMesh.castShadow = false;
-      this.group.add(this.laserEmitterMesh, this.laserFloorLineMesh);
+      const box = new THREE.BoxGeometry();
+      this.laserMesh = laserBatch('laser_core', lasers.length, box);
+      this.laserGlowMesh = laserBatch('laser_glow', lasers.length, new THREE.PlaneGeometry(), 0.23);
+      this.laserEmitterMesh = laserBatch('laser_emitter', lasers.length * 2, new THREE.BoxGeometry(0.49, 0.49, 0.49));
+      this.laserFloorLineMesh = laserBatch('laser_warning', lasers.length, box, 0.58);
+      this.group.add(this.laserMesh, this.laserGlowMesh, this.laserEmitterMesh, this.laserFloorLineMesh);
 
       lasers.forEach((desc, idx) => {
         const laserCategory: RuntimeHazard['laserCategory'] = desc.isGrid
@@ -206,35 +134,6 @@ export class HazardManager {
           : desc.speed > 0 && desc.range > 0
             ? 'sweep'
             : 'static';
-        const baseHex = LASER_COLOR_HEX[laserCategory];
-        this.colorTmp.setHex(baseHex);
-        this.laserMesh!.setColorAt(idx, this.colorTmp);
-        this.laserGlowMesh!.setColorAt(idx, this.colorTmp);
-        this.laserFloorLineMesh!.setColorAt(idx, this.colorTmp);
-        this.laserEmitterMesh!.setColorAt(idx * 2, this.colorTmp);
-        this.laserEmitterMesh!.setColorAt(idx * 2 + 1, this.colorTmp);
-
-        const horiz = desc.size.x >= desc.size.z;
-        const halfSpan = (horiz ? desc.size.x : desc.size.z) * 0.5;
-        for (let end = 0; end < 2; end++) {
-          const sign = end === 0 ? -1 : 1;
-          this.dummy.position.set(
-            desc.basePosition.x + (horiz ? sign * halfSpan : 0),
-            desc.basePosition.y,
-            desc.basePosition.z + (horiz ? 0 : sign * halfSpan)
-          );
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(1, 1, 1);
-          this.dummy.updateMatrix();
-          this.laserEmitterMesh!.setMatrixAt(idx * 2 + end, this.dummy.matrix);
-        }
-
-        const lineW = horiz ? desc.size.x + (desc.axis === 'x' ? desc.range * 2 : 0) : 0.34 + (desc.axis === 'x' ? desc.range * 2 : 0);
-        const lineD = horiz ? 0.34 + (desc.axis === 'z' ? desc.range * 2 : 0) : desc.size.z + (desc.axis === 'z' ? desc.range * 2 : 0);
-        this.dummy.position.set(desc.basePosition.x, 0.03, desc.basePosition.z);
-        this.dummy.scale.set(lineW, 1, lineD);
-        this.dummy.updateMatrix();
-        this.laserFloorLineMesh!.setMatrixAt(idx, this.dummy.matrix);
 
         this.hazards.push({
           desc,
@@ -246,17 +145,9 @@ export class HazardManager {
           crumblePopTimer: 0,
           laserCategory,
           laserState: 'active',
-          laserScale: 1.0,
-          laserBrightness: 1.0,
           culled: false,
         });
       });
-      this.laserEmitterMesh.instanceMatrix.needsUpdate = true;
-      this.laserFloorLineMesh.instanceMatrix.needsUpdate = true;
-      if (this.laserMesh.instanceColor) this.laserMesh.instanceColor.needsUpdate = true;
-      if (this.laserGlowMesh.instanceColor) this.laserGlowMesh.instanceColor.needsUpdate = true;
-      if (this.laserFloorLineMesh.instanceColor) this.laserFloorLineMesh.instanceColor.needsUpdate = true;
-      if (this.laserEmitterMesh.instanceColor) this.laserEmitterMesh.instanceColor.needsUpdate = true;
     }
 
     if (saws.length > 0) {
@@ -297,8 +188,6 @@ export class HazardManager {
           crumblePopTimer: 0,
           laserCategory: 'static',
           laserState: 'active',
-          laserScale: 1,
-          laserBrightness: 1,
           culled: false,
         });
       });
@@ -331,8 +220,6 @@ export class HazardManager {
           crumblePopTimer: 0,
           laserCategory: 'static',
           laserState: 'active',
-          laserScale: 1,
-          laserBrightness: 1,
           culled: false,
         });
       });
@@ -367,8 +254,6 @@ export class HazardManager {
           crumblePopTimer: 0,
           laserCategory: 'static',
           laserState: 'active',
-          laserScale: 1,
-          laserBrightness: 1,
           collider,
           culled: false,
         });
@@ -403,8 +288,6 @@ export class HazardManager {
           crumblePopTimer: 0,
           laserCategory: 'static',
           laserState: 'active',
-          laserScale: 1,
-          laserBrightness: 1,
           collider,
           culled: false,
         });
@@ -514,8 +397,6 @@ export class HazardManager {
         } else if (d.kind === 'laser') {
           const pulse = evaluateLaserPulseState(this.elapsed, d.phase, h.laserCategory === 'grid');
           h.laserState = pulse.state;
-          h.laserScale = pulse.scale;
-          h.laserBrightness = pulse.brightness;
           if (pulse.state === 'warmup') anyLaserWarmup = true;
           const dist = Math.hypot(
             player.position.x - h.currentPos.x,
@@ -648,7 +529,6 @@ export class HazardManager {
   }
 
   private syncTransforms(): void {
-    let laserColorDirty = false;
     let crumbleColorDirty = false;
     for (const h of this.hazards) {
       this.dummy.position.copy(h.currentPos);
@@ -659,6 +539,7 @@ export class HazardManager {
         if (h.desc.kind === 'laser' && this.laserMesh) {
           this.laserMesh.setMatrixAt(h.instanceIndex, this.dummy.matrix);
           if (this.laserGlowMesh) this.laserGlowMesh.setMatrixAt(h.instanceIndex, this.dummy.matrix);
+          this.laserFloorLineMesh?.setMatrixAt(h.instanceIndex, this.dummy.matrix);
           if (this.laserEmitterMesh) {
             this.laserEmitterMesh.setMatrixAt(h.instanceIndex * 2, this.dummy.matrix);
             this.laserEmitterMesh.setMatrixAt(h.instanceIndex * 2 + 1, this.dummy.matrix);
@@ -679,23 +560,29 @@ export class HazardManager {
 
       if (h.desc.kind === 'laser' && this.laserMesh) {
         const horiz = h.desc.size.x >= h.desc.size.z;
-        const beamS = h.laserScale;
-        const sx = (h.desc.size.x / Math.max(0.01, this.laserBaseSize.x)) * (horiz ? 1 : beamS);
-        const sy = (h.desc.size.y / Math.max(0.01, this.laserBaseSize.y)) * beamS;
-        const sz = (h.desc.size.z / Math.max(0.01, this.laserBaseSize.z)) * (horiz ? beamS : 1);
-        this.dummy.scale.set(sx * (beamS > 0 ? 1 : 0), sy, sz * (beamS > 0 ? 1 : 0));
+        const size = h.desc.size;
+        const warm = h.laserState === 'warmup', off = h.laserState === 'off';
+        const hue = BEAM_COLOR[off ? 'off' : warm ? 'warmup' : h.laserCategory];
+        this.colorTmp.setHex(hue);
+        this.laserMesh.setColorAt(h.instanceIndex, this.colorTmp);
+        this.laserGlowMesh?.setColorAt(h.instanceIndex, this.colorTmp);
+        for (const end of [0, 1]) this.laserEmitterMesh?.setColorAt(h.instanceIndex * 2 + end, this.colorTmp);
+        const thickness = warm ? 0.15 : 0.29;
+        this.dummy.scale.set(horiz ? size.x : Math.max(size.x, thickness),
+          Math.max(size.y, thickness) * (warm ? 0.55 : 1), horiz ? Math.max(size.z, thickness) : size.z);
+        if (off) this.dummy.scale.setScalar(0);
         this.dummy.updateMatrix();
         this.laserMesh.setMatrixAt(h.instanceIndex, this.dummy.matrix);
-
-        if (h.laserCategory === 'grid') {
-          this.colorTmp.setHex(LASER_COLOR_HEX[h.laserCategory]).multiplyScalar(h.laserBrightness);
-          this.laserMesh.setColorAt(h.instanceIndex, this.colorTmp);
-          if (this.laserGlowMesh) this.laserGlowMesh.setColorAt(h.instanceIndex, this.colorTmp);
-          laserColorDirty = true;
+        if (this.laserFloorLineMesh) {
+          this.dummy.position.y = 0.085;
+          this.dummy.scale.set(horiz ? size.x : 0.42, 0.025, horiz ? 0.42 : size.z);
+          this.dummy.updateMatrix();
+          this.laserFloorLineMesh.setMatrixAt(h.instanceIndex, this.dummy.matrix);
+          this.laserFloorLineMesh.setColorAt(h.instanceIndex, this.colorTmp);
         }
 
         if (this.laserGlowMesh) {
-          if (beamS <= 0.01) {
+          if (off) {
             this.dummy.scale.set(0, 0, 0);
             this.dummy.updateMatrix();
             this.laserGlowMesh.setMatrixAt(h.instanceIndex, this.dummy.matrix);
@@ -778,15 +665,11 @@ export class HazardManager {
       }
     }
 
-    if (this.laserMesh) {
-      this.laserMesh.instanceMatrix.needsUpdate = true;
-      if (laserColorDirty && this.laserMesh.instanceColor) this.laserMesh.instanceColor.needsUpdate = true;
+    for (const mesh of [this.laserMesh, this.laserGlowMesh, this.laserEmitterMesh, this.laserFloorLineMesh]) {
+      if (!mesh) continue;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
-    if (this.laserGlowMesh) {
-      this.laserGlowMesh.instanceMatrix.needsUpdate = true;
-      if (laserColorDirty && this.laserGlowMesh.instanceColor) this.laserGlowMesh.instanceColor.needsUpdate = true;
-    }
-    if (this.laserEmitterMesh) this.laserEmitterMesh.instanceMatrix.needsUpdate = true;
     if (this.sawMesh) this.sawMesh.instanceMatrix.needsUpdate = true;
     if (this.spotlightMesh) this.spotlightMesh.instanceMatrix.needsUpdate = true;
     if (this.crumbleMesh) {

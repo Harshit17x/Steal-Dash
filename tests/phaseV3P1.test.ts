@@ -83,6 +83,27 @@ describe('V3 Phase 1: A1 Shoe Shop & Speed, A9 Settings, A4 StealPromptUI', () =
     expect(clamped.settings.cameraSensitivity).toBe(2.0);
   });
 
+  it('accepts single-event camera drags and keeps small right clicks for gadgets', () => {
+    const canvas = document.createElement('canvas');
+    const input = new InputManager();
+    input.attach(canvas, undefined, 'desktop');
+    try {
+      const drag = (x: number) => {
+        canvas.dispatchEvent(new MouseEvent('pointerdown', { button: 2, clientX: 10 }));
+        window.dispatchEvent(new MouseEvent('pointermove', { buttons: 2, clientX: x }));
+        window.dispatchEvent(new MouseEvent('pointerup', { button: 2, clientX: x }));
+        return input.poll();
+      };
+      expect(drag(13)).toMatchObject({ cameraYawDelta: 0, gadgetPressed: true });
+      const flick = drag(34);
+      expect(flick.cameraYawDelta).toBeCloseTo(-20 * 0.005);
+      expect(flick.gadgetPressed).toBe(false);
+      expect(input.poll().cameraYawDelta).toBe(0);
+    } finally {
+      input.detach();
+    }
+  });
+
   it('applies camera sensitivity and invertX/Y in InputManager without losing look sign control', () => {
     const input = new InputManager();
     input.addTouchLookDelta(10, 10);

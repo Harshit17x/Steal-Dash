@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { groundedStep, type NavGrid, type NavPoint } from '../advanced/guide/NavGrid';
 import { bakeOutline } from '../advanced/perf/OutlineBake';
 import type { EventBus } from '../core/EventBus';
 import { pointInsideAABB, type AABB } from '../core/Physics';
@@ -10,7 +11,8 @@ export type WardenState = 'PATROL' | 'ALERT' | 'CHASE' | 'RETURN';
 
 const VISION_RANGE = 18.5;
 const VISION_COS_HALF_ANGLE = Math.cos((55 * Math.PI) / 180);
-const ALERT_DURATION = 0.45;
+const ALERT_DURATION = 0.8;
+const SEARCH_SECONDS = 2.2;
 const CATCH_RADIUS = 1.95;
 
 export class WardenAI {
@@ -20,8 +22,14 @@ export class WardenAI {
   private state: WardenState = 'PATROL';
   private waypoints: THREE.Vector3[] = [];
   private wpIndex = 0;
+  private nav?: NavGrid;
+  private path: NavPoint[] = [];
+  private pathIndex = 0;
+  private nextRepath = 0;
   private yaw = 0;
   private alertTimer = 0;
+  private unseenTime = 0;
+  private lastSeen = new THREE.Vector3();
   private chaseTmp = new THREE.Vector3();
   private walkPhase = 0;
   private armL: THREE.Object3D | null = null;
@@ -139,6 +147,11 @@ export class WardenAI {
     }
   }
 
+  setNavigation(nav: NavGrid): void {
+    this.nav = nav;
+    this.nextRepath = 0;
+  }
+
   getState(): WardenState {
     return this.state;
   }
@@ -152,6 +165,7 @@ export class WardenAI {
   private setState(next: WardenState): void {
     if (this.state === next) return;
     this.state = next;
+    this.nextRepath = 0;
     this.store.wardenState = next;
     const chasing = next === 'ALERT' || next === 'CHASE';
     this.eyeMat.color.setHex(chasing ? 0xff2e4c : 0xffb020);
@@ -226,10 +240,16 @@ export class WardenAI {
       }
 
       case 'ALERT': {
+        if (!decoyPosition && (!playerInZone3 || playerInSafeHub || player.isCloaked())) {
+          this.setState('RETURN');
+          break;
+        }
         const lookTarget = decoyPosition ?? player.position;
         this.facePoint(lookTarget, dt * 10);
         this.alertTimer -= dt;
         if (this.alertTimer <= 0) {
+          this.lastSeen.copy(lookTarget);
+          this.unseenTime = 0;
           this.setState('CHASE');
         }
         break;
@@ -244,7 +264,18 @@ export class WardenAI {
           break;
         }
 
-        const chaseTarget = decoyPosition ?? player.position;
+        // A pillar breaks contact. Search the last known position instead of
+        // tracking through walls indefinitely. A fresh spotlight ping renews it.
+        const visible = this.position.distanceToSquared(player.position) <= 26 ** 2 &&
+          this.clearLine(player.position, 1.5);
+        if (decoyPosition || spotlightTriggered || visible) {
+          this.lastSeen.copy(decoyPosition ?? player.position);
+          this.unseenTime = 0;
+        } else if ((this.unseenTime += dt) > SEARCH_SECONDS) {
+          this.setState('RETURN');
+          break;
+        }
+        const chaseTarget = this.lastSeen;
         // Never leave its own zone (falls back to the Safe Hub line without a territory).
         if (territory) {
           this.chaseTmp.set(
@@ -256,14 +287,16 @@ export class WardenAI {
           this.chaseTmp.set(chaseTarget.x, 0, Math.min(chaseTarget.z, safeZone.minZ - 1.2));
         }
         const clampedTarget = this.chaseTmp;
-        this.moveToward(clampedTarget, PLAYER_BASE_SPEED * 1.15, dt);
+        // Explorers can pull away on foot. A relic makes escape a real chase.
+        this.moveToward(clampedTarget, PLAYER_BASE_SPEED * (this.store.heldLoot ? 1.15 : 0.92), dt);
 
         if (!decoyPosition && !player.isCloaked() && !player.isInvulnerable()) {
           const dist = Math.hypot(
             player.position.x - this.position.x,
             player.position.z - this.position.z
           );
-          if (dist <= CATCH_RADIUS && Math.abs(player.position.y - this.position.y) < 3.0) {
+          if (dist <= CATCH_RADIUS && Math.abs(player.position.y - this.position.y) < 3.0 &&
+              this.clearLine(player.position, 1.5)) {
             caughtPlayer = true;
             this.setState('RETURN');
           }
@@ -324,23 +357,58 @@ export class WardenAI {
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
     const dot = (dx / dist) * fwdX + (dz / dist) * fwdZ;
-    return dot >= VISION_COS_HALF_ANGLE;
+    return dot >= VISION_COS_HALF_ANGLE && this.clearLine(targetPos, 1.5);
+  }
+
+  // Eye height for vision, step height for choosing a direct route.
+  private clearLine(target: THREE.Vector3, clearance: number): boolean {
+    if (!this.nav) return true;
+    const dx = target.x - this.position.x, dz = target.z - this.position.z;
+    const steps = Math.ceil(Math.hypot(dx, dz) / (this.nav.cell * 0.4));
+    for (let i = 1; i <= steps; i++) {
+      const y = this.nav.heightAt(this.position.x + dx * i / steps, this.position.z + dz * i / steps);
+      if (y === null || Math.abs(y - this.position.y) > clearance) return false;
+    }
+    return true;
   }
 
   private moveToward(target: THREE.Vector3, speed: number, dt: number): boolean {
-    const dx = target.x - this.position.x;
-    const dz = target.z - this.position.z;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 0.4) return true;
-
-    this.facePoint(target, dt * 10);
-    const step = Math.min(dist, speed * dt);
-    this.position.x += (dx / dist) * step;
-    this.position.z += (dz / dist) * step;
+    const here = this.position;
+    if (Math.hypot(target.x - here.x, target.z - here.z) < 0.4) {
+      this.nextRepath = 0;
+      return true;
+    }
+    let goal: NavPoint = target;
+    this.nextRepath -= dt;
+    if (this.nav && !this.clearLine(target, 0.7)) {
+      if (this.nextRepath <= 0) {
+        const route = this.nav.findPath(here.x, here.y, here.z, target.x, 0, target.z, 4000);
+        this.path = route.points;
+        this.pathIndex = this.path.length > 1 ? 1 : 0;
+        this.nextRepath = 0.4;
+      }
+      const wp = this.path[this.pathIndex];
+      if (wp && Math.hypot(wp.x - here.x, wp.z - here.z) < 0.2) this.pathIndex++;
+      const next = this.path[this.pathIndex];
+      // An unreachable patrol point can be skipped. Never cross the last wall to a player.
+      if (!next) return this.state !== 'CHASE';
+      goal = next;
+    } else {
+      this.nextRepath = 0;
+    }
+    this.facePoint(goal, dt * 10);
+    const dx = goal.x - here.x, dz = goal.z - here.z;
+    const step = Math.min(1, speed * dt / Math.max(0.001, Math.hypot(dx, dz)));
+    const x = here.x + dx * step, z = here.z + dz * step;
+    if (!this.nav) here.set(x, here.y, z);
+    else {
+      const next = groundedStep(this.nav, here, x, z);
+      if (next) here.set(next.x, THREE.MathUtils.damp(here.y, next.y, 16, dt), next.z);
+    }
     return false;
   }
 
-  private facePoint(target: THREE.Vector3, lerpFactor: number): void {
+  private facePoint(target: NavPoint, lerpFactor: number): void {
     const dx = target.x - this.position.x;
     const dz = target.z - this.position.z;
     if (Math.hypot(dx, dz) < 0.01) return;

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ZONE_LIGHT_PROFILES } from '../src/core/GameEngine';
 import { BlobShadowPool } from '../src/world/BlobShadowPool';
+import { laserBatch } from '../src/world/LaserVisuals';
 
 function readUtf8(relPath: string): string {
   return new TextDecoder('utf-8').decode(readFileSync(resolve(process.cwd(), relPath)));
@@ -32,7 +33,15 @@ describe('Phase 2 Lighting Rig, Blob Shadows & 4-Zone Palette', () => {
     expect(ZONE_LIGHT_PROFILES.z3.sunIntensity).toBeLessThan(ZONE_LIGHT_PROFILES.hub.sunIntensity);
   });
 
-  it('uses MeshStandardMaterial with roughness 0.75 and metalness 0 across world meshes and pads/lasers', () => {
+  it('keeps laser signals independent of day/night lighting, fog and tone mapping', () => {
+    const batch = laserBatch('test', 2);
+    expect(batch.material).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(batch.material.toneMapped).toBe(false);
+    expect(batch.material.fog).toBe(false);
+    expect(batch.material.depthWrite).toBe(true);
+  });
+
+  it('uses MeshStandardMaterial with roughness 0.75 and metalness 0 across world meshes and pads', () => {
     const files = [
       'src/world/LevelLoader.ts',
       'src/world/HazardManager.ts',

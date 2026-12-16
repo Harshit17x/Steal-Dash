@@ -6,12 +6,14 @@ import { VaultRuntime } from './advanced/parkour/VaultRuntime';
 import { COURSES } from './data/courseConfig';
 import './styles/tokens.css';
 import './styles/components.css';
-import './styles/loading.css';
 import './styles/hud.css';
 import './styles/modals.css';
 import './styles/mobile.css';
 import * as THREE from 'three';
-import { injectIconSprite } from './ui/icons';
+import { injectIconSprite, createIcon } from './ui/icons';
+import { keyAvoid, patrolCrossing, SUN_KEYS, type KeyId } from './data/sunKeys';
+import { sunKeyHunt } from './world/SunKeyHunt';
+import './styles/islandUI.css';
 import { Toasts, toastSink } from './ui/Toasts';
 import { NotificationLog } from './ui/NotificationLog';
 import { NotificationDirector } from './ui/notify/NotificationDirector';
@@ -34,7 +36,7 @@ import { GameStore } from './state/GameStore';
 import { SaveManager } from './state/SaveManager';
 import { AnalyticsTracker } from './systems/AnalyticsTracker';
 import { BlackMarketSystem, formatCountdownMmSs } from './systems/BlackMarketSystem';
-import { EconomySystem, formatVaultRemainingText } from './systems/EconomySystem';
+import { EconomySystem } from './systems/EconomySystem';
 import { getDailyChestStatus } from './systems/DailyChestSystem';
 import { GadgetSystem } from './systems/GadgetSystem';
 import { QuestSystem } from './systems/QuestSystem';
@@ -45,7 +47,8 @@ import { formatCash, HudController } from './ui/HudController';
 import { MobileControls } from './ui/MobileControls';
 import { BOOST_COIN_COST, ModalManager, triggerHouseFloorCelebration } from './ui/ModalManager';
 import { ADS_ENABLED } from './sdk/AdManager';
-import { TitleScreen } from './ui/TitleScreen';
+import { islandMapButton } from './ui/TitleScreen';
+import { heistArt } from './ui/art/Heist';
 import { ArenaDecor } from './world/ArenaDecor';
 import { BlobShadowPool, type BlobShadowEntry } from './world/BlobShadowPool';
 import { CoinPool } from './world/CoinPool';
@@ -92,23 +95,17 @@ async function bootstrap(): Promise<void> {
   const loadingOverlay = document.getElementById('loading-overlay') as HTMLElement;
   const loadingBarFill = document.getElementById('loading-bar-fill') as HTMLElement;
   const loadingPct = document.getElementById('loading-pct') as HTMLElement;
-  const loadingRunner = document.getElementById('loading-runner') as HTMLElement;
-  const loadingTip = document.getElementById('loading-tip') as HTMLElement;
-  const loadingStatus = document.getElementById('loading-status') as HTMLElement;
-
-  const loadingTips = [
-    'Hold JUMP into orange-trimmed ledges to auto-mantle up!',
-    'Vault checkpoints save your climb — don’t rush over beams.',
-    'Keep holding Interact to crack vault cages before guards converge!',
-    'Heavier relics emit louder footsteps and slow your escape!',
-    'Rainbow relics earn 10× cash!',
-    "The Warden can't enter Home Plaza.",
-  ];
-  let tipIndex = 0;
-  const tipTimer = window.setInterval(() => {
-    tipIndex = (tipIndex + 1) % loadingTips.length;
-    loadingTip.textContent = loadingTips[tipIndex]!;
-  }, 2200);
+  const loadingStatus = document.getElementById('loading-status')!;
+  document.getElementById('loading-art')!.innerHTML = heistArt;
+  const progress = (percent: number, message: string) => {
+    loadingBarFill.style.width = loadingPct.textContent = Math.round(percent) + '%';
+    loadingStatus.textContent = message;
+  };
+  const mode = import.meta.env.DEV ? new URLSearchParams(location.search).get('islandRun') : null;
+  const qa = mode === 'mobile' || mode === 'desktop' || mode === 'heist' ? mode : null;
+  const levelLoader = new LevelLoader();
+  const levelReady = levelLoader.loadAll(pct =>
+    progress(pct * 0.88, pct < 70 ? 'Building the islands…' : 'Placing the relics…'));
 
   injectIconSprite();
   const toasts = new Toasts(hudRoot, { maxVisible: 2 });
@@ -127,53 +124,60 @@ async function bootstrap(): Promise<void> {
     showChip: (n) => baseSink.showChip(n),
   });
   notifier.on('quiet', () => toasts.setQuiet(notifier.isQuiet));
-  const notifyLog = new NotificationLog(hudRoot, notifier);
+  const bus = new EventBus();
+  const notifyLog = new NotificationLog(modalRoot, notifier, {
+    onOpenChange: open => bus.emit(open ? 'MODAL_OPENED' : 'MODAL_CLOSED', { modalId: 'notifications' }),
+  });
   const locatorCompass = new LocatorCompass(hudRoot);
 
-  const bus = new EventBus();
   const sdk = new CrazyGamesService(bus);
-  await sdk.init();
+  if (!qa) await sdk.init();
   sdk.loadingStart();
 
   const store = new GameStore(bus);
-  const saveManager = new SaveManager(store, bus);
+  const saveManager = new SaveManager(store, bus, !qa);
+  saveManager.setTitleMode(true);
   saveManager.setCloudAdapter(sdk.getCloudStorageAdapter());
 
   const audio = new AudioManager(bus);
+  // The game starts automatically. Web Audio needs an actual user gesture.
+  let hasPlayed = false;
+  const unlock = () => {
+    hasPlayed = true;
+    audio.unlock();
+  };
+  for (const event of ['pointerdown', 'touchend', 'keydown']) {
+    document.addEventListener(event, unlock, { once: true, capture: true });
+  }
   const input = new InputManager();
   const engine = new GameEngine(canvas, input, bus);
   const adManager = new AdManager(sdk, engine, audio, bus);
 
-  let inTitleScreen = true;
+  // The map preview and startup both suspend input until the player view is ready.
+  let viewingMap = true;
   let touchDetected = false;
   onNotifySound = (priority) => {
-    if (!inTitleScreen) audio.playNotificationChime(priority);
+    if (!viewingMap) audio.playNotificationChime(priority);
   };
   const mobileControls = new MobileControls(mobileRoot, input);
+  bus.on('MODAL_OPENED', () => mobileControls.reset());
+  window.addEventListener('blur', () => mobileControls.reset());
   input.attach(
     canvas,
     () => {
       touchDetected = true;
-      if (!inTitleScreen) mobileControls.show();
+      if (!viewingMap) mobileControls.show();
     },
-    sdk.getDeviceType()
+    qa === 'mobile' ? 'mobile' : sdk.getDeviceType()
   );
 
   const floatingText = new FloatingText(floatingRoot, bus);
   const particlePool = new ParticlePool(bus);
   engine.scene.add(particlePool.mesh);
 
-  const levelLoader = new LevelLoader();
-  const assets = await levelLoader.loadAll((pct) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    loadingBarFill.style.width = `${clamped}%`;
-    loadingPct.textContent = `${clamped}%`;
-    loadingRunner.style.left = `${Math.max(4, Math.min(96, clamped))}%`;
-    loadingStatus.textContent = clamped < 70 ? 'Loading Vault Arena...' : 'Preparing Characters & Relics...';
-  });
-
+  const [assets] = await Promise.all([levelReady, saveManager.load()]);
+  progress(92, 'Opening Home Plaza…');
   const { plaza, updateOcean, swingPendulum, setOverview } = buildIslands(assets.level);
-  await saveManager.load();
   audio.setUserMuted(store.state.settings.muted);
   audio.setSfxVolume(store.state.settings.sfxVolume);
   audio.setMusicVolume(store.state.settings.musicVolume);
@@ -319,14 +323,14 @@ async function bootstrap(): Promise<void> {
         audio.playAlertStinger(3);
         notifier.notify({ key: 'sec_alarm', priority: 0, text: 'LOCKDOWN! Exit sealed. Escape through the vent!', variant: 'danger', icon: 'lock' });
       } else if (prev >= 2 && level <= 1) {
-        if (!inTitleScreen) audio.playRelockClunk();
+        if (!viewingMap) audio.playRelockClunk();
         if (prev === 2 && level === 1 && inside) {
           notifier.notify({ key: 'sec_open', priority: 1, text: 'Exit shutter open. Go go go!', variant: 'success', icon: 'check' });
         }
       }
     },
     onShutter: (def, closed) => {
-      if (closed && !inTitleScreen && vaults.currentCourse()?.id === def.courseId) {
+      if (closed && !viewingMap && vaults.currentCourse()?.id === def.courseId) {
         const cx = (def.shutter.minX + def.shutter.maxX) * 0.5;
         const cz = (def.shutter.minZ + def.shutter.maxZ) * 0.5;
         particlePool.spawnLockPickSparks(cx, def.shutter.minY + 1.2, cz, 16);
@@ -378,7 +382,7 @@ async function bootstrap(): Promise<void> {
     assets.paletteMaterial
   );
   gadgetSystem.init(assets.level.grappleNodes);
-  petFollower.init(assets.petGeometries, assets.paletteMaterial);
+  petFollower.init(assets.petGeometries, assets.paletteMaterial, assets.level.playerSpawn);
   coinPool.initBreadcrumbs();
   blackMarket.ensureInitialized();
   lobbyBots.init(
@@ -632,7 +636,62 @@ async function bootstrap(): Promise<void> {
   hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
 
   // V4 AG-2: feed GoalDirector Short/Mid/Long goals + Vault Level bar onto HUD top-left.
+  let trackedKey: KeyId | null = null;
+  let pinnedPad: string | null = null;
+  const routeTools = document.createElement('div');
+  routeTools.className = 'route-tools';
+  const huntButton = document.createElement('button');
+  const huntText = document.createElement('span');
+  huntButton.append(createIcon('sun-key'), huntText);
+  const centerCamera = document.createElement('button');
+  centerCamera.setAttribute('aria-label', 'Center camera behind player');
+  centerCamera.title = 'Center camera (C)';
+  centerCamera.append(createIcon('art-locate'));
+  const recenter = () => {
+    if (viewingMap || modalManager.isOpen() || notifyLog.isOpen()) return;
+    engine.resetFollowCamera(player.getYaw());
+  };
+  centerCamera.onclick = recenter;
+  window.addEventListener('keydown', e => {
+    const cameraKey = e.code === 'KeyC' || e.key?.toLowerCase() === 'c';
+    if (cameraKey && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) recenter();
+  });
+  const mapButton = islandMapButton(titleRoot, zone => {
+    const open = zone !== null;
+    if (viewingMap !== open) {
+      viewingMap = open;
+      bus.emit(open ? 'MODAL_OPENED' : 'MODAL_CLOSED', { modalId: 'island_map' });
+      for (const layer of [hudRoot, floatingRoot, mobileRoot]) layer.classList.toggle('hidden', open);
+    }
+    engine.setMapView(zone);
+    setOverview(zone);
+    lootSpawner.setOverview(zone);
+    vaults.setOverview(zone ? { hub: 0, z1: 1, z2: 2, z3: 3 }[zone] : null);
+  });
+  routeTools.append(huntButton, mapButton, centerCamera);
+  hudRoot.querySelector('.hud-top-left')?.prepend(routeTools);
+  const renderRoute = () => {
+    const key = SUN_KEYS.find(k => k.id === trackedKey);
+    const label = (key ? key.name : 'Sun Keys') + '  ' + store.state.sunKeys.length + '/4';
+    if (huntText.textContent !== label) huntText.textContent = label;
+  };
+  renderRoute();
+  store.subscribe(renderRoute);
+  huntButton.onclick = () => modalManager.openHunt(trackedKey, id => {
+    trackedKey = id;
+    pinnedPad = null;
+    renderRoute();
+    if (id) notifier.notify({ key: 'hunt_hint', priority: 1, icon: 'star', variant: 'gold',
+      text: store.heldLoot ? 'Deposit your relic first, then follow the key trail.' : SUN_KEYS.find(k => k.id === id)!.hint });
+  });
   const openGoalTarget = (g: Goal) => {
+    if (g.target.kind === 'pad') {
+      pinnedPad = g.target.padId;
+      trackedKey = null;
+      renderRoute();
+      notifier.notify({ key: 'plot_route', priority: 2, icon: 'star', variant: 'info', text: 'Follow the blue trail to ' + g.label });
+      return;
+    }
     if (g.target.kind === 'house') openHouse({ floor: g.target.floor, room: g.target.room });
     else if (g.target.kind === 'floor') openHouse({ floor: g.target.floor });
     else if (g.target.kind === 'rebirth') modalManager.openRebirthModal();
@@ -698,7 +757,7 @@ async function bootstrap(): Promise<void> {
 
   let lastRaidToastAt = 0;
   lobbyBots.setOnRivalRaid(() => {
-    if (inTitleScreen) return;
+    if (viewingMap) return;
     const now = performance.now();
     if (now - lastRaidToastAt < 35_000) return;
     lastRaidToastAt = now;
@@ -798,84 +857,6 @@ async function bootstrap(): Promise<void> {
     }
   };
 
-  // Offline earnings check (shown on Title Screen play card instead of a separate modal)
-  const offline = economySystem.checkOfflineEarnings();
-  let offlinePending = offline.amount;
-
-  saveManager.startAutoSave();
-  window.addEventListener('beforeunload', () => {
-    void saveManager.save();
-  });
-
-  hudRoot.classList.add('hidden');
-  floatingRoot.classList.add('hidden');
-  engine.setTitleMode(true);
-  engine.precompile();
-
-  // Hide loading screen & notify CrazyGames SDK
-  window.clearInterval(tipTimer);
-  loadingOverlay.classList.add('hidden');
-  sdk.loadingStop();
-
-  const hasSave =
-    store.state.totalCashEarned > 0 ||
-    store.state.pedestals.length > 0 ||
-    store.state.unlockedPads.length > 0 ||
-    store.state.rebirths > 0;
-
-  const offlineElapsedSec =
-    store.state.lastSavedTimestamp > 0
-      ? Math.max(0, Math.floor((Date.now() - store.state.lastSavedTimestamp) / 1000))
-      : 0;
-  const titleScreen = new TitleScreen(titleRoot, {
-    offlineAmount: offlinePending,
-    savedCash: store.state.cash,
-    // Only meaningful once the player has relics earning on pedestals.
-    vaultStatusText: store.state.pedestals.length > 0 ? formatVaultRemainingText(store.getVaultCapHours(), offlineElapsedSec) : undefined,
-    hasSave,
-    adsEnabled: adManager.adsEnabled,
-    muted: store.state.settings.muted,
-    onOpenSettings: () =>
-      modalManager.openSettingsModal(toggleMute, toggleQuality, toggleReduceFlashing, settingsExtraHandlers),
-    onToggleSound: () => toggleMute(),
-    onMapView: (zone) => {
-      engine.setMapView(zone);
-      setOverview(zone);
-      lootSpawner.setOverview(zone);
-      vaults.setOverview(zone ? { hub: 0, z1: 1, z2: 2, z3: 3 }[zone] : null);
-    },
-    onPlay: async (doubleOffline) => {
-      audio.unlock();
-      if (offlinePending > 0) {
-        let award = offlinePending;
-        if (doubleOffline) {
-          const ok = await adManager.showRewarded('offline_2x');
-          if (ok) award *= 2;
-        }
-        offlinePending = 0;
-        store.addCash(award);
-        void saveManager.save();
-        notifier.notify({ key: 'welcome_back', priority: 1, text: `Welcome back! +${formatCash(award)} claimed!`, variant: 'gold', icon: 'coin' });
-      }
-      inTitleScreen = false;
-      titleScreen.hide();
-      hudRoot.classList.remove('hidden');
-      floatingRoot.classList.remove('hidden');
-      if (touchDetected) mobileControls.show();
-      engine.setTitleMode(false);
-      engine.setCameraYaw(assets.level.playerSpawnYaw);
-      engine.setCameraTarget(player.position.x, player.position.y, player.position.z, true);
-      if (tutorialSystem.isActive()) {
-        lootSpawner.forceTutorialGoldBar();
-        engine.startIntroSwoop(new THREE.Vector3(-31, 19, 20), 1.4);
-      } else if (getDailyChestStatus(store).canClaim) {
-        notifier.notify({ key: 'daily_ready', priority: 1, text: 'Daily Chest ready to claim!', variant: 'gold', icon: 'gift' });
-      }
-      analytics.startSession();
-      sdk.gameplayStart();
-    },
-  });
-
   const worldLabelPool: WorldLabelItem[] = Array.from({ length: 24 }, () => ({
     kind: 'pad' as const,
     text: '',
@@ -896,10 +877,18 @@ async function bootstrap(): Promise<void> {
   // Guide arrows objective: tutorial step → carry relic home → buy an affordable pad → nearest relic.
   const guideTargetPos = new THREE.Vector3();
   const pickGuideTarget = (): GuideTarget | null => {
-    if (inTitleScreen || player.isRespawning()) return null;
+    if (viewingMap || player.isRespawning()) return null;
+    if (trackedKey && !store.heldLoot) {
+      const key = SUN_KEYS.find(k => k.id === trackedKey);
+      if (key) return { position: guideTargetPos.set(key.x, 0.08, key.z), color: 0xffc837, kind: 'key', pinned: true, avoid: keyAvoid(key.id) };
+    }
     if (tutorialSystem.isActive()) {
       const t = tutorialSystem.getActiveTarget();
-      return t ? { position: guideTargetPos.copy(t), color: 0xffd34d, kind: 'tutorial' } : null;
+      const step = tutorialSystem.getStep();
+      const kind = step === 'return_home' ? 'home' : step === 'buy_pad_2' ? 'buy' :
+        step === 'laser_hall_hint' ? 'gate' : 'tutorial';
+      const color = kind === 'home' ? 0x3ddc84 : kind === 'buy' ? 0x36e3ff : 0xffd34d;
+      return t ? { position: guideTargetPos.copy(t), color, kind, pinned: kind !== 'tutorial' } : null;
     }
     const unlocked = store.state.unlockedPads;
     if (store.heldLoot) {
@@ -917,6 +906,13 @@ async function bootstrap(): Promise<void> {
         }
       }
       return best ? { position: guideTargetPos.copy(best), color: 0x3ddc84, kind: 'home' } : null;
+    }
+    if (pinnedPad) {
+      const pad = tycoonSystem.getPadPosition(pinnedPad);
+      if (pad && !unlocked.includes(pinnedPad) && pad.distanceToSquared(player.position) > 2) {
+        return { position: guideTargetPos.copy(pad), color: 0x36e3ff, kind: 'buy', pinned: true };
+      }
+      pinnedPad = null;
     }
     let cheapest: { id: string; cost: number } | null = null;
     for (const pad of TYCOON_PADS) {
@@ -968,6 +964,14 @@ async function bootstrap(): Promise<void> {
 
   // C6 interaction system + A4 StealPromptUI: one focused target, hold F (mobile USE / pad B) to steal.
   const interactions = new Interactions();
+  const animateKeys = sunKeyHunt(store, interactions, assets.level.arenaGroup, (name, reward, point) => {
+    if (trackedKey && store.state.sunKeys.includes(trackedKey)) trackedKey = null;
+    renderRoute();
+    notifier.notify({ key: 'sun_key', priority: 1, icon: 'sun-key', variant: 'gold', text: name + ' · ' + reward });
+    bus.emit('PARTICLE_BURST', { color: 0xffc337, count: 26, position: point });
+    audio.playPadBuy();
+    void saveManager.save();
+  });
   const interactPrompt = new StealPromptUI(hudRoot, 'F');
   const hubById = new Map<string, InteractiveHubNode>();
   for (const node of assets.level.hubInteractables) {
@@ -1086,7 +1090,17 @@ async function bootstrap(): Promise<void> {
     holdTime: 0,
     onComplete: () => openHouse(),
   });
-  bus.on('PLAYER_CAUGHT', () => interactions.cancel());
+  bus.on('PLAYER_CAUGHT', ({ reason }) => {
+    interactions.cancel();
+    const why = reason === 'warden' ? 'The Warden caught you.' : 'You fell off the island.';
+    notifier.notify({ key: 'respawn', priority: 0, variant: 'danger', icon: 'art-alert',
+      text: why + ' Back to Home Plaza.' + (store.state.sunKeys.length ? ' Your keys are safe.' : '') });
+  });
+  bus.on('PLAYER_RESPAWNED', () => {
+    mobileControls.reset();
+    engine.resetFollowCamera(player.getYaw());
+    engine.setCameraTarget(player.position.x, player.position.y, player.position.z, true);
+  });
 
   // C2: live relic view for the rival planner (reuses objects; no per-frame allocs).
   const rivalSlotsCache = lootSpawner.getRelicSlots().filter((s) => !s.vaultId).map((s) => ({ zone: s.zone, x: 0, y: 0, z: 0, active: false, rarityRank: 0, src: s }));
@@ -1150,11 +1164,11 @@ async function bootstrap(): Promise<void> {
         y: player.position.y,
         z: player.position.z,
         carrying: store.heldLoot !== null,
-        catchable: !inTitleScreen && !player.isRespawning() && !player.isStunned() && !player.isInvulnerable(),
+        catchable: !viewingMap && !player.isRespawning() && !player.isStunned() && !player.isInvulnerable(),
         hidden: player.isCloaked(),
         topSpeed: player.getEffectiveSpeed(),
       }),
-      isEnabled: () => !inTitleScreen && !tutorialSystem.isActive(),
+      isEnabled: () => !viewingMap && !tutorialSystem.isActive(),
       getDecoy: () => gadgetSystem.getActiveDecoyPosition(),
       onCatch: (g) => handlePlayerHit('guard', { x: g.x, y: g.y, z: g.z }),
       reduceFlashing: () => store.state.settings.reduceFlashing,
@@ -1163,7 +1177,7 @@ async function bootstrap(): Promise<void> {
       engine.setNightFactor(f);
       lootSpawner.nightBoost = f;
     },
-    cyclePaused: () => inTitleScreen || tutorialSystem.isActive(),
+    cyclePaused: () => viewingMap || tutorialSystem.isActive(),
     getSafePoints: () => guideSafePoints,
     getRivalSlots: () => rivalSlotView(),
     lod: [{ root: wardenAI.group, material: assets.paletteMaterial, farDist: 35 }],
@@ -1172,7 +1186,7 @@ async function bootstrap(): Promise<void> {
       getGeometry: (meshName) => assets.relicGeometries.get(meshName),
       material: assets.paletteMaterial,
       getYaw: () => player.getYaw(),
-      isHidden: () => inTitleScreen || player.isRespawning(),
+      isHidden: () => viewingMap || player.isRespawning(),
     },
     getExtraChaser: () => (wardenAI.getState() === 'CHASE' ? wardenAI.group.position : null),
   }));
@@ -1190,18 +1204,68 @@ async function bootstrap(): Promise<void> {
   });
 
   lobbyBots.setPlanner(advanced.rivals);
+  wardenAI.setNavigation(advanced.nav);
   let prevVaultGrounded = true;
 
+  engine.setTitleMode(false);
+  engine.setCameraYaw(assets.level.playerSpawnYaw);
+  engine.setCameraTarget(player.position.x, player.position.y, player.position.z, true);
+  if (tutorialSystem.isActive()) {
+    lootSpawner.forceTutorialGoldBar();
+    tutorialSystem.skipSwoop();
+  }
+  engine.precompile();
+  const award = economySystem.checkOfflineEarnings().amount;
+  if (award > 0) {
+    store.addCash(award);
+    notifier.notify({ key: 'welcome_back', priority: 1, text: `Your vault earned ${formatCash(award)} while you were away.`, variant: 'gold', icon: 'coin' });
+  }
+  if (!tutorialSystem.isActive() && getDailyChestStatus(store).canClaim) {
+    notifier.notify({ key: 'daily_ready', priority: 1, text: 'Your daily chest is ready.', variant: 'gold', icon: 'gift' });
+  }
+  viewingMap = false;
+  saveManager.setTitleMode(false);
+  void saveManager.save();
+  if (!qa) {
+    saveManager.startAutoSave();
+    window.addEventListener('pagehide', () => void saveManager.save());
+    analytics.startSession();
+  }
+  if (touchDetected) mobileControls.show();
+  let run;
+  if (import.meta.env.DEV && qa) {
+    const { IslandRun } = await import('./dev/IslandRun');
+    const status = window.frameElement?.parentElement?.querySelector<HTMLOutputElement>('output[data-run]')
+      ?? document.createElement('output');
+    if (!status.isConnected) {
+      status.style.cssText = 'position:fixed;bottom:0;left:0;width:100%;z-index:50;background:#071634ec;color:white;font:14px/1.4 monospace;text-align:center;pointer-events:none';
+      document.body.append(status);
+    }
+    run = new IslandRun(advanced.nav, input, status, wardenAI.position);
+    if (qa !== 'heist') trackedKey = 'hub';
+    renderRoute();
+  }
+  const replay = run;
   engine.start({
     onFixedTick: (dt, snap, simTime) => {
+      if (replay && (qa !== 'heist' || !store.state.pets.length)) {
+        const visitEgg = qa === 'heist' && !tutorialSystem.isActive() && store.state.cash >= EGG_TIERS.common.cost;
+        const target = visitEgg ? assets.level.hubInteractables.find(n => n.id === 'egg_common')?.position ?? null :
+          qa === 'heist' ? tutorialSystem.getActiveTarget() : null;
+        if (qa !== 'heist') {
+          trackedKey = SUN_KEYS[store.state.sunKeys.length]?.id ?? null;
+          renderRoute();
+        }
+        replay.tick(dt, snap, player.position, engine.getCameraYaw(), store.state,
+          qa === 'heist' ? { target, step: visitEgg ? 'egg' : tutorialSystem.getStep() } : undefined);
+      }
       locatorHeld = Boolean(snap.locatorHeld);
       store.carryCapacity = getCarryCapacity(store.state.unlockedPads); // C5
-      // V4 D5: quiet popups while in danger or on the title screen.
-      notifier.setQuiet('title', inTitleScreen);
+      // Defer nonessential popups during a chase.
       notifier.setQuiet('chase', wardenAI.getState() === 'CHASE' || (advanced.guards?.guards.some((g) => g.state === 'chase') ?? false));
       notifier.update(dt);
       if (store.baseLockRemaining > 0) store.baseLockRemaining = Math.max(0, store.baseLockRemaining - dt);
-      if (!inTitleScreen) {
+      if (!viewingMap) {
         if (Math.abs(snap.moveX) > 0.05 || Math.abs(snap.moveZ) > 0.05 || snap.jumpPressed) {
           engine.skipIntroSwoop();
           tutorialSystem.skipSwoop();
@@ -1216,7 +1280,7 @@ async function bootstrap(): Promise<void> {
       vaults.update(dt, player, engine.getCameraPosition(camPosTmp));
       const inVaultNow = Boolean(vaults.currentCourse());
       const nowGrounded = player.isGrounded();
-      if (inVaultNow && nowGrounded && !prevVaultGrounded && !inTitleScreen && !player.isRespawning()) {
+      if (inVaultNow && nowGrounded && !prevVaultGrounded && !viewingMap && !player.isRespawning()) {
         particlePool.spawnLandingDust(player.position.x, player.position.y + 0.06, player.position.z);
       }
       prevVaultGrounded = inVaultNow ? nowGrounded : true;
@@ -1248,9 +1312,9 @@ async function bootstrap(): Promise<void> {
       );
       audio.updateLaserHum(dt, hazardRes.nearestLaserDist, hazardRes.anyLaserWarmup);
       const hitPendulum = swingPendulum(simTime, player.position);
-      if (!inTitleScreen && hitPendulum && !player.isInvulnerable() && !player.isStunned()) {
+      if (!viewingMap && hitPendulum && !player.isInvulnerable() && !player.isStunned()) {
         handlePlayerHit('pendulum', { x: -46, y: 2.2, z: -34 });
-      } else if (!inTitleScreen && hazardRes.hitReason && !player.isInvulnerable()) {
+      } else if (!viewingMap && hazardRes.hitReason && !player.isInvulnerable()) {
         handlePlayerHit(hazardRes.hitReason, hazardRes.hitOrigin);
       }
 
@@ -1259,10 +1323,10 @@ async function bootstrap(): Promise<void> {
         player,
         assets.level.safeZone,
         gadgetSystem.getActiveDecoyPosition(),
-        !inTitleScreen && hazardRes.spotlightTriggered,
+        !viewingMap && hazardRes.spotlightTriggered,
         assets.level.zoneBounds.z3
       );
-      if (!inTitleScreen && wardenCaught && !player.isInvulnerable()) {
+      if (!viewingMap && wardenCaught && !player.isInvulnerable()) {
         handlePlayerHit('warden');
       }
 
@@ -1273,7 +1337,7 @@ async function bootstrap(): Promise<void> {
         playerZone: currentZone,
         zoneBounds: assets.level.zoneBounds,
         playerPedestalPos: tycoonSystem.getPedestalPosition(0) ?? new THREE.Vector3(0, 0.5, 33),
-        hasPlayerRelics: () => store.state.pedestals.length > 0,
+        hasPlayerRelics: () => hasPlayed && !viewingMap && !tutorialSystem.isActive() && store.state.pedestals.length > 0,
         stealFromPlayerPedestal: () => {
           // V4 D1: house defenses. Base lock (Door rooms) bounces every raid;
           // Guard rooms repel a share of the rest.
@@ -1311,7 +1375,7 @@ async function bootstrap(): Promise<void> {
           }
         },
         onRareBotFind: (message) => {
-          if (!inTitleScreen) notifier.notify({ key: 'bot_find', priority: 3, text: message, variant: 'info', icon: 'star' });
+          if (!viewingMap) notifier.notify({ key: 'bot_find', priority: 3, text: message, variant: 'info', icon: 'star' });
         },
       });
       coinPool.update(dt, player.position, petFollower.getCoinMagnetBonus(), activeZones);
@@ -1323,14 +1387,12 @@ async function bootstrap(): Promise<void> {
         activeZones,
         petFollower.getCoinMagnetBonus()
       );
-      if (inTitleScreen) return;
+      if (viewingMap) return;
 
       tycoonSystem.update(dt, player);
       economySystem.update(dt);
       tutorialSystem.update(dt, player.position);
-      if (tutorialSystem.getStep() === 'buy_pad_2') {
-        hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
-      }
+      if (trackedKey && !store.heldLoot) tutorialSystem.group.visible = false;
 
       // C6: single focused interactable (relics + hub kiosks), hold-to-steal.
       const ist = interactions.update(dt, {
@@ -1366,18 +1428,20 @@ async function bootstrap(): Promise<void> {
     },
     onInterpolate: (alpha) => {
       player.applyRenderInterpolation(alpha);
-      if (!inTitleScreen) {
+      if (!viewingMap) {
         const p = player.group.position;
         engine.setCameraTarget(p.x, p.y, p.z, false, player.velocity.x, player.velocity.z);
       }
       // Camera squeezed against a wall: hide the avatar rather than render its insides.
-      player.group.visible = inTitleScreen || engine.getCameraFollowDistance() > 1.5;
+      player.group.visible = viewingMap || engine.getCameraFollowDistance() > 1.5;
     },
     onVisualUpdate: (visualDt, time) => {
       const focus = player.group.position;
-      sceneryFocus.set(focus.x, focus.y + 1.15, focus.z, inTitleScreen ? 0 : 1);
-      plaza.update(time, inTitleScreen || tutorialSystem.getStep() === 'grab_gold_bar');
+      sceneryFocus.set(focus.x, focus.y + 1.15, focus.z, viewingMap ? 0 : 1);
+      const needsPaintedRoute = !advanced.guide.enabled && !trackedKey && tutorialSystem.getStep() === 'grab_gold_bar';
+      plaza.update(time, viewingMap || needsPaintedRoute);
       updateOcean(time);
+      animateKeys(time);
       const zoneId: ZoneLightId = resolveZoneAtPoint(assets.level.zoneBounds, player.position);
       engine.updateZoneLighting(zoneId, visualDt);
 
@@ -1395,8 +1459,18 @@ async function bootstrap(): Promise<void> {
           progress: 1,
           text: `${distM}m`,
         });
-      } else if (tutorialSystem.getStep() === 'done') {
-        hud.setObjectiveOverride(null);
+      } else if (trackedKey && !store.heldLoot) {
+        const key = SUN_KEYS.find(k => k.id === trackedKey)!;
+        const distance = Math.hypot(key.x - player.position.x, key.z - player.position.z);
+        const crossing = trackedKey === 'z3' && patrolCrossing(player.position, wardenAI.position);
+        hud.setObjectiveOverride({
+          label: advanced.guideDirector.mode === 'chased' ? 'Escape the chase!' :
+            crossing ? 'Let the Warden pass' : 'Sun Key · ' + key.name,
+          progress: store.state.sunKeys.length / SUN_KEYS.length,
+          text: advanced.guideDirector.mode === 'chased' ? 'RUN' : Math.round(distance) + 'm',
+        });
+      } else {
+        hud.setObjectiveOverride(tutorialSystem.getObjectiveDisplay());
       }
       hud.updateMinimap(player.group.position.x, player.group.position.z, Boolean(store.heldLoot));
       arenaDecor.update(visualDt, activeZones);
@@ -1405,8 +1479,8 @@ async function bootstrap(): Promise<void> {
         : null;
       petFollower.update(visualDt, player.group.position, player.getYaw(), nearestRelicPos);
       particlePool.update(visualDt, engine.camera.position);
-      audio.update(visualDt, inTitleScreen, player.position.z);
-      const nearAlarmVault = !inTitleScreen && security.defs.some(
+      audio.update(visualDt, viewingMap, player.position.z);
+      const nearAlarmVault = !viewingMap && security.defs.some(
         (d) =>
           security.level(d.courseId) >= 2 &&
           (vaults.currentCourse()?.id === d.courseId || Math.hypot(d.cam.x - player.position.x, d.cam.z - player.position.z) < 35)
@@ -1419,7 +1493,7 @@ async function bootstrap(): Promise<void> {
         camera: engine.camera,
         target: compassTarget,
         playerPos: player.position,
-        hidden: inTitleScreen || modalManager.isOpen() || !compassTarget,
+        hidden: viewingMap || modalManager.isOpen() || notifyLog.isOpen() || !compassTarget,
         touch: input.isTouchMode(),
         locatorRemaining: advanced.guideDirector.locatorRemaining,
       });
@@ -1475,7 +1549,6 @@ async function bootstrap(): Promise<void> {
       for (const pad of tycoonSystem.getVisiblePads()) {
         pushLabel('pad', pad.label, pad.affordable ? '#3ddc5f' : '#2f80ff', pad.position, 1.15, formatCash(pad.cost), pad.progress, pad.affordable, false);
       }
-      pushLabel('nametag', 'You', '#ffffff', player.group.position, 2.25, undefined, undefined, undefined, false);
       for (const botLabel of lobbyBots.getBotLabels()) {
         if (wlIdx >= 18) break;
         pushLabel('nametag', botLabel.text, botLabel.isVip ? '#ffc531' : '#ffffff', botLabel.position, botLabel.yOffset, undefined, undefined, undefined, botLabel.isVip);
@@ -1512,8 +1585,15 @@ async function bootstrap(): Promise<void> {
 
       hud.setNightCycleState(advanced.getCycle());
 
-      floatingText.update(visualDt, engine.camera, activeWorldLabels);
+      floatingText.update(visualDt, engine.camera, activeWorldLabels, player.group.position);
     },
+  });
+
+  progress(100, 'Home Plaza is ready');
+  requestAnimationFrame(() => {
+    loadingOverlay.remove();
+    sdk.loadingStop();
+    sdk.gameplayStart();
   });
 
   // Expose read-only telemetry for automated QA verification
@@ -1635,4 +1715,14 @@ function formatInteractLabel(node: InteractiveHubNode): string {
   return ADS_ENABLED ? 'VIP Ghost Cloak Trial (Ad)' : `Ghost Cloak Trial (${BOOST_COIN_COST.vip} coins)`;
 }
 
-void bootstrap();
+void bootstrap().catch(error => {
+  console.error('Could not load the game', error);
+  const status = document.getElementById('loading-status');
+  if (!status) return;
+  status.textContent = 'Couldn’t load the islands. ';
+  const retry = document.createElement('button');
+  retry.className = 'sd-btn sd-btn--primary';
+  retry.textContent = 'Try again';
+  retry.onclick = () => location.reload();
+  status.append(retry);
+});

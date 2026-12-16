@@ -141,12 +141,14 @@ export class PlayerController {
   private launched = false;
 
   private spawnPoint = new THREE.Vector3(-38, 0.8, -4);
+  private spawnYaw = -1.5;
   private yaw = -1.5;
   private grounded = false;
   private wasGrounded = false;
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private walkPhase = 0;
+  private turnLean = 0;
   private idleTime = 0;
   private stepBounceY = 0;
   private victoryHopTimer = 0;
@@ -311,7 +313,7 @@ export class PlayerController {
     this.spawnPoint.copy(spawn);
     this.position.copy(spawn);
     this.prevPosition.copy(spawn);
-    this.yaw = spawnYaw;
+    this.spawnYaw = this.yaw = spawnYaw;
     this.group.position.copy(spawn);
 
     this.visualRig.clear();
@@ -742,6 +744,7 @@ export class PlayerController {
     this.spawnPopTimer = 0.32;
     this.position.copy(this.spawnPoint);
     this.prevPosition.copy(this.spawnPoint);
+    this.visualRig.rotation.y = this.yaw = this.spawnYaw;
     this.velocity.set(0, 0, 0);
     this.mantle = null;
     this.launched = false;
@@ -852,6 +855,7 @@ export class PlayerController {
     const moveWorldZ = -rawMoveX * sinY + rawMoveZ * cosY;
     const inputLen = Math.hypot(moveWorldX, moveWorldZ);
 
+    let bank = 0;
     if (inputLen > 0.05) {
       this.emoteTimer = 0; // moving cancels emote cleanly
       const targetVx = moveWorldX * maxSpeed;
@@ -873,7 +877,8 @@ export class PlayerController {
       let diff = targetYaw - this.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      this.yaw += diff * Math.min(1, 16 * dt);
+      bank = this.grounded ? Math.sin(diff) * 0.22 * Math.min(inputLen, 1) : 0;
+      this.yaw += diff * (1 - Math.exp(-17 * dt));
     } else if (this.dashSpeedBoost <= 1.05) {
       const [nvx, nvz] = stepHorizontalVelocity(
         this.velocity.x,
@@ -888,6 +893,8 @@ export class PlayerController {
       this.velocity.x = nvx;
       this.velocity.z = nvz;
     }
+
+    this.turnLean = THREE.MathUtils.damp(this.turnLean, bank, 11, dt);
 
     // Execute buffered/coyote jump (boosted by Cyber Falcon)
     if (!stunned && this.coyoteTimer > 0 && this.jumpBufferTimer > 0) {
@@ -1027,6 +1034,11 @@ export class PlayerController {
 
     this.visualRig.scale.set(xzScale * popScale, this.squashY * popScale, xzScale * popScale);
     this.visualRig.rotation.y = this.yaw;
+    this.visualRig.rotation.z = this.turnLean;
+    if (this.torso) {
+      const twist = this.grounded && horizSpeed > 0.4 ? Math.sin(this.walkPhase) * 0.095 : 0;
+      this.torso.rotation.y = THREE.MathUtils.damp(this.torso.rotation.y, twist, 15, dt);
+    }
 
     if (this.auraRing && this.auraMat) {
       const auraCfg = COSMETIC_BY_ID[this.store.state.cosmetics?.auraId ?? 'aura_none'];
@@ -1120,12 +1132,12 @@ export class PlayerController {
     if (this.grounded && horizSpeed > 0.4) {
       // Run state: 0.75 rad swing, zero foot slide, 2x step vertical bounce
       const prevStepCount = Math.floor(this.walkPhase / Math.PI);
-      this.walkPhase += dt * horizSpeed * WALK_OMEGA_SCALE;
+      this.walkPhase += dt * Math.min(16.8, horizSpeed * WALK_OMEGA_SCALE);
       if (Math.floor(this.walkPhase / Math.PI) !== prevStepCount) {
         this.audio?.playFootstep();
       }
-      const swing = Math.sin(this.walkPhase) * 0.75;
-      this.stepBounceY = Math.abs(Math.sin(this.walkPhase)) * 0.055 * speedRatio;
+      const swing = Math.sin(this.walkPhase) * (0.24 + 0.53 * speedRatio);
+      this.stepBounceY = (1 - Math.cos(this.walkPhase * 2)) * 0.035 * speedRatio;
       this.visualRig.position.y = this.stepBounceY + victoryHopY;
       if (this.torso) this.torso.position.y = this.torsoBaseY;
       if (this.head) this.head.rotation.y = THREE.MathUtils.lerp(this.head.rotation.y, 0, Math.min(1, 10 * dt));

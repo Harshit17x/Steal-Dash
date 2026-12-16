@@ -185,7 +185,6 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
   };
   const house: Record<string, number> = {};
   const hb = () => houseBonuses(house as HouseTiers, rebirths);
-  let lastPurchase = 0;
   let tutorialDone = false;
 
   const cps = () => placed.reduce((s, x) => s + x.rate, 0) * getRebirthMultiplier(rebirths) * (p.buyHouse === false ? 1 : hb().incomeMult);
@@ -225,11 +224,7 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
         res.rebirthTimes.push(t);
         res.purchaseTimes.push(t);
         events.push({ t, kind: 'rebirth', id: `rebirth_${rebirths}`, cash, cps: cps() });
-        if (res.firstRebirthAt === null) {
-          res.firstRebirthAt = t;
-          res.maxUpgradeGapSec = Math.max(res.maxUpgradeGapSec, t - lastPurchase);
-        }
-        lastPurchase = t;
+        res.firstRebirthAt ??= t;
         continue;
       }
       if (!next || cash < next.cost) return;
@@ -249,8 +244,6 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
       else pads.push(next.id);
       events.push({ t, kind: 'pad', id: next.id, cash, cps: cps() });
       if (res.firstPadAt === null) res.firstPadAt = t;
-      if (res.firstRebirthAt === null) res.maxUpgradeGapSec = Math.max(res.maxUpgradeGapSec, t - lastPurchase);
-      lastPurchase = t;
       if (res.allPedestalsAt === null && slots() >= 8) res.allPedestalsAt = t;
     }
   };
@@ -333,7 +326,8 @@ export function runEconomySim(over: Partial<SimParams> = {}): SimResult {
       if (need > 0 && cps() > 0) advance(Math.min(45, need / cps()) + 0.5);
     }
   }
-  if (res.firstRebirthAt === null) res.maxUpgradeGapSec = Math.max(res.maxUpgradeGapSec, t - lastPurchase);
+  // Include room purchases, and only count time inside the simulated window.
+  res.maxUpgradeGapSec = maxGapBetween(res, 0, res.firstRebirthAt ?? p.durationSec);
   res.finalCps = cps();
   res.vaultLevel = Object.values(house).reduce((a, b) => a + b, 0);
   res.house = house;

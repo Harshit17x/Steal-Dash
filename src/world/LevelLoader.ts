@@ -495,7 +495,7 @@ export class LevelLoader {
         const collider = box3ToAABB(box);
         staticColliders.push(collider);
         const district = name.includes('_z1_') ? 'z1' : name.includes('_z2_') ? 'z2' : 'z3';
-        architecture(facades[district], name, collider);
+        architecture(facades[district], name, collider, staticColliders);
         return;
       }
 

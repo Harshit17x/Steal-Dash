@@ -1,6 +1,7 @@
 import { Group } from 'three';
+import { animateCompanion, companion } from '../../entities/Companion';
 import type { LoadedLevel } from '../LevelLoader';
-import { AQUA, GOLD, palm, paving, railing, Scenery, shore, solid, TAU, WHITE } from './Scenery';
+import { AQUA, CREAM, GOLD, palm, paving, railing, Scenery, shore, solid, TAU, WHITE } from './Scenery';
 import { residences } from './Residences';
 
 function fountain(s: Scenery) {
@@ -75,27 +76,84 @@ function shop(s: Scenery, tint: number) {
     s.box(stripe, i * 0.7, 3.87, 0.6, 0.7, 0.32, 3.96, 0, 0.33);
     s.box(stripe, i * 0.7, 3.01, 2.4, 0.7, 0.6, 0.33);
     s.box(tint, i * 0.55, 0.6, 1.33, 0.48, 0.87, 0.1);
-    s.drum(GOLD, i * 0.51, 1.41, 1.62, 0.23, i % 2 ? 0.41 : 0.27, 8);
+    s.disc(stripe, i * 0.7, 2.76, 2.4, 0.35, 0.32);
+    if (Math.abs(i) === 3) {
+      s.drum(GOLD, i * 0.57, 1.36, 1.62, 0.28, 0.31);
+      s.rock(0xffef9f, i * 0.57, 1.81, 1.62, 0.32, 0.41, 0.32);
+      s.drum(GOLD, i * 0.57, 2.15, 1.62, 0.28, 0.12);
+    }
+  }
+  // Put the coloured landing pads at the actual interaction points.
+  s.drum(WHITE, 0, 0.021, 3.4, 1.5, 0.035, 24);
+  s.drum(tint, 0, 0.045, 3.4, 1.34, 0.022, 24);
+  for (const side of [-1, 1]) {
+    s.box(WHITE, side * 0.32, 0.063, 3.4, 0.94, 0.018, 0.25, -side * Math.PI / 5);
   }
 }
 
-function market(level: LoadedLevel, s: Scenery) {
+// Match the shell, wings and crest on the hatch cards. The decorated belt
+// reads from either side of the market aisle.
+function displayEgg(s: Scenery, tier: 'common' | 'rare' | 'mythic') {
+  const rare = tier === 'rare', mythic = tier === 'mythic';
+  const shell = rare ? 0x2d7cff : mythic ? 0x8930d6 : CREAM;
+  const jewel = rare ? AQUA : mythic ? 0xfc65ec : 0xff7352;
+  s.egg(shell);
+  s.drum(0xb56523, 0, -0.19, 0, 0.945, 0.25, 24);
+  s.drum(GOLD, 0, -0.18, 0, 0.966, 0.18, 24);
+  for (let i = 0; i < 8; i++) {
+    const spot = s.at(0, 0, 0, i * TAU / 8);
+    if (i % 2 === 0) {
+      spot.box(GOLD, 0, -0.17, 0.98, 0.39, 0.39, 0.1, 0, 0, Math.PI / 4);
+      spot.box(jewel, 0, -0.17, 1.04, 0.28, 0.28, 0.08, 0, 0, Math.PI / 4);
+      spot.oval(WHITE, -0.046, -0.11, 1.09, 0.04, 0.04, 0.02);
+    }
+    const y = i % 2 ? 0.58 : 0.33;
+    const z = 0.89 * Math.sqrt(1 - (y / 1.18) ** 2) * (1 - y / 1.18 * 0.22);
+    spot.oval(jewel, 0, y, z - 0.026, 0.123, 0.129, 0.081);
+    spot.oval(jewel, 0, -0.65, 0.797, 0.115, 0.122, 0.078);
+    if (mythic) spot.drum(GOLD, 0, 1.18, 0.32, 0.13, i % 2 ? 0.29 : 0.48, 5, 0);
+  }
+  if (mythic) s.drum(GOLD, 0, 1, 0, 0.44, 0.18);
+  if (rare || mythic) for (const sign of [-1,1]) {
+    for (let i = 0; i < 3; i++) {
+      s.oval(i === 1 ? WHITE : jewel, sign * (0.87 + i * 0.12), 0.05 + i * 0.14, 0,
+        0.14, 0.33 + 0.06 * i, 0.15, 0, -sign * 0.55);
+    }
+  }
+}
+
+function market(level: LoadedLevel, s: Scenery, group: Group) {
   const booths = [24, 31, 38];
   booths.forEach((x, i) => {
-    shop(s.at(x, 0, 15), [0xfa3c5a, 0x248cff, 0xffbc18][i]!);
+    shop(s.at(x, 0, 15), [0xfa3c5a, 0x248cff, 0xa542ff][i]!);
     level.staticColliders.push(solid(x, 15, 5.72, 3.25, 4.48));
   });
-  s.rock(WHITE, 24, 5.29, 15, 1.26, 1.68, 1.26);
-  s.disc(0x33b7ee, 24, 5.14, 16.18, 0.44, 0.09);
-  s.disc(0x33b7ee, 24.54, 5.88, 15.94, 0.24, 0.09);
+  displayEgg(s.at(24, 5.77, 15, 0, 1.4), 'common');
+  displayEgg(s.at(22.75, 1.79, 16.59, 0, 0.51), 'common');
+  displayEgg(s.at(25.25, 1.79, 16.59, 0, 0.51), 'common');
   s.box(WHITE, 31, 4.55, 15, 3.3, 0.42, 1.35);
   s.box(0x2587ef, 31.04, 5, 15, 3.07, 0.67, 1.27);
   s.box(0x1b5de0, 31.76, 5.64, 15, 1.58, 1.2, 1.28);
   for (let i = 0; i < 3; i++) s.box(GOLD, 30.41 + i * 0.38, 5.24 + i * 0.22, 15, 0.2, 0.26, 1.42);
-  s.box(WHITE, 38, 5.32, 15, 3.16, 2.05, 1.25);
-  s.box(0x24466b, 38, 5.32, 15.67, 2.78, 1.7, 0.24);
-  s.disc(AQUA, 37.54, 5.31, 15.82, 0.61, 0.2);
-  for (const y of [4.96, 5.61]) s.disc(GOLD, 38.86, y, 15.82, 0.2, 0.15);
+  const pup = companion('blocky_pup');
+  pup.position.set(24, 1.61, 16.74);
+  const aura = new Scenery();
+  aura.gem(0, 0, 0, 0.89, 0x9b24ef, 0xfc98ff);
+  for (let i = 0; i < 20; i++) {
+    const orbit = aura.at(0, 0, 0, i * TAU / 20);
+    orbit.box(i % 2 ? AQUA : WHITE, 0, 0, 1.48, 0.44, 0.13, 0.14);
+    if (i % 5 === 0) orbit.gem(0, 0.22, 1.48, 0.24, GOLD, WHITE);
+  }
+  const halo = aura.mesh('aura_shop_sign');
+  halo.position.set(38, 5.87, 15);
+  halo.rotation.z = 0.49;
+  group.add(pup, halo);
+  // Display stock at customer eye level, below the awning.
+  for (const side of [-1, 1]) {
+    s.box(WHITE, 31 + side * 0.47, 1.31, 16.6, 0.64, 0.2, 0.74);
+    s.box(0x247cff, 31 + side * 0.47, 1.54, 16.58, 0.58, 0.3, 0.71);
+    s.gem(38 + side * 0.48, 1.75, 16.65, 0.42, side > 0 ? 0xa542ff : 0x00dbfe, WHITE);
+  }
 
   const cave = s.at(48, 0, 12, -Math.PI / 6, 0.96);
   cave.box(0x231535, 0, 2.66, 0, 6, 5.32, 1.6);
@@ -124,8 +182,8 @@ function market(level: LoadedLevel, s: Scenery) {
     node.position.set(x, 0.8, z);
     if (node.kind === 'egg' && node.tier !== 'common') {
       s.drum(GOLD, x, 0.18, z, 1.27, 0.36);
-      s.rock(node.tier === 'rare' ? 0x249ffb : 0xca4cf9, x, 1.42, z, 0.89, 1.17, 0.89);
-      s.drum(GOLD, x, 1.4, z, 0.9, 0.24);
+      s.drum(0x202950, x, 0.37, z, 1.1, 0.14, 20);
+      displayEgg(s.at(x, 1.58, z), node.tier === 'rare' ? 'rare' : 'mythic');
     }
     if (node.kind === 'ad_2x' || node.kind === 'ad_vip') {
       s.drum(0x482574, x, 0.25, z, 1.38, 0.5);
@@ -138,6 +196,13 @@ function market(level: LoadedLevel, s: Scenery) {
   portal.disc(0xf787ff, 0, 2.52, 0.7, 2.09, 0.2);
   portal.disc(0x5c40da, 0, 2.52, 0.85, 1.8, 0.17);
   level.staticColliders.push(solid(48, 31, 1.45, 6.3, 5.7));
+  return (t: number) => {
+    pup.rotation.y = Math.PI + 0.39 * Math.sin(t * 1.54);
+    pup.rotation.z = 0.06 * Math.sin(t * 2.7);
+    animateCompanion(pup, t, true);
+    halo.rotation.y = t * 0.85;
+    halo.position.y = 5.87 + 0.18 * Math.sin(2.3 * t);
+  };
 }
 
 function gate(level: LoadedLevel, group: Group, x: number, z: number, tint: number) {
@@ -200,7 +265,7 @@ export function homePlaza(level: LoadedLevel) {
   const diamond = jewel.mesh('plaza_diamond');
   diamond.position.set(0, 5.5, 12);
   for (const [x, z] of [[-13, 8], [12, 8], [-13, 17], [13, 17], [-32, 11], [-23, 10],
-    [-38, 33], [-22, 38], [-39, 53], [16, 35], [29, 36], [51, 42], [50, 5], [20, 29]] as const) {
+    [-38, 33], [-22, 38], [-39, 53], [16, 35], [29, 36], [51, 42], [50, 5], [15.4, 28.6]] as const) {
     palm(s, x, z, 1.12);
     blocks.push(solid(x, z, 1.18, 1.18, 5.9));
   }
@@ -246,7 +311,7 @@ export function homePlaza(level: LoadedLevel) {
   }
   const firstRoute = arrows.mesh('first_heist_route', false);
   group.add(firstRoute);
-  market(level, s);
+  const updateMarket = market(level, s, group);
   group.add(s.mesh('home_plaza'), floor.mesh('plaza_tiles', false), diamond);
   const showStarter = residences(level, group);
   const shortcut = gate(level, group, -40, -12.6, 0x28dffc);
@@ -257,6 +322,7 @@ export function homePlaza(level: LoadedLevel) {
       shortcut.collider.enabled = shortcut.mesh.visible = !open;
     },
     update(t: number, headingOut: boolean) {
+      updateMarket(t);
       firstRoute.visible = headingOut;
       diamond.rotation.y = t * 0.75;
       diamond.position.y = 5.52 + 0.23 * Math.sin(t * 2.1);

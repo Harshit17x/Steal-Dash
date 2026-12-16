@@ -137,29 +137,29 @@ export class TutorialSystem {
     if (this.step === 'done') return null;
     if (this.step === 'swoop' || this.step === 'grab_gold_bar') {
       return {
-        label: 'Grab the glowing relic!',
+        label: 'Steal the glowing gold bar',
         progress: 0.15,
-        text: 'ZONE 1',
+        text: 'Gold Bank',
       };
     }
     if (this.step === 'return_home') {
       return {
-        label: 'Carry relic home!',
+        label: 'Bring the gold bar home',
         progress: 0.45,
-        text: 'PEDESTAL 1',
+        text: 'Pedestal 1',
       };
     }
     if (this.step === 'buy_pad_2') {
       const cost = TYCOON_PAD_BY_ID['pad_ped2']?.cost ?? 180;
       return {
-        label: `Buy Pedestal #2 ($${cost})!`,
+        label: 'Stand on the Pedestal #2 pad',
         progress: Math.max(0, Math.min(1, this.store.state.cash / cost)),
         text: `$${Math.min(cost, Math.floor(this.store.state.cash))}/$${cost}`,
       };
     }
     // V3 balance: Zone 2 is gated (data/zoneAccessConfig) — point at the goal, not a locked door.
     return {
-      label: 'Laser Hall opens at Pedestal #4!',
+      label: 'Buy Pedestal #4 for Laser Hall loot',
       progress: 0.9,
       text: 'ZONE 2',
     };

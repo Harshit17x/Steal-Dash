@@ -37,6 +37,9 @@ export function compassRoleForKind(kind?: string): CompassRoleStyle {
   if (kind === 'chased' || kind === 'escape' || kind === 'alarm') {
     return { role: 'escape', color: '#ff5a36', label: 'ESCAPE' };
   }
+  if (kind === 'key') return { role: 'relic', color: '#ffcc4a', label: 'SUN KEY' };
+  if (kind === 'gate') return { role: 'buy', color: '#48efff', label: 'GATE' };
+  if (kind === 'shop') return { role: 'buy', color: '#48efff', label: 'MARKET' };
   if (kind === 'home') {
     return { role: 'home', color: '#3ddc84', label: 'HOME' };
   }
@@ -151,7 +154,7 @@ export class LocatorCompass {
     }
 
     const active = locatorRemaining > 0;
-    const showHint = !touch;
+    const showHint = !touch && !target.pinned;
     this.hint.classList.toggle('hidden', !showHint);
     if (showHint) {
       this.hint.classList.toggle('is-active', active);
@@ -183,7 +186,13 @@ export class LocatorCompass {
     this.pip.classList.remove('hidden');
     this.pip.dataset.role = style.role;
     this.pip.style.setProperty('--compass-color', style.color);
-    this.pip.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    // Keep the arrow pointing at the real target while clearing HUD controls.
+    const compact = width <= 768 || height <= 500;
+    const inset = compact ? 110 : 135;
+    const x = Math.max(Math.min(width / 2, inset), proj.x);
+    const y = THREE.MathUtils.clamp(proj.y, Math.min(height * 0.4, compact ? 164 : 99),
+      height - Math.min(height * 0.3, touch ? 164 : 64));
+    this.pip.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
     this.pipArrow.style.transform = `rotate(${proj.angleDeg.toFixed(1)}deg)`;
     this.pipTag.textContent = style.label;
     this.pipDist.textContent = `${Math.round(dist)}m`;

@@ -36,6 +36,8 @@ interface BotPath {
   i: number;
   goalX: number;
   goalZ: number;
+  revision: number;
+  reached: boolean;
   age: number;
 }
 
@@ -79,7 +81,13 @@ export class RivalPlanner {
     let bestScore = -Infinity;
     for (const s of this.opts.getSlots()) {
       if (!s.active || s.zone > maxZone) continue;
-      const score = (this.valueOf(s) / this.riskOf(s, from)) * (0.8 + this.rand() * 0.4);
+      const ground = this.nav.heightAt(s.x, s.z);
+      if (ground === null || Math.abs(ground - s.y) > 1.5) continue;
+      let competitors = 0;
+      for (const route of this.paths.values()) {
+        if (Math.hypot(route.goalX - s.x, route.goalZ - s.z) < 1) competitors++;
+      }
+      const score = (this.valueOf(s) / this.riskOf(s, from)) * (0.8 + this.rand() * 0.4) / (1 + competitors * 2);
       if (score > bestScore) {
         bestScore = score;
         best = s;
@@ -93,12 +101,16 @@ export class RivalPlanner {
     let p = this.paths.get(id);
     const goalMoved = !p || Math.hypot(goal.x - p.goalX, goal.z - p.goalZ) > 1.5;
     if (p) p.age += dt;
-    if (!p || goalMoved || p.age > REPATH_SEC || this.offRoute(p, from)) {
+    if (!p || goalMoved || p.revision !== this.nav.revision || p.age > REPATH_SEC || this.offRoute(p, from)) {
       p = this.plan(from, goal, p?.age === undefined ? 0 : this.rand() * 1.5);
       this.paths.set(id, p);
     }
     while (p.i < p.points.length - 1 && Math.hypot(p.points[p.i]!.x - from.x, p.points[p.i]!.z - from.z) < 0.3) p.i++; // tight: early switching cuts corners through walls
-    return p.points[p.i] ?? { x: goal.x, y: goal.y, z: goal.z };
+    return p.points[p.i] ?? from;
+  }
+
+  isStranded(id: number): boolean {
+    return this.paths.get(id)?.reached === false;
   }
 
   /** Surface height for keeping bots glued to floors / bridges. */
@@ -114,12 +126,16 @@ export class RivalPlanner {
     this.searches++;
     const guards = (this.opts.getGuards?.() ?? []).map((g) => ({ x: g.x, z: g.z, r: g.r * 0.7, cost: 5 }));
     const res = this.nav.withTempAvoid(guards, () => this.nav.findPath(from.x, from.y, from.z, goal.x, goal.y, goal.z, MAX_EXPAND));
-    const points = res.points.length > 0 ? res.points : [{ x: goal.x, y: goal.y, z: goal.z }];
-    // Paths end on the walkable cell nearest the goal (pedestals, rival bases on
-    // islands): finish the last stretch in a straight line like the old bots did.
-    const last = points[points.length - 1]!;
-    if (Math.hypot(last.x - goal.x, last.z - goal.z) > 0.4) points.push({ x: goal.x, y: last.y, z: goal.z });
-    return { points, i: 0, goalX: goal.x, goalZ: goal.z, age: age0 };
+    // Never append a straight line across water or a locked gate to a partial route.
+    const points = res.points;
+    const last = points.at(-1);
+    const reached = !!last && res.reached && Math.hypot(last.x - goal.x, last.z - goal.z) <= 1.25;
+    if (reached && last && Math.hypot(last.x - goal.x, last.z - goal.z) > 0.4) {
+      points.push({ x: goal.x, y: last.y, z: goal.z });
+    }
+    // Skip the start-cell centre on replans to avoid a visible backwards step.
+    return { points, reached, revision: this.nav.revision, i: points.length > 1 ? 1 : 0,
+      goalX: goal.x, goalZ: goal.z, age: age0 };
   }
 
   private offRoute(p: BotPath, from: { x: number; z: number }): boolean {

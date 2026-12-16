@@ -107,9 +107,9 @@ describe('V4 AG-2 Progression HUD, Vault Level & House Shop Modal', () => {
     expect(onSelectShort).toHaveBeenCalledTimes(1);
 
     expect(host.querySelector('.hud-vault-lv')?.textContent).toBe('VAULT LV 7');
-    expect(host.querySelector('.hud-vault-ms')?.textContent).toContain('Lv 10');
+    expect(host.querySelector('.hud-vault-ms')?.textContent).toBe('Lv 10 · +5% income');
     expect((host.querySelector('.hud-vault-fill') as HTMLDivElement).style.width).toBe('40%');
-    expect(host.querySelector('.hud-vault-tooltip')?.textContent).toContain('+2% All Cash Income');
+    expect(host.querySelector('.hud-vault-tooltip')?.textContent).toContain('+5% relic income');
     expect(host.querySelectorAll('.hud-primary-item:not(.hidden)').length).toBeLessThanOrEqual(6);
   });
 

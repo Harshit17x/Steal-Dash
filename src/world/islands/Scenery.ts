@@ -15,6 +15,16 @@ export function solid(x: number, z: number, w: number, d: number, height: number
 // Reuse unit shapes instead of allocating a geometry and material per detail.
 const cube = new THREE.BoxGeometry();
 const stone = new THREE.DodecahedronGeometry(1);
+const rounded = new THREE.SphereGeometry(1, 12, 8);
+const shell = new THREE.SphereGeometry(1, 24, 18);
+const shellPositions = shell.getAttribute('position');
+// Keep the base broad and taper the crown. Each egg uses this same unit profile.
+for (let i = 0; i < shellPositions.count; i++) {
+  const radius = 1 - shellPositions.getY(i) * 0.22;
+  shellPositions.setX(i, shellPositions.getX(i) * radius);
+  shellPositions.setZ(i, shellPositions.getZ(i) * radius);
+}
+shell.computeVertexNormals();
 // A folded, tapered palm leaf with ridge and drooping tip.
 const frond = new THREE.BufferGeometry();
 frond.setAttribute('position', new THREE.Float32BufferAttribute([
@@ -44,9 +54,21 @@ function cameraCutaway(material: THREE.MeshLambertMaterial): void {
       #include <clipping_planes_fragment>
       if (islandFocus.w > 0.5) {
         vec3 focus = -(viewMatrix * vec4(islandFocus.xyz,1.0)).xyz;
-        if (vViewPosition.z < focus.z - 0.55 && vViewPosition.z > 0.0) {
+        // vViewPosition points back to the lens. Convert its vertical
+        // component to world space so pavement and bridge decks stay intact.
+        float worldY = cameraPosition.y - dot(vViewPosition, viewMatrix[1].xyz);
+        if (worldY > max(0.16, islandFocus.y - 1.0) &&
+            vViewPosition.z < focus.z - 0.55 && vViewPosition.z > 0.0) {
           vec2 delta = vViewPosition.xy * (focus.z / vViewPosition.z) - focus.xy;
-          if (length(delta * vec2(0.72, 0.58)) < 1.0) discard;
+          // Feather the hole in nearby canopies and roof edges with a
+          // screen-space stipple. Keep the avatar and feet unobscured.
+          float radius = length(delta * vec2(0.62, 0.54));
+          float threshold = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
+          // A leaf almost touching the lens can cover the entire side of
+          // the screen. Fade out that foreground even outside the cutaway.
+          float nearFade = min(1.6, 0.18 * focus.z);
+          if (radius < 1.0 + 0.46 * threshold ||
+              vViewPosition.z < nearFade * (0.8 + 0.6 * threshold)) discard;
         }
       }`
     );
@@ -96,6 +118,14 @@ export class Scenery {
 
   rock(c: number, x: number, y: number, z: number, w: number, h: number, d: number, yaw = 0, roll = 0): void {
     this.stamp(stone, c, x, y, z, w, h, d, 0, yaw, roll);
+  }
+
+  oval(c: number, x: number, y: number, z: number, w: number, h: number, d: number, yaw = 0, roll = 0): void {
+    this.stamp(rounded, c, x, y, z, w, h, d, 0, yaw, roll);
+  }
+
+  egg(c: number): void {
+    this.stamp(shell, c, 0, 0, 0, 0.89, 1.18, 0.89);
   }
 
   drum(c: number, x: number, y: number, z: number, radius: number, h: number, sides = 12, topRatio = 1, pitch = 0, roll = 0): void {
@@ -183,7 +213,8 @@ export function railing(s: Scenery, length: number, trim = GOLD, base = CREAM): 
 export function shore(s: Scenery, length: number): void {
   for (let i = 0; i < length; i += 2.8) {
     const h = 1.35 + Math.sin(i * 2) * 0.52;
-    s.rock(i % 5 > 2 ? 0x5e5468 : 0x847183, i - length / 2, -1.12, 0, 2.25, h, 1.46, i);
+    // Keep the tallest rocks below the promenade tiles, even at bridge ends.
+    s.rock(i % 5 > 2 ? 0x5e5468 : 0x847183, i - length / 2, -h - 0.02, 0, 2.25, h, 1.46, i);
     s.rock(0x76f5ed, i - length / 2, -1.53, 0.82, 2.46, 0.18, 1.67, i);
   }
 }

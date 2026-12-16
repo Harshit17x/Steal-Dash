@@ -86,7 +86,7 @@ export class GuideDirector {
       if (this.playTime >= EXPERT_AFTER_SEC) this.showTimer = NEW_KIND_SHOW_SEC;
     }
     const expert = (this.playTime >= EXPERT_AFTER_SEC || i.retireAfterTutorial === true) && kind !== 'tutorial';
-    const show = !expert || this.idle >= IDLE_SHOW_SEC || this.showTimer > 0;
+    const show = i.base?.pinned || !expert || this.idle >= IDLE_SHOW_SEC || this.showTimer > 0;
     this.mode = show ? 'normal' : 'retired';
     this.fadeTo(show ? 1 : 0, i.dt);
     this.lastTarget = i.base;

@@ -92,8 +92,20 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     document.body.appendChild(host);
     const modals = new ModalManager(host, store, economy, adMgr, bus);
 
+    const track = vi.fn();
+    modals.openHunt(null, track);
+    expect(host.querySelectorAll('.hunt-route')).toHaveLength(4);
+    host.querySelector<HTMLButtonElement>('.hunt-route button')!.click();
+    expect(track).toHaveBeenCalledWith('hub');
+    expect(modals.isOpen()).toBe(false);
+    openEvents.length = closeEvents.length = 0;
+
     // Shop tabs
     modals.openShopModal('gadgets');
+    const wallet = host.querySelectorAll('.shop-wallet b');
+    expect(wallet).toHaveLength(3);
+    store.addDiamonds(6);
+    expect(wallet[2]?.textContent).toBe('6');
     expect(modals.isOpen()).toBe(true);
     expect(openEvents).toEqual(['shop']);
     expect(host.querySelectorAll('.modal-tab').length).toBe(3);
@@ -113,8 +125,14 @@ describe('Phase 2 HUD, Modals & World UI', () => {
     store.addPet('blocky_pup', false);
     modals.openPetIndexModal();
     expect(host.querySelectorAll('.is-silhouette').length).toBe(6);
+    expect(host.querySelectorAll('.pet-portrait')).toHaveLength(7);
     expect(host.querySelectorAll('.modal-tile-badge').length).toBe(1);
 
+    for (const tier of ['common', 'rare', 'mythic'] as const) {
+      modals.openEggModal(tier);
+      expect(host.querySelector('.egg-preview .egg-portrait')).not.toBeNull();
+      expect(host.querySelectorAll('.modal-item .pet-portrait')).toHaveLength(3);
+    }
     // Egg hatch wobble + skip reveal
     store.addCash(500);
     modals.openEggModal('common');
@@ -127,8 +145,27 @@ describe('Phase 2 HUD, Modals & World UI', () => {
       b.textContent?.includes('Hold to Skip')
     ) as HTMLButtonElement;
     skipBtn.click();
-    expect(host.querySelector('.egg-pet-reveal')).not.toBeNull();
+    expect(host.querySelector('.egg-pet-reveal .pet-portrait')).not.toBeNull();
     modals.dispose();
+  });
+
+  it('resumes one-finger look without a jump when the first pinch finger lifts', () => {
+    const host = document.createElement('div');
+    const input = new InputManager();
+    const mobile = new MobileControls(host, input);
+    const look = host.querySelector('.mobile-look-zone')!;
+    const finger = (name: string, pointerId: number, clientX: number) =>
+      look.dispatchEvent(Object.assign(new Event(name), { pointerId, clientX, clientY: 222 }));
+    finger('pointerdown', 1, 20);
+    finger('pointerdown', 2, 80);
+    finger('pointermove', 2, 120);
+    expect(input.poll().cameraZoomDelta).toBeLessThan(0);
+    finger('pointerup', 1, 20);
+    finger('pointermove', 2, 122);
+    expect(input.poll().cameraYawDelta).toBeCloseTo(-0.011);
+    mobile.reset();
+    finger('pointermove', 2, 225);
+    expect(input.poll().cameraYawDelta).toBe(0);
   });
 
   it('updates MobileControls radial cooldown ring and FloatingText pad billboards/name tags', () => {

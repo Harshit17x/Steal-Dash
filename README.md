@@ -15,6 +15,33 @@ vaults before the Warden closes in. Built with TypeScript, Three.js, and Vite.
 - **Juice & audio** — feedback, lighting, and audio passes for impact and readability.
 - **Test suite** — Vitest coverage across physics, economy, HUD, maps, assets, and retention.
 
+## Playing the islands
+
+The plaza has eight bases. Start at the green pad and cross the bridge to Gold Bank.
+Bring a relic back to a pedestal to start earning cash, then use that income for
+upgrades. The game opens directly in the plaza as soon as the islands load.
+The map button next to Sun Keys pauses the run and previews each island.
+Select **Resume** or press Escape to return to the same spot.
+
+Open **Sun Keys** and choose **Track** for an optional hunt across the four islands.
+Your first key earns a Blocky Pup, the next two earn three diamonds each, and the
+fourth restores the fountain and unlocks a Golden Cyber Falcon. Progress survives
+rebirth. Carrying a relic or escaping a chase takes priority over the pinned route.
+
+| Control | Action |
+| --- | --- |
+| WASD or arrow keys | Move |
+| Space | Jump |
+| Drag / mouse wheel | Orbit / zoom |
+| C | Center the camera behind your character |
+| F or mobile Use | Interact, holding until the prompt fills when required |
+| R | Show the route |
+| Q | Dash |
+| E or Shift | Use the equipped gadget |
+
+Teal laser markers mean the crossing is safe. Amber warns that a beam is
+charging. Red and pink beams are live.
+
 ## Tech Stack
 
 | Concern    | Choice                    |
@@ -24,6 +51,23 @@ vaults before the Warden closes in. Built with TypeScript, Three.js, and Vite.
 | Build tool | Vite                     |
 | Testing    | Vitest (+ jsdom)          |
 | Assets     | glTF/GLB with Draco compression |
+
+## Local playtests
+
+With the development server running, open `/tests/runs.html` to watch a keyboard
+movement replay beside a 390 × 844 touch-control replay. Both start from fresh
+game state. The runners follow a navigation path to each Sun Key and hold the
+interaction until the game awards it. At the Deep Vault bridge they wait for the
+Warden to move east. Capture sends them back to the plaza with their keys intact.
+The strip above each view reports the pickups and simulation time.
+
+Use `/?islandRun=heist` for the first relic and pedestal tutorial. Once the vault
+earns enough cash, the player walks to the Vault Egg booth. Select Hatch to test
+the reveal and take over movement. Use `/tests/phone.html` to compare portrait
+and landscape controls. These development runs bypass local and cloud game
+saves. The game still uses the browser’s guide
+and vibration preferences. A phone-sized window is useful for layout checks,
+but a physical phone is needed to measure GPU performance and vibration.
 
 ## Getting Started
 

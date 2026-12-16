@@ -1,5 +1,6 @@
 import { availablePurchases, houseBonuses, roomKey, tierOf, topFloor, vaultLevel, type HouseBonuses } from '../data/baseTierConfig';
 import type { EventBus, HeldLoot } from '../core/EventBus';
+import { SUN_KEYS, type KeyId } from '../data/sunKeys';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
 import { RELICS, type MutationType } from '../data/lootConfig';
 import type { GadgetId } from '../data/gadgetConfig';
@@ -71,6 +72,8 @@ export interface CollectionBookStats {
 export interface PlayerSaveData {
   version: number;
   lastSavedTimestamp: number;
+  /** Title settings can be saved before the offline bonus is claimed. */
+  offlineSince?: number;
   cash: number;
   totalCashEarned: number;
   coins: number;
@@ -103,6 +106,7 @@ export interface PlayerSaveData {
   quests: QuestSaveState;
   dailyChest: DailyChestSaveState;
   discoveredRelics: string[];
+  sunKeys: KeyId[];
   blackMarket: BlackMarketSaveState;
   incubators: IncubatorEggState[];
   settings: {
@@ -168,6 +172,7 @@ export function createDefaultSaveData(now = Date.now()): PlayerSaveData {
       streak: 0,
     },
     discoveredRelics: [],
+    sunKeys: [],
     blackMarket: {
       rotationIndex: 0,
       nextRefreshAt: now + 300_000,
@@ -494,6 +499,22 @@ export class GameStore {
     this.notify();
   }
 
+  collectSunKey(id: KeyId): string | null {
+    const keys = this.data.sunKeys;
+    if (keys.includes(id) || !SUN_KEYS.some(key => key.id === id)) return null;
+    keys.push(id);
+    if (keys.length === 1) {
+      const pet = this.addPet('blocky_pup');
+      return pet.equipped ? 'Blocky Pup joined you!' : 'Blocky Pup added to Pets';
+    }
+    if (keys.length === SUN_KEYS.length) {
+      const pet = this.addPet('cyber_falcon', 'golden');
+      return pet.equipped ? 'Golden Cyber Falcon joined you!' : 'Golden Cyber Falcon added to Pets';
+    }
+    this.addDiamonds(3);
+    return '+3 diamonds';
+  }
+
   addPet(petId: string, variantOrGolden: boolean | PetVariant = false): { uid: string; equipped: boolean } {
     const equippedCount = this.data.pets.filter((p) => p.equipped).length;
     const equipped = equippedCount < MAX_EQUIPPED_PETS;
@@ -657,10 +678,11 @@ export class GameStore {
     this.notify();
   }
 
-  exportSnapshot(now = Date.now()): PlayerSaveData {
+  exportSnapshot(now = Date.now(), preserveOffline = false): PlayerSaveData {
     return {
       ...this.data,
       lastSavedTimestamp: now,
+      offlineSince: preserveOffline ? this.data.offlineSince ?? this.data.lastSavedTimestamp : undefined,
       unlockedPads: [...this.data.unlockedPads],
       pedestals: this.data.pedestals.map((p) => ({ ...p })),
       pets: this.data.pets.map((p) => ({ ...p })),
@@ -676,6 +698,7 @@ export class GameStore {
       },
       dailyChest: { ...this.data.dailyChest },
       discoveredRelics: [...this.data.discoveredRelics],
+      sunKeys: [...this.data.sunKeys],
       blackMarket: {
         ...this.data.blackMarket,
         purchasedIndices: [...this.data.blackMarket.purchasedIndices],

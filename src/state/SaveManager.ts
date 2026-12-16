@@ -1,4 +1,5 @@
 import type { EventBus } from '../core/EventBus';
+import { restoreKeys } from '../data/sunKeys';
 import { COSMETIC_BY_ID, DEFAULT_UNLOCKED_COSMETICS } from '../data/cosmeticConfig';
 import { QUEST_BY_ID, QUEST_CATALOG } from '../data/questConfig';
 import {
@@ -143,6 +144,8 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
   return {
     version: migratedVersion,
     lastSavedTimestamp: typeof obj.lastSavedTimestamp === 'number' ? obj.lastSavedTimestamp : Date.now(),
+    offlineSince: typeof obj.offlineSince === 'number' && Number.isFinite(obj.offlineSince) &&
+      obj.offlineSince > 0 && obj.offlineSince <= (obj.lastSavedTimestamp ?? 0) ? obj.offlineSince : undefined,
     cash: typeof obj.cash === 'number' && Number.isFinite(obj.cash) ? Math.max(0, obj.cash) : 0,
     totalCashEarned:
       typeof obj.totalCashEarned === 'number' && Number.isFinite(obj.totalCashEarned)
@@ -198,6 +201,7 @@ export function sanitizeSaveData(raw: unknown): PlayerSaveData {
     quests: migrateQuests(obj.quests),
     dailyChest: migrateDailyChest(obj.dailyChest),
     discoveredRelics: Array.from(discoveredSet),
+    sunKeys: restoreKeys(obj.sunKeys),
     blackMarket:
       obj.blackMarket && typeof obj.blackMarket === 'object' && Array.isArray(obj.blackMarket.slots)
         ? {
@@ -248,10 +252,16 @@ export function pickNewerSave(local: PlayerSaveData | null, cloud: PlayerSaveDat
 }
 
 export class SaveManager {
+  private onTitle = false;
+
+  setTitleMode(onTitle: boolean): void {
+    this.onTitle = onTitle;
+  }
+
   private cloudAdapter: CloudStorageAdapter | null = null;
   private autoSaveTimer: ReturnType<typeof setInterval> | null = null;
 
-  constructor(private store: GameStore, private bus?: EventBus) {
+  constructor(private store: GameStore, private bus?: EventBus, private persistent = true) {
     this.bus?.on('PAD_PURCHASED', () => void this.save());
     this.bus?.on('EGG_HATCHED', () => void this.save());
     this.bus?.on('REBIRTH_TRIGGERED', () => void this.save());
@@ -277,6 +287,7 @@ export class SaveManager {
   }
 
   async load(): Promise<PlayerSaveData> {
+    if (!this.persistent) return this.store.state;
     let localParsed: PlayerSaveData | null = null;
     let cloudParsed: PlayerSaveData | null = null;
 
@@ -304,7 +315,8 @@ export class SaveManager {
   }
 
   async save(now = Date.now()): Promise<void> {
-    const snapshot = this.store.exportSnapshot(now);
+    if (!this.persistent) return;
+    const snapshot = this.store.exportSnapshot(now, this.onTitle);
     const json = JSON.stringify(snapshot);
 
     if (typeof localStorage !== 'undefined') {

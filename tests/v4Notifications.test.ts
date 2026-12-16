@@ -172,7 +172,8 @@ describe('V4 AG-1 Toasts UI weights, quiet mode & NotificationLog panel', () => 
     document.body.appendChild(host);
     const toasts = new Toasts(host, { maxVisible: 2 });
     const director = new NotificationDirector(toastSink(toasts));
-    const log = new NotificationLog(host, director);
+    const changes: boolean[] = [];
+    const log = new NotificationLog(host, director, { onOpenChange: open => changes.push(open) });
     host.appendChild(log.bellEl);
 
     director.notify({ key: 'b1', priority: 0, text: 'Rebirth Unlocked!', variant: 'purple' });
@@ -194,6 +195,18 @@ describe('V4 AG-1 Toasts UI weights, quiet mode & NotificationLog panel', () => 
     expect(log.panelBackdrop.querySelectorAll('.sd-notify-row').length).toBe(1);
     expect(log.panelBackdrop.textContent).toContain('Rebirth Unlocked!');
 
+    const close = log.panelBackdrop.querySelector<HTMLButtonElement>('.sd-close-btn')!;
+    close.click();
+    expect(log.bellEl.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(log.bellEl);
+    log.bellEl.click();
+    expect(document.activeElement).toBe(close);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(log.isOpen()).toBe(false);
+    log.bellEl.click();
+    log.panelBackdrop.click();
+    expect(log.panelBackdrop.classList.contains('hidden')).toBe(true);
+    expect(changes).toEqual([true, false, true, false, true, false]);
     log.dispose();
   });
 });

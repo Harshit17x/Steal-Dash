@@ -24,10 +24,10 @@ describe('WardenAI FSM & Gadget evasion', () => {
     warden.update(0.016, player, safeZone, null, false);
     expect(warden.getState()).toBe('ALERT');
 
-    // Advance past alert delay (0.45s)
-    for (let i = 0; i < 35; i++) {
-      warden.update(0.016, player, safeZone, null, false);
-    }
+    // The player has a brief warning before pursuit starts.
+    for (let i = 0; i < 45; i++) warden.update(0.016, player, safeZone, null, false);
+    expect(warden.getState()).toBe('ALERT');
+    for (let i = 0; i < 7; i++) warden.update(0.016, player, safeZone, null, false);
     expect(warden.getState()).toBe('CHASE');
 
     // Activate Ghost Cloak -> Warden immediately returns

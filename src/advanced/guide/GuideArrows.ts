@@ -26,6 +26,8 @@ export interface GuideTarget {
   color?: number;
   /** Objective type (tutorial / relic / home / buy / chased). Drives C8 expert retire. */
   kind?: string;
+  /** Explicit journal and upgrade pins stay visible without holding Locate. */
+  pinned?: boolean;
   /** Extra path cost circles for this objective (chased mode: around the chaser). */
   avoid?: { x: number; z: number; r: number; cost?: number }[];
   /** Re-path at least this often (s). Default ~2 s. */

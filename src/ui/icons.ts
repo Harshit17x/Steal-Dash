@@ -30,12 +30,16 @@ type GlyphName =
   | 'shoe'
   | 'moon'
   | 'bag'
+  | 'map'
+  | 'sun-key'
   | 'more';
 
 /** Any sprite symbol: legacy glyphs plus the full-colour art set in `src/ui/art/`. */
 export type IconName = GlyphName | ArtName;
 
 const SYMBOLS: Record<GlyphName, string> = {
+  map: `<path fill="#68e1b6" stroke="#effaff" stroke-width="1.8" stroke-linejoin="round" d="M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3Z"/><path stroke="#136391" stroke-width="1.5" d="M9 3v16m6-14v16"/><path stroke="#fff" fill="none" stroke-dasharray="2 1" stroke-width="1.8" d="M4 15Q8 7 14 12T20 8"/>`,
+  'sun-key': `<g stroke-linejoin="round" stroke-linecap="round"><path stroke="#ffb332" fill="#ffda43" stroke-width="1.5" d="M10 11 2 19l3 3 2-2 2 1 2-2-2-2 4-4Z"/><circle cx="15" cy="9" r="6.4" stroke="#fff799" stroke-width="2" fill="#ffad21"/><path fill="#fff" d="m15 4 1.5 3.5L20 9l-3.5 1.5L15 14l-1.5-3.5L10 9l3.5-1.5Z"/></g>`,
   coin: `
     <circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="#1d2433" stroke-width="2.2"/>
     <circle cx="12" cy="12" r="6" fill="none" stroke="#1d2433" stroke-width="1.6" opacity="0.45"/>

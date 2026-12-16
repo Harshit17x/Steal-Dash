@@ -28,6 +28,15 @@ describe('EconomySim (C4) — invariants (always on)', () => {
     const s = summarizeEconomy(12, { durationSec: 60 * 60 });
     expect(s.maxUpgradeGapP90).toBeLessThan(600);
   });
+
+  it('counts room upgrades between pads and stops measuring at the first rebirth', () => {
+    const r = runEconomySim({ seed: 1017 });
+    const times = r.events.filter(e => e.kind !== 'trip' && e.t <= r.firstRebirthAt!).map(e => e.t);
+    expect(r.firstRebirthAt).not.toBeNull();
+    expect(r.events.some(e => e.kind === 'house' && e.t < r.firstRebirthAt!)).toBe(true);
+    expect(r.maxUpgradeGapSec).toBeCloseTo(Math.max(...times.map((t, i) => t - (times[i - 1] ?? 0))));
+    expect(runEconomySim({ durationSec: 5 }).maxUpgradeGapSec).toBe(5);
+  });
 });
 
 /**

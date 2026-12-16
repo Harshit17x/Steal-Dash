@@ -52,9 +52,9 @@ export const LOCK_CAP_BASE = 30;
 export const LOCK_CAP_PER_REBIRTH = 5;
 export const LOCK_CAP_MAX = 60;
 export const RESIST_CAP = 0.75;
-/** Every 5 Vault Levels: +2 % income. */
+/** Every five vault levels add five percentage points to the income multiplier. */
 export const MILESTONE_EVERY = 5;
-export const MILESTONE_INCOME = 0.02;
+export const MILESTONE_INCOME = 0.05;
 
 interface FloorSeed {
   name: string;

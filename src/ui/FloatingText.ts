@@ -279,7 +279,7 @@ export class FloatingText {
     slot.el.setAttribute('aria-label', text);
   }
 
-  update(dt: number, camera: THREE.Camera, worldLabels: readonly WorldLabelItem[]): void {
+  update(dt: number, camera: THREE.Camera, worldLabels: readonly WorldLabelItem[], player?: THREE.Vector3): void {
     const width = window.innerWidth;
     const height = window.innerHeight;
     this.frame++;
@@ -287,6 +287,18 @@ export class FloatingText {
     this.updatePopups(dt, camera, width, height);
 
     // ---- 1. Project + classify every world label --------------------------------
+    // Reserve the projected avatar from head to feet, independently of
+    // the name tag. A pad directly underfoot must still show its price.
+    let playerX = 0, head = 0, feet = 0;
+    if (player) {
+      this.projected.copy(player).project(camera);
+      playerX = (0.5 + this.projected.x * 0.5) * width;
+      feet = (0.5 - this.projected.y * 0.5) * height;
+      this.projected.copy(player);
+      this.projected.y += 2.25;
+      this.projected.project(camera);
+      head = (0.5 - this.projected.y * 0.5) * height - 10;
+    }
     const cands = this.candidates;
     cands.length = 0;
     for (const item of worldLabels) {
@@ -350,7 +362,13 @@ export class FloatingText {
     cands.sort((a, b) => a.priority - b.priority || a.dist - b.dist);
     for (let i = 0; i < cands.length; i++) {
       const c = cands[i]!;
-      let offset = 0;
+      const overlapsPlayer = player && c.sy > head && c.sy - c.h < feet &&
+        Math.abs(c.sx - playerX) < c.w / 2 + Math.max(25, (feet - head) * 0.26);
+      let offset = overlapsPlayer ? c.sy - head : 0;
+      if (overlapsPlayer) {
+        const motion = this.motion.get(c.key)!;
+        motion.offsetY = Math.max(offset, motion.offsetY);
+      }
       for (let attempt = 0; attempt < 3; attempt++) {
         let hit: Candidate | null = null;
         const top = c.sy - c.h - offset;

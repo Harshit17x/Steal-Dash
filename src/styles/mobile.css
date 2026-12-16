@@ -36,30 +36,8 @@
     left: max(8px, env(safe-area-inset-left));
     gap: 4px;
   }
-  .hud-goal-stack {
-    gap: 4px;
-  }
-  .hud-goal-line {
-    min-height: 0;
-    padding: 3px 8px;
-    gap: 2px;
-    border-width: 2px;
-  }
-  .hud-goal-head {
-    font-size: 11px;
-    gap: 5px;
-  }
-  .hud-goal-tier {
-    font-size: 9px;
-    padding: 0 5px;
-  }
-  .hud-goal-cost {
-    font-size: 10px;
-  }
-  .hud-goal-bar {
-    height: 4px;
-  }
-  /* Phones show the next two goals; the rebirth goal + Vault Level live in the House / Rebirth screens. */
+  .hud-goal-line { padding:6px 9px; font-size:14px; }
+  .hud-goal-cost {font-size:13px}
   .hud-goal-line.is-long,
   .hud-vault-bar {
     display: none;

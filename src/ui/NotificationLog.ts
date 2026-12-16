@@ -11,13 +11,12 @@ export type LogFilter = 'all' | NotifyPriority;
 const PRIORITY_GROUPS: ReadonlyArray<{
   priority: NotifyPriority;
   label: string;
-  tag: string;
   defaultIcon: IconName;
 }> = [
-  { priority: 0, label: 'Critical Alerts', tag: 'ALERT', defaultIcon: 'art-alert' },
-  { priority: 1, label: 'Important Updates', tag: 'UPDATE', defaultIcon: 'art-star' },
-  { priority: 2, label: 'Batched Rewards', tag: 'GAIN', defaultIcon: 'art-cash' },
-  { priority: 3, label: 'Activity Feed', tag: 'INFO', defaultIcon: 'art-check' },
+  { priority: 0, label: 'Critical Alerts', defaultIcon: 'art-alert' },
+  { priority: 1, label: 'Updates', defaultIcon: 'art-star' },
+  { priority: 2, label: 'Rewards', defaultIcon: 'art-cash' },
+  { priority: 3, label: 'Activity Feed', defaultIcon: 'art-check' },
 ];
 
 const VARIANT_LABEL_DEFAULT_ICON: Record<ToastVariant, IconName> = {
@@ -65,7 +64,9 @@ export class NotificationLog {
     this.bellEl.type = 'button';
     this.bellEl.className = 'hud-top-btn hud-bell-btn';
     this.bellEl.setAttribute('aria-label', 'Notifications');
-    this.bellEl.title = 'Notification Log';
+    this.bellEl.title = 'Notifications';
+    this.bellEl.setAttribute('aria-expanded', 'false');
+    this.bellEl.setAttribute('aria-haspopup', 'dialog');
 
     this.dotEl = document.createElement('span');
     this.dotEl.className = 'hud-bell-dot hidden';
@@ -105,7 +106,7 @@ export class NotificationLog {
     closeBtn.type = 'button';
     closeBtn.className = 'sd-close-btn';
     closeBtn.setAttribute('aria-label', 'Close Notification Log');
-    closeBtn.appendChild(createIcon('art-close'));
+    closeBtn.appendChild(createIcon('close'));
     closeBtn.addEventListener('click', () => this.close());
 
     headerRight.append(this.countEl, closeBtn);
@@ -139,7 +140,18 @@ export class NotificationLog {
     });
 
     this.onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Escape' && this.openState) {
+      if (!this.openState) return;
+      if (e.key === 'Tab') {
+        const last = this.filterTabsEl.lastElementChild as HTMLButtonElement;
+        if (e.shiftKey && document.activeElement === closeBtn) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          closeBtn.focus();
+        }
+      }
+      if (e.code === 'Escape' || e.key === 'Escape') {
         this.close();
       }
     };
@@ -161,14 +173,18 @@ export class NotificationLog {
     this.syncUnread();
     this.renderPanel();
     this.panelBackdrop.classList.remove('hidden');
+    this.bellEl.setAttribute('aria-expanded', 'true');
     this.opts.onOpenChange?.(true);
+    this.panelBackdrop.querySelector<HTMLButtonElement>('.sd-close-btn')?.focus();
   }
 
   close(): void {
     if (!this.openState) return;
     this.openState = false;
     this.panelBackdrop.classList.add('hidden');
+    this.bellEl.setAttribute('aria-expanded', 'false');
     this.opts.onOpenChange?.(false);
+    this.bellEl.focus({ preventScroll: true });
   }
 
   toggle(): void {
@@ -178,7 +194,10 @@ export class NotificationLog {
 
   setFilter(filter: LogFilter): void {
     this.filter = filter;
-    if (this.openState) this.renderPanel();
+    if (!this.openState) return;
+    this.renderPanel();
+    this.listEl.scrollTop = 0;
+    this.filterTabsEl.querySelector<HTMLButtonElement>('.is-active')?.focus();
   }
 
   syncUnread(): void {
@@ -198,27 +217,17 @@ export class NotificationLog {
     const all = this.notifier.getLog().slice(-50);
     this.countEl.textContent = `${all.length}/50`;
 
-    // Render filter tabs with per-type counts.
-    const counts = new Map<NotifyPriority, number>();
-    for (const entry of all) {
-      counts.set(entry.priority, (counts.get(entry.priority) ?? 0) + 1);
-    }
-
-    this.filterTabsEl.innerHTML = '';
-    const tabs: Array<{ id: LogFilter; label: string; n: number }> = [
-      { id: 'all', label: 'All', n: all.length },
-      { id: 0, label: 'Alerts', n: counts.get(0) ?? 0 },
-      { id: 1, label: 'Updates', n: counts.get(1) ?? 0 },
-      { id: 2, label: 'Gains', n: counts.get(2) ?? 0 },
-      { id: 3, label: 'Feed', n: counts.get(3) ?? 0 },
-    ];
-    for (const tab of tabs) {
+    this.filterTabsEl.replaceChildren();
+    const tabs = ['All', 'Alerts', 'Updates', 'Gains', 'Feed'];
+    for (const [index, label] of tabs.entries()) {
+      const id = index ? index - 1 : 'all';
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `sd-notify-tab ${this.filter === tab.id ? 'is-active' : ''}`;
-      btn.setAttribute('data-filter', String(tab.id));
-      btn.textContent = tab.n > 0 ? `${tab.label} (${tab.n})` : tab.label;
-      btn.addEventListener('click', () => this.setFilter(tab.id));
+      btn.className = `sd-notify-tab ${this.filter === id ? 'is-active' : ''}`;
+      btn.setAttribute('data-filter', String(id));
+      btn.textContent = label;
+      btn.setAttribute('aria-pressed', String(this.filter === id));
+      btn.addEventListener('click', () => this.setFilter(id as LogFilter));
       this.filterTabsEl.appendChild(btn);
     }
 
@@ -249,7 +258,7 @@ export class NotificationLog {
       sec.appendChild(heading);
 
       for (const entry of items) {
-        sec.appendChild(this.renderRow(entry, group.tag, group.defaultIcon));
+        sec.appendChild(this.renderRow(entry, group.defaultIcon));
       }
       this.listEl.appendChild(sec);
     }
@@ -264,7 +273,6 @@ export class NotificationLog {
 
   private renderRow(
     entry: NotificationLogEntry,
-    tag: string,
     defaultIcon: IconName
   ): HTMLDivElement {
     const row = document.createElement('div');
@@ -291,19 +299,17 @@ export class NotificationLog {
 
     const meta = document.createElement('div');
     meta.className = 'sd-notify-row-meta';
-    const tagEl = document.createElement('span');
-    tagEl.className = `sd-notify-tag sd-notify-tag--p${entry.priority}`;
-    tagEl.textContent = tag;
     const timeEl = document.createElement('span');
     timeEl.className = 'sd-notify-row-time';
     timeEl.textContent = formatClock(entry.t);
-    meta.append(tagEl, timeEl);
+    meta.append(timeEl);
 
     row.append(iconWrap, body, meta);
     return row;
   }
 
   dispose(): void {
+    this.close();
     this.unsubLogged();
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onKeyDown);

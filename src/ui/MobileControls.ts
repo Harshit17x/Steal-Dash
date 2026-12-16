@@ -121,6 +121,17 @@ export class MobileControls {
     this.bindButtons();
   }
 
+  reset(): void {
+    this.activeStickPointer = this.activeLookPointer = null;
+    this.pinchPointers.clear();
+    this.prevPinchDist = null;
+    this.stickBase.classList.remove('active');
+    this.stickKnob.style.transform = 'translate(-50%, -50%)';
+    this.input.setVirtualStick(0, 0);
+    this.input.setVirtualJump(false);
+    this.input.setVirtualInteract(false);
+  }
+
   show(): void {
     if (this.visible) return;
     this.visible = true;
@@ -251,6 +262,7 @@ export class MobileControls {
 
     zone.addEventListener('pointerup', resetStick);
     zone.addEventListener('pointercancel', resetStick);
+    zone.addEventListener('lostpointercapture', resetStick);
   }
 
   private bindLook(zone: HTMLElement): void {
@@ -296,23 +308,31 @@ export class MobileControls {
       if (this.pinchPointers.size < 2) {
         this.prevPinchDist = null;
       }
-      if (e.pointerId === this.activeLookPointer) {
-        this.activeLookPointer = null;
+      // Keep the remaining finger anchored after a pinch, even if the
+      // original look finger was lifted first. Avoid a jump on the next drag.
+      const remaining = this.pinchPointers.entries().next().value;
+      this.activeLookPointer = remaining?.[0] ?? null;
+      if (remaining) {
+        this.lastLookX = remaining[1].x;
+        this.lastLookY = remaining[1].y;
       }
     };
 
     zone.addEventListener('pointerup', resetLook);
     zone.addEventListener('pointercancel', resetLook);
+    zone.addEventListener('lostpointercapture', resetLook);
   }
 
   private bindButtons(): void {
     this.jumpBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      this.jumpBtn.setPointerCapture?.(e.pointerId);
       this.input.setVirtualJump(true);
     });
     const endJump = () => this.input.setVirtualJump(false);
     this.jumpBtn.addEventListener('pointerup', endJump);
     this.jumpBtn.addEventListener('pointercancel', endJump);
+    this.jumpBtn.addEventListener('lostpointercapture', endJump);
 
     this.gadgetBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -329,11 +349,13 @@ export class MobileControls {
     // Hold-to-steal: the button reports held state, not just a tap.
     this.interactBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      this.interactBtn.setPointerCapture?.(e.pointerId);
       this.input.setVirtualInteract(true);
     });
     const endInteract = () => this.input.setVirtualInteract(false);
     this.interactBtn.addEventListener('pointerup', endInteract);
     this.interactBtn.addEventListener('pointercancel', endInteract);
+    this.interactBtn.addEventListener('lostpointercapture', endInteract);
     this.interactBtn.addEventListener('pointerleave', endInteract);
   }
 }

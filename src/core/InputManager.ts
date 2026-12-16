@@ -69,7 +69,14 @@ export class InputManager {
     this.virtualStickZ = 0;
     this.virtualJumpHeld = false;
     this.virtualInteractHeld = false;
+    this.pendingJumpPress = this.pendingInteractPress = this.pendingGadgetPress = false;
+    this.pendingLocatorPress = this.pendingDashPress = this.pendingEmotePress = false;
+    this.pendingZoomDelta = 0;
   };
+
+  clearInput(): void {
+    this.boundBlur();
+  }
 
   attach(
     canvas: HTMLElement,
@@ -245,30 +252,40 @@ export class InputManager {
     return snap;
   }
 
+  private keyCode(e: KeyboardEvent): string {
+    if (e.code) return e.code;
+    if (/^[a-z]$/i.test(e.key)) return 'Key' + e.key.toUpperCase();
+    return e.key === ' ' ? 'Space' : e.key === 'Shift' ? 'ShiftLeft' : e.key;
+  }
+
   private handleKeyDown(e: KeyboardEvent): void {
+    const code = this.keyCode(e);
     // CrazyGames runs the game in an iframe: Space / arrows must not scroll the host page.
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
-    if (e.code === 'Space' && !e.repeat) {
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.target instanceof Element && e.target.closest('[role="dialog"]')) return;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) e.preventDefault();
+    if (code === 'Space' && !e.repeat) {
       this.pendingJumpPress = true;
     }
-    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE') && !e.repeat) {
+    if ((code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyE') && !e.repeat) {
       this.pendingGadgetPress = true;
     }
-    if (e.code === 'KeyF' && !e.repeat) {
+    if (code === 'KeyF' && !e.repeat) {
       this.pendingInteractPress = true;
     }
-    if (e.code === 'KeyG' && !e.repeat) {
+    if (code === 'KeyG' && !e.repeat) {
       this.pendingEmotePress = true;
     }
-    if (e.code === 'KeyQ' && !e.repeat) {
+    if (code === 'KeyQ' && !e.repeat) {
       this.pendingDashPress = true;
     }
-    this.keys.add(e.code);
+    this.keys.add(code);
   }
 
   private handleKeyUp(e: KeyboardEvent): void {
-    this.keys.delete(e.code);
+    const code = this.keyCode(e);
+    this.keys.delete(code);
   }
 
   private handleMouseDown(e: PointerEvent): void {
@@ -330,11 +347,14 @@ export class InputManager {
       return;
     }
     if (!this.dragRotating) {
-      if (Math.hypot(e.clientX - this.dragStartX, e.clientY - this.dragStartY) < 4) return;
+      const x = e.clientX - this.dragStartX, y = e.clientY - this.dragStartY;
+      const distance = Math.hypot(x, y);
+      if (distance <= 4) return;
       this.dragRotating = true;
-      this.lastMouseX = e.clientX;
-      this.lastMouseY = e.clientY;
-      return;
+      // A fast flick can arrive in a single pointer event. Discard just the
+      // four-pixel click tolerance and apply the rest to this frame.
+      this.lastMouseX = this.dragStartX + 4 * x / distance;
+      this.lastMouseY = this.dragStartY + 4 * y / distance;
     }
     // Clamp per-event jumps (focus changes, OS cursor warps) so the camera never whips around.
     const dx = Math.max(-80, Math.min(80, e.clientX - this.lastMouseX));

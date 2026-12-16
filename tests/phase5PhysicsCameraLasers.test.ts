@@ -66,6 +66,43 @@ describe('Phase 5: Camera slab collision, lasers, stun & obstacle validation', (
     }
   });
 
+  it('protects the camera near plane on a grazing corner while ignoring an unlocked gate', () => {
+    const gate = { minX: 0.12, maxX: 2, minY: 0, maxY: 4, minZ: 3, maxZ: 4, enabled: true };
+    const distance = (r: number) => raycastCollidersDistance(0, 1, 0, 0, 0, 1, 8, [gate], r);
+    expect(distance(0)).toBe(8);
+    expect(distance(0.14)).toBeCloseTo(2.86);
+    gate.enabled = false;
+    expect(distance(0.14)).toBe(8);
+  });
+
+  it('restores the moving beam and its warning line together when a zone wakes up', () => {
+    const bus = new EventBus(), store = new GameStore(bus);
+    const hm = new HazardManager(store);
+    hm.init([{
+      id: 'laser_move_z2', kind: 'laser', zone: 'z2',
+      basePosition: new THREE.Vector3(-50, 0.95, -30), size: new THREE.Vector3(0.16, 0.2, 12),
+      axis: 'x', range: 4, speed: 1, phase: 0, isGrid: false, radius: 6,
+      warningDuration: 0.4, respawnDuration: 3, geometry: new THREE.BoxGeometry(18, 0.15, 0.15),
+    }], [], new THREE.MeshStandardMaterial());
+    const player = new PlayerController(store, bus);
+    const core = hm.group.getObjectByName('laser_core') as THREE.InstancedMesh;
+    const warning = hm.group.getObjectByName('laser_warning') as THREE.InstancedMesh;
+    const m = new THREE.Matrix4();
+    hm.update(0.5, player, { hub: true, z1: true, z2: false, z3: false });
+    for (const mesh of [core, warning]) {
+      mesh.getMatrixAt(0, m);
+      expect(m.elements[10]).toBe(0);
+    }
+    hm.update(0.5, player);
+    for (const mesh of [core, warning]) {
+      mesh.getMatrixAt(0, m);
+      expect(mesh.frustumCulled).toBe(false);
+      expect(m.elements[10]).toBeCloseTo(12);
+      expect(m.elements[12]).toBeCloseTo(-50 + 4 * Math.sin(1));
+      expect(m.elements[14]).toBeCloseTo(-30);
+    }
+  });
+
   it('gives grid lasers a 0.6s non-lethal warmup before turning deadly and uses 80% hitbox thickness', () => {
     const bus = new EventBus();
     const store = new GameStore(bus);

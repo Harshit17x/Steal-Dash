@@ -315,7 +315,7 @@ export class HudController {
     this.alertBanner.className = 'hud-warden-alert hidden';
     this.alertBanner.append(
       createIcon('art-alert', 'hud-warden-alert-icon'),
-      document.createTextNode('WARDEN CHASING! RETURN TO HOME PLAZA!')
+      document.createTextNode('Warden! Break line of sight.')
     );
 
     // Held loot card
@@ -437,6 +437,8 @@ export class HudController {
   }
 
   setObjectiveOverride(objective: HudObjective | null): void {
+    if (objective?.label === this.customObjective?.label && objective?.text === this.customObjective?.text &&
+        objective?.progress === this.customObjective?.progress) return;
     this.customObjective = objective;
     this.renderObjective();
   }
@@ -466,7 +468,8 @@ export class HudController {
 
       const tierTag = document.createElement('span');
       tierTag.className = 'hud-goal-tier';
-      tierTag.textContent = goal.tier.toUpperCase();
+      tierTag.append(createIcon(goal.tier === 'short' ? 'art-star' : goal.tier === 'mid' ? 'art-build' : 'rebirth'));
+      btn.title = goal.label + ' · ' + goal.costText;
 
       const labelEl = document.createElement('span');
       labelEl.className = 'hud-goal-label';
@@ -502,11 +505,12 @@ export class HudController {
     const step = clamped % MILESTONE_EVERY;
     const nextMs = Math.floor(clamped / MILESTONE_EVERY + 1) * MILESTONE_EVERY;
     this.vaultLevelValEl.textContent = `VAULT LV ${clamped}`;
-    this.vaultMilestoneTagEl.textContent = `Next ★ Lv ${nextMs}`;
+    const bonus = Math.round(MILESTONE_INCOME * 100);
+    this.vaultMilestoneTagEl.textContent = `Lv ${nextMs} · +${bonus}% income`;
     this.vaultFillEl.style.width = `${Math.round((step / MILESTONE_EVERY) * 100)}%`;
     this.vaultTooltipEl.textContent =
       nextRewardText ??
-      `Lv ${nextMs} Milestone: +${Math.round(MILESTONE_INCOME * 100)}% All Cash Income`;
+      `Upgrade rooms to reach vault level ${nextMs} and earn +${bonus}% relic income.`;
   }
 
   setQuestDot(claimable: boolean): void {

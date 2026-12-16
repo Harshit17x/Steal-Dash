@@ -1,5 +1,5 @@
 import type { AABB } from '../../core/Physics';
-import { AQUA, CREAM, GOLD, paving, railing, Scenery, shore, TAU, WHITE } from './Scenery';
+import { AQUA, CREAM, GOLD, paving, railing, Scenery, shore, solid, TAU, WHITE } from './Scenery';
 
 const palettes = {
   z1: { wall: 0xffe0ab, base: 0xd69860, trim: GOLD, accent: 0x11af69, tile: 0xffe5bc },
@@ -8,7 +8,7 @@ const palettes = {
 };
 
 // Match the baked collision boxes precisely, including gaps for course doors.
-export function architecture(s: Scenery, name: string, b: AABB): void {
+export function architecture(s: Scenery, name: string, b: AABB, blocks: AABB[]): void {
   const x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2;
   const w = b.maxX - b.minX, d = b.maxZ - b.minZ, h = b.maxY - b.minY;
   const zone = name.includes('_z1_') ? 'z1' : name.includes('_z2_') ? 'z2' : 'z3';
@@ -20,8 +20,19 @@ export function architecture(s: Scenery, name: string, b: AABB): void {
     const tint = zone === 'z3' ? 0xb662f9 : p.trim;
     paving(bridge, 0, 0, length, 8, p.base, p.tile, 2);
     for (const side of [-1, 1]) {
-      if (zone === 'z3' && !horizontal && side === -1) continue; // junction
+      if (zone === 'z3' && !horizontal && side === -1) {
+        // Only the central eight metres meet the cross-bridge from Laser Hall.
+        const span = (length - 8) / 2;
+        for (const end of [-1, 1]) {
+          const offset = end * (4 + span / 2);
+          railing(bridge.at(offset, 0, -3.85), span, tint, CREAM);
+          blocks.push(solid(x - 3.85, z - offset, 0.52, span, 0.94));
+        }
+        continue;
+      }
       railing(bridge.at(0, 0, side * 3.85), length, tint, zone === 'z2' ? p.wall : CREAM);
+      blocks.push(horizontal ? solid(x, z + side * 3.85, length, 0.52, 0.94)
+        : solid(x + side * 3.85, z, 0.52, length, 0.94));
     }
     return;
   }

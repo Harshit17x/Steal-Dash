@@ -115,6 +115,23 @@ describe('Warden territory', () => {
     expect(warden.getState()).toBe('PATROL');
   });
 
+  it('blocks vision through a pillar and detours around it on an external alert', () => {
+    const { player, warden } = setup();
+    const pillar = box(-30, 0, -45, -25, 6, -43);
+    warden.setNavigation(new NavGrid([box(-30, -1, -74, 30, 0, -30), pillar]));
+    player.position.set(-27, 0, -49);
+    warden.update(1 / 60, player, safeZone, null, false, z3);
+    expect(warden.getState()).toBe('PATROL');
+    warden.triggerExternalAlert();
+    let caught = false;
+    for (let i = 0; i < 240 && !caught; i++) {
+      caught = warden.update(1 / 60, player, safeZone, null, false, z3);
+      const { x, z } = warden.position;
+      expect(x < -25 && z < -43 && z > -45).toBe(false);
+    }
+    expect(caught).toBe(true);
+  });
+
   it('still alerts on players inside Zone 3', () => {
     const { player, warden } = setup();
     player.position.set(-27, 0, -46);
@@ -124,6 +141,20 @@ describe('Warden territory', () => {
       alerted = warden.getState() === 'ALERT' || warden.getState() === 'CHASE';
     }
     expect(alerted).toBe(true);
+  });
+
+  it('loses a runner who breaks contact instead of following through a solid wall', () => {
+    const { player, warden } = setup();
+    const wall = box(-30, 0, -50, 30, 8, -48);
+    warden.setNavigation(new NavGrid([box(-30, -1, -74, 30, 0, -30), wall]));
+    player.position.set(-27, 0, -46);
+    for (let i = 0; i < 60; i++) warden.update(1 / 60, player, safeZone, null, false, z3);
+    expect(warden.getState()).toBe('CHASE');
+    player.position.set(-27, 0, -52);
+    for (let i = 0; i < 180; i++) {
+      expect(warden.update(1 / 60, player, safeZone, null, false, z3)).toBe(false);
+    }
+    expect(['RETURN', 'PATROL']).toContain(warden.getState());
   });
 
   it('gives up the chase once the player leaves its zone', () => {

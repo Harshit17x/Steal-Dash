@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { groundedStep } from '../advanced/guide/NavGrid';
 import { bakeOutline } from '../advanced/perf/OutlineBake';
 import { LOBBY_BOT_PROFILES, type BotProfile } from '../data/botConfig';
 import type { MutationType } from '../data/lootConfig';
-import { PET_BY_ID } from '../data/petConfig';
+import { companion } from './Companion';
 import { FACE_CELL, type FaceExpression, type RivalBaseNode, type ZoneBounds, type ZoneId } from '../world/LevelLoader';
 
 type BotPhase = 'outbound' | 'raiding' | 'raid_escape' | 'returning';
@@ -43,6 +44,8 @@ export interface BotPlanner {
   pickTarget(maxZone: 1 | 2 | 3, from: { x: number; z: number }): { x: number; y: number; z: number } | null;
   nextPoint(id: number, from: { x: number; y: number; z: number }, goal: { x: number; y: number; z: number }, dt: number): { x: number; y: number; z: number };
   forget?(id: number): void;
+  isStranded?(id: number): boolean;
+  heightAt?(x: number, z: number): number | null;
 }
 
 /** Adaptive difficulty: after this many raids lost in a row, rivals slow down. */
@@ -59,7 +62,6 @@ interface RuntimeBot {
   wpCursor: number;
   targetWpIndex: number;
   walkPhase: number;
-  jumpTimer: number;
   jumpOffsetY: number;
   carryingRelic: boolean;
   waitTimer: number;
@@ -209,7 +211,7 @@ export class LobbyBotManager {
 
   init(
     botParts: Map<string, THREE.BufferGeometry>,
-    petGeometries: Map<string, THREE.BufferGeometry>,
+    _petGeometries: Map<string, THREE.BufferGeometry>,
     relicGeometries: Map<string, THREE.BufferGeometry>,
     rivalBases: Map<string, RivalBaseNode>,
     waypoints: THREE.Vector3[],
@@ -319,22 +321,19 @@ export class LobbyBotManager {
       this.rivalBaseRelicMesh
     );
 
+    this.dummy.rotation.order = 'YXZ';
     LOBBY_BOT_PROFILES.forEach((profile, idx) => {
       const baseNode = rivalBases.get(profile.rivalBaseId);
       const homePos = baseNode
-        ? baseNode.position.clone().add(new THREE.Vector3(0, 0.4, 0))
+        ? baseNode.position.clone().add(new THREE.Vector3(-2.45, -0.13, 0))
         : new THREE.Vector3(-20 + idx * 5, 0.4, 30);
 
       let petMesh: THREE.Mesh | null = null;
       if (profile.petId) {
-        const petCfg = PET_BY_ID[profile.petId];
-        const petGeo = petCfg ? petGeometries.get(petCfg.meshName) : undefined;
-        if (petGeo) {
-          petMesh = new THREE.Mesh(petGeo, paletteMaterial);
-          petMesh.scale.setScalar(profile.isVip ? 1.25 : 0.9);
-          petMesh.visible = idx < this.targetBotCount;
-          this.group.add(petMesh);
-        }
+        petMesh = companion(profile.petId, profile.isVip ? 'golden' : 'normal', false);
+        petMesh.scale.setScalar(profile.isVip ? 0.94 : 0.81);
+        petMesh.visible = idx < this.targetBotCount;
+        this.group.add(petMesh);
       }
 
       const targetWpIndex = this.pickTargetIndex(profile.targetZone);
@@ -351,7 +350,6 @@ export class LobbyBotManager {
         wpCursor: idx % Math.max(1, Math.floor(this.waypoints.length / 2)),
         targetWpIndex,
         walkPhase: idx * 0.9,
-        jumpTimer: 1.5 + idx * 0.4,
         jumpOffsetY: 0,
         carryingRelic: profile.isVip,
         waitTimer: idx * 0.6,
@@ -383,6 +381,7 @@ export class LobbyBotManager {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
+    this.group.traverse(o => { if (o instanceof THREE.InstancedMesh) o.frustumCulled = false; });
     this.syncInstances();
   }
 
@@ -503,6 +502,7 @@ export class LobbyBotManager {
         const goalZone = resolvePointZoneXZ(goal, raidHooks.zoneBounds);
         if (goalZone === raidHooks.playerZone) {
           bot.phase = 'returning';
+          bot.targetPos = bot.raidGoal = null;
           bot.wpCursor = -1;
           this.updateBotAttachments(bot, dt);
           continue;
@@ -583,12 +583,20 @@ export class LobbyBotManager {
       } else {
         // C2: steer along the NavGrid route when a planner is installed.
         const wp = this.planner ? this.planner.nextPoint(botId, bot.position, goal, dt) : goal;
+        if (this.planner?.isStranded?.(botId) && (bot.phase === 'outbound' || bot.phase === 'raiding')) {
+          this.planner.forget?.(botId);
+          bot.phase = 'returning';
+          bot.targetPos = bot.raidGoal = null;
+          bot.wpCursor = -1;
+          bot.waitTimer = 0.3;
+          continue;
+        }
         const wdx = wp.x - bot.position.x;
         const wdz = wp.z - bot.position.z;
         const wdist = Math.hypot(wdx, wdz);
         const dirX = wdist > 1e-4 ? wdx / wdist : dx / dist;
         const dirZ = wdist > 1e-4 ? wdz / wdist : dz / dist;
-        const step = Math.min(this.planner ? Math.max(wdist, 0.01) : dist, speed * dt);
+        const step = Math.min(this.planner ? wdist : dist, speed * dt);
         let nx = bot.position.x + dirX * step;
         let nz = bot.position.z + dirZ * step;
 
@@ -608,17 +616,36 @@ export class LobbyBotManager {
           bot.ghostAlpha = 1.0;
         }
 
-        bot.position.x = nx;
-        bot.position.z = nz;
-        bot.position.y = THREE.MathUtils.lerp(bot.position.y, this.planner ? wp.y : goal.y, Math.min(1, 8 * dt));
-        bot.yaw = Math.atan2(-dirX, -dirZ);
-        bot.walkPhase += dt * speed * 1.85;
-
-        bot.jumpTimer -= dt;
-        if (bot.jumpTimer <= 0) {
-          bot.jumpTimer = 2.0 + Math.random() * 2.8;
+        // Separate in lanes, rejecting sidesteps off a bridge or into a wall.
+        for (const other of this.bots) {
+          if (!other.active || other === bot) continue;
+          const ax = nx - other.position.x, az = nz - other.position.z;
+          const gap = Math.hypot(ax, az);
+          if (gap > 1.15) continue;
+          const push = (1.15 - gap) * 2.7 * dt * (az * dirX - ax * dirZ >= 0 ? 1 : -1);
+          nx -= dirZ * push;
+          nz += dirX * push;
         }
-        bot.jumpOffsetY = bot.jumpTimer < 0.45 ? Math.sin((bot.jumpTimer / 0.45) * Math.PI) * 1.15 : 0;
+        let floor = wp.y;
+        if (this.planner?.heightAt) {
+          const move = groundedStep(this.planner, bot.position, nx, nz);
+          if (!move) {
+            this.planner.forget?.(botId);
+            bot.waitTimer = 0.1;
+            this.updateBotAttachments(bot, dt);
+            continue;
+          }
+          nx = move.x;
+          nz = move.z;
+          floor = move.y;
+        }
+        bot.walkPhase += Math.hypot(nx - bot.position.x, nz - bot.position.z) * 1.85;
+        bot.position.set(nx, THREE.MathUtils.damp(bot.position.y, floor, 16, dt), nz);
+        const turn = Math.atan2(-dirX, -dirZ) - bot.yaw;
+        bot.yaw += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-14 * dt));
+
+        // Keep the feet on the road. Only bob as the bot takes a stride.
+        bot.jumpOffsetY = 0.052 * Math.abs(Math.sin(bot.walkPhase));
       }
 
       this.updateBotAttachments(bot, dt);
@@ -680,10 +707,13 @@ export class LobbyBotManager {
       const orbitAngle = bot.yaw + Math.PI * 0.75;
       bot.petMesh.position.set(
         bot.position.x - Math.sin(orbitAngle) * 1.15,
-        py + 1.6 + Math.sin(this.elapsed * 3.4 + bot.walkPhase * 0.2) * 0.18,
+        py + (bot.profile.petId === 'blocky_pup' || bot.profile.petId === 'mint_kitty'
+          ? 0.36 + Math.abs(Math.sin(bot.walkPhase)) * 0.14
+          : 1.12 + Math.sin(this.elapsed * 3.4 + bot.walkPhase * 0.2) * 0.18),
         bot.position.z - Math.cos(orbitAngle) * 1.15
       );
-      bot.petMesh.rotation.y += dt * 1.8;
+      const turn = bot.yaw - bot.petMesh.rotation.y;
+      bot.petMesh.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * (1 - Math.exp(-9 * dt));
     }
   }
 

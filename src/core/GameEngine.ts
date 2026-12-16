@@ -13,7 +13,8 @@ export function raycastCollidersDistance(
   dy: number,
   dz: number,
   maxDist: number,
-  colliders: readonly AABB[]
+  colliders: readonly AABB[],
+  radius = 0
 ): number {
   let closest = maxDist;
   for (let i = 0; i < colliders.length; i++) {
@@ -24,11 +25,11 @@ export function raycastCollidersDistance(
     let tmax = closest;
 
     if (Math.abs(dx) < 1e-8) {
-      if (ox < c.minX || ox > c.maxX) continue;
+      if (ox < (c.minX - radius) || ox > (c.maxX + radius)) continue;
     } else {
       const inv = 1 / dx;
-      let t1 = (c.minX - ox) * inv;
-      let t2 = (c.maxX - ox) * inv;
+      let t1 = ((c.minX - radius) - ox) * inv;
+      let t2 = ((c.maxX + radius) - ox) * inv;
       if (t1 > t2) {
         const tmp = t1;
         t1 = t2;
@@ -40,11 +41,11 @@ export function raycastCollidersDistance(
     }
 
     if (Math.abs(dy) < 1e-8) {
-      if (oy < c.minY || oy > c.maxY) continue;
+      if (oy < (c.minY - radius) || oy > (c.maxY + radius)) continue;
     } else {
       const inv = 1 / dy;
-      let t1 = (c.minY - oy) * inv;
-      let t2 = (c.maxY - oy) * inv;
+      let t1 = ((c.minY - radius) - oy) * inv;
+      let t2 = ((c.maxY + radius) - oy) * inv;
       if (t1 > t2) {
         const tmp = t1;
         t1 = t2;
@@ -56,11 +57,11 @@ export function raycastCollidersDistance(
     }
 
     if (Math.abs(dz) < 1e-8) {
-      if (oz < c.minZ || oz > c.maxZ) continue;
+      if (oz < (c.minZ - radius) || oz > (c.maxZ + radius)) continue;
     } else {
       const inv = 1 / dz;
-      let t1 = (c.minZ - oz) * inv;
-      let t2 = (c.maxZ - oz) * inv;
+      let t1 = ((c.minZ - radius) - oz) * inv;
+      let t2 = ((c.maxZ + radius) - oz) * inv;
       if (t1 > t2) {
         const tmp = t1;
         t1 = t2;
@@ -431,9 +432,11 @@ export class GameEngine {
     this.bus.on('QUALITY_CHANGED', ({ quality }) => this.applyQualitySettings(quality));
     this.bus.on('REDUCE_FLASHING_CHANGED', ({ enabled }) => this.setReduceFlashing(enabled));
     this.bus.on('MODAL_OPENED', () => {
+      this.input.clearInput();
       this.modalPaused = true;
     });
     this.bus.on('MODAL_CLOSED', () => {
+      this.input.clearInput();
       this.modalPaused = false;
       this.lastTimeMs = performance.now();
     });
@@ -574,6 +577,17 @@ export class GameEngine {
 
   getCameraPosition(out = new THREE.Vector3()): THREE.Vector3 {
     return out.copy(this.camera.position);
+  }
+
+  resetFollowCamera(yaw: number): void {
+    this.camYaw = yaw;
+    this.camPitch = 0.52;
+    this.camDistance = 12;
+    this.manualCamIdleTimer = 0;
+    this.introSwoopActive = false;
+    this.wallLift = 0;
+    this.camLookSmooth.copy(this.camTarget);
+    this.camLookAheadSmooth.set(0, 0, 0);
   }
 
   setCameraYaw(yaw: number): void {
@@ -759,11 +773,14 @@ export class GameEngine {
     this.camTarget.set(x, y + 1.4, z);
     const speed = Math.hypot(moveVelX, moveVelZ);
     if (speed > 0.35) {
-      this.camLookAheadTarget.set((moveVelX / speed) * 1.5, 0, (moveVelZ / speed) * 1.5);
+      const lead = Math.min(1.15, speed * 0.14);
+      this.camLookAheadTarget.set((moveVelX / speed) * lead, 0, (moveVelZ / speed) * lead);
     } else {
       this.camLookAheadTarget.set(0, 0, 0);
     }
-    if (snap) {
+    if (snap || this.camTarget.distanceToSquared(this.camLookSmooth) > 100) {
+      this.wallLift = 0;
+      this.currentCamDistance = this.camDistance;
       this.camLookSmooth.copy(this.camTarget);
       this.camLookAheadSmooth.copy(this.camLookAheadTarget);
     }
@@ -924,7 +941,7 @@ export class GameEngine {
     if (!this.isSimulationPaused() && this.callbacks) {
       this.accumulator += simDt;
       let steps = 0;
-      while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
+      while (this.accumulator >= FIXED_DT && steps < MAX_SUBSTEPS && !this.isSimulationPaused()) {
         const rawSnapshot = this.input.poll();
         const snapshot = this.titleMode ? IDLE_INPUT_SNAPSHOT : rawSnapshot;
         if (!this.titleMode) {
@@ -1089,7 +1106,9 @@ export class GameEngine {
       let diff = this.playerYawTarget - this.camYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const maxStep = 3.0 * dt;
+      // Strafing and backing away must not rotate the input frame under the player.
+      if (Math.abs(diff) > 1.18 || Math.abs(input.moveX) > 0.15 || input.moveZ >= -0.1) return;
+      const maxStep = 1.8 * dt;
       if (Math.abs(diff) <= maxStep) {
         this.camYaw = this.playerYawTarget;
       } else {
@@ -1100,7 +1119,7 @@ export class GameEngine {
 
   private updateCameraTransform(dt: number): void {
     if (this.titleMode) {
-      this.camYaw = Math.sin(this.visualTime * 0.1) * 0.48;
+      this.camYaw = this.reduceFlashing ? -0.22 : -0.22 + Math.sin(this.visualTime * 0.078) * 0.16;
       this.camTarget.set(0, 1.8, 12);
       this.camLookAheadTarget.set(0, 0, 0);
     }
@@ -1126,7 +1145,7 @@ export class GameEngine {
       const clearance = (p: number) => raycastCollidersDistance(
         lookPos.x, lookPos.y, lookPos.z,
         sx * Math.cos(p), Math.sin(p), sz * Math.cos(p),
-        desiredDist, this.staticColliders
+        desiredDist, this.staticColliders, 0.14
       );
       const ahead = lookPos.distanceTo(this.camTarget);
       if (ahead > 0.05 && raycastCollidersDistance(
@@ -1135,20 +1154,33 @@ export class GameEngine {
         (lookPos.z - this.camTarget.z) / ahead, ahead + 0.3, this.staticColliders
       ) < ahead + 0.3) lookPos.copy(this.camTarget);
       let hit = clearance(pitch);
-      if (hit < 5) {
+      if (hit < 7.5) {
+        lookPos.lerp(this.camTarget, THREE.MathUtils.smoothstep(7.5 - hit, 0, 3.5));
+        hit = clearance(pitch);
+      }
+      // Search for a clear boom angle, then damp the correction. Keep an
+      // immediate distance limit while the angle is transitioning.
+      const maxPitch = 1.47;
+      const liftWeight = THREE.MathUtils.smoothstep(7 - hit, 0, 3);
+      while (hit < 7 && pitch < maxPitch) {
+        pitch = Math.min(maxPitch, pitch + 0.09);
+        hit = clearance(pitch);
+      }
+      const lift = (pitch - this.camPitch) * liftWeight;
+      this.wallLift = THREE.MathUtils.damp(this.wallLift, lift, lift > this.wallLift ? 15 : 5, dt);
+      pitch = Math.min(maxPitch, this.camPitch + this.wallLift);
+      hit = clearance(pitch);
+      if (hit < 2.45) {
+        // Close quarters: trade distance for a steeper angle before clipping the avatar.
         lookPos.copy(this.camTarget);
         hit = clearance(pitch);
+        while (hit < 2.45 && pitch < maxPitch) {
+          pitch = Math.min(maxPitch, pitch + 0.045);
+          hit = clearance(pitch);
+        }
+        this.wallLift = pitch - this.camPitch;
       }
-      // Lift the boom over low railings and steeply alongside house walls
-      // before shortening it. Keep a little hysteresis when leaving the wall.
-      while (hit < 5 && pitch < 1.535) {
-        pitch = Math.min(1.535, pitch + 0.12);
-        hit = clearance(pitch);
-      }
-      this.wallLift = Math.max(pitch - this.camPitch, this.wallLift - dt * 1.9);
-      pitch = Math.min(1.535, this.camPitch + this.wallLift);
-      hit = clearance(pitch);
-      if (hit < desiredDist) safeDistance = Math.max(0.25, hit - 0.35);
+      if (hit < desiredDist) safeDistance = Math.max(0.25, hit - 0.17);
     }
     const dirX = sx * Math.cos(pitch), dirZ = sz * Math.cos(pitch);
     const dirY = Math.sin(pitch);
@@ -1156,8 +1188,7 @@ export class GameEngine {
     if (safeDistance < this.currentCamDistance) {
       this.currentCamDistance = safeDistance;
     } else if (safeDistance > this.currentCamDistance) {
-      const recoverRate = Math.max(4.0, (desiredDist - 0.25) / 0.25);
-      this.currentCamDistance = Math.min(safeDistance, this.currentCamDistance + recoverRate * dt);
+      this.currentCamDistance = THREE.MathUtils.damp(this.currentCamDistance, safeDistance, 6.8, dt);
     }
 
     let camX = lookPos.x + dirX * this.currentCamDistance;

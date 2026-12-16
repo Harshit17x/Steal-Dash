@@ -1,4 +1,5 @@
 import type { AudioManager } from '../core/AudioManager';
+import { SUN_KEYS, type KeyId } from '../data/sunKeys';
 import type { EventBus, HeldLoot } from '../core/EventBus';
 import {
   ALL_COSMETICS,
@@ -72,6 +73,7 @@ import { formatCountdownMmSs, BLACK_MARKET_REROLL_COINS } from '../systems/Black
 import { formatCash } from './HudController';
 import { rarityGem } from './art';
 import { createIcon, iconHtml, type IconName } from './icons';
+import { eggPortrait, petPortrait } from './art/Companions';
 import { buildLeaderboardElement } from './Leaderboard';
 
 export type ShopTab = 'gadgets' | 'boosts' | 'cosmetics';
@@ -218,6 +220,7 @@ export class ModalManager {
   private activeModalId: string | null = null;
   private activeCloseHandler: (() => void) | null = null;
   private activeTimers: number[] = [];
+  private releaseWallet?: () => void;
   private boundKeyDown: (e: KeyboardEvent) => void;
 
   constructor(
@@ -233,10 +236,13 @@ export class ModalManager {
   ) {
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'modal-backdrop hidden';
+    this.backdrop.addEventListener('click', event => {
+      if (event.target === this.backdrop) this.close();
+    });
     this.root.appendChild(this.backdrop);
 
     this.boundKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Escape' && this.isOpen()) {
+      if ((e.code === 'Escape' || e.key === 'Escape') && this.isOpen()) {
         e.preventDefault();
         this.close();
       }
@@ -250,6 +256,7 @@ export class ModalManager {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.boundKeyDown);
     }
+    this.releaseWallet?.();
     this.clearTimers();
   }
 
@@ -260,6 +267,8 @@ export class ModalManager {
   close(): void {
     if (!this.activeModalId) return;
     this.clearTimers();
+    this.releaseWallet?.();
+    this.releaseWallet = undefined;
     const closedId = this.activeModalId;
     const onClose = this.activeCloseHandler;
     this.activeModalId = null;
@@ -313,6 +322,28 @@ export class ModalManager {
     });
   }
 
+  private shopWallet(panel: HTMLElement): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'shop-wallet';
+    row.innerHTML = ['art-cash', 'art-coin', 'art-gem']
+      .map(icon => '<span>' + iconHtml(icon as IconName) + '<b></b></span>').join('');
+    const amounts = row.querySelectorAll('b');
+    this.releaseWallet = this.store.subscribe(({ state }) => {
+      const values = [formatCash(state.cash), String(state.coins), String(state.diamonds)];
+      amounts.forEach((label, index) => {
+        if (label.textContent === values[index]) return;
+        label.textContent = values[index]!;
+        label.setAttribute('aria-label', values[index] + ' ' + ['cash', 'coins', 'diamonds'][index]);
+      });
+      const goal = panel.querySelector<HTMLElement>('[data-speed-price]');
+      if (goal) {
+        const missing = Number(goal.dataset.speedPrice) - state.cash;
+        goal.textContent = missing > 0 ? 'Save ' + formatCash(missing) + ' more' : 'Ready to upgrade';
+      }
+    });
+    return row;
+  }
+
   private openPanel(
     modalId: string,
     opts: PanelOptions,
@@ -320,6 +351,8 @@ export class ModalManager {
   ): void {
     const wasOpen = this.isOpen();
     this.clearTimers();
+    this.releaseWallet?.();
+    this.releaseWallet = undefined;
     this.activeModalId = modalId;
     this.activeCloseHandler = opts.onClose ?? null;
     this.backdrop.innerHTML = '';
@@ -328,6 +361,7 @@ export class ModalManager {
     panel.className = `sd-panel modal-panel modal-panel--${modalId.replace(/_/g, '-')} sd-pop-in`;
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', opts.title);
 
     const header = document.createElement('div');
     header.className = 'sd-panel-header';
@@ -360,17 +394,69 @@ export class ModalManager {
     footer.className = 'sd-panel-footer hidden';
 
     render(body, footer);
+    const help: Record<string, string> = {
+      shop: 'Spend vault cash on gadgets for your next run, or change your look.',
+      quests: 'Complete heists and claim the rewards here.',
+      leaderboard: 'Compare your income per second with the seven island rivals.',
+      more_menu: 'Steal a relic and bring it home to earn cash every second. Use your earnings to upgrade your vault.',
+      aura_shop: 'Spend coins on a glow that follows your character.',
+      house_shop: 'Build rooms to grow your vault and earn more from every relic.',
+      shoe_shop: 'Upgrade your running speed to outrun guards on the way home.',
+    };
+    if (help[modalId]) {
+      const intro = document.createElement('p');
+      intro.className = 'feature-intro';
+      intro.textContent = help[modalId]!;
+      body.prepend(intro);
+    }
     if (footer.children.length > 0) {
       footer.classList.remove('hidden');
     }
 
     panel.append(header, body, footer);
+    if (modalId.startsWith('egg_') || ['shop', 'shoe_shop', 'aura_shop', 'black_market'].includes(modalId)) {
+      header.after(this.shopWallet(panel));
+    }
     this.backdrop.appendChild(panel);
     this.backdrop.classList.remove('hidden');
 
     if (!wasOpen) {
       this.bus.emit('MODAL_OPENED', { modalId });
     }
+  }
+
+  openHunt(tracked: KeyId | null, onTrack: (id: KeyId | null) => void): void {
+    const found = this.store.state.sunKeys;
+    this.openPanel('sun_keys', { title: 'The Sun Keys', icon: 'sun-key', headerBg: '#087f91' }, (body) => {
+      const intro = document.createElement('p');
+      intro.className = 'hunt-copy';
+      intro.textContent = found.length === SUN_KEYS.length
+        ? 'You restored the fountain! Your Golden Cyber Falcon is in Pets.'
+        : 'The fountain lost its golden halo. Find one key on each island. Your first key earns a Blocky Pup. Keys two and three each earn 3 diamonds. Collect all four for a Golden Cyber Falcon.';
+      body.append(intro);
+      for (const key of SUN_KEYS) {
+        const taken = found.includes(key.id);
+        const row = document.createElement('div');
+        row.className = 'hunt-route';
+        const info = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = key.name;
+        const clue = document.createElement('span');
+        clue.textContent = key.hint;
+        info.append(title, clue);
+        const btn = document.createElement('button');
+        btn.className = 'sd-btn sd-btn--sm ' + (taken ? 'sd-btn--cash' : 'sd-btn--primary');
+        btn.textContent = taken ? 'Found' : tracked === key.id ? 'Unpin' : 'Track';
+        btn.disabled = taken;
+        btn.onclick = () => { this.close(); onTrack(tracked === key.id ? null : key.id); };
+        row.append(createIcon(taken ? 'check' : 'art-locate'), info, btn);
+        body.append(row);
+      }
+      const legend = document.createElement('p');
+      legend.className = 'laser-legend';
+      legend.innerHTML = '<b>Lasers</b> <span>Safe</span><span>Charging</span><span>Live</span>';
+      body.append(legend);
+    });
   }
 
   openShopModal(initialTab: ShopTab = 'gadgets'): void {
@@ -392,7 +478,9 @@ export class ModalManager {
 
         const renderTab = () => {
           tabs.querySelectorAll('.modal-tab').forEach((btn) => {
-            btn.classList.toggle('is-active', btn.getAttribute('data-tab') === activeTab);
+            const selected = btn.getAttribute('data-tab') === activeTab;
+            btn.classList.toggle('is-active', selected);
+            btn.setAttribute('aria-pressed', String(selected));
           });
           content.innerHTML = '';
 
@@ -756,9 +844,9 @@ export class ModalManager {
             tile.innerHTML = `
               <div>
                 ${rarityPillHtml(cfg.rarity, cfg.rarity.toUpperCase(), RARITY_COLORS[cfg.rarity])}
-                <div class="modal-silhouette-art">?</div>
-                <div class="modal-tile-title">???</div>
-                <div class="modal-tile-meta">Hatch Eggs in Home Plaza to discover</div>
+                ${petPortrait(cfg.id)}
+                <div class="modal-tile-title">${cfg.name}</div>
+                <div class="modal-tile-meta">Hatch eggs in Home Plaza to discover this pet.</div>
               </div>
             `;
             grid.appendChild(tile);
@@ -798,6 +886,7 @@ export class ModalManager {
             meta.className = 'modal-tile-meta';
             meta.textContent = `+${Math.round(cfg.incomeBonus * mult * 100)}% Cash/s · +${Math.round(cfg.speedBonus * mult * 100)}% Speed${!pet.isGolden ? ` · Fuse ${Math.min(3, nonGoldCopies)}/3` : ''}`;
             top.append(rarityPill, title, meta);
+            rarityPill.insertAdjacentHTML('afterend', petPortrait(cfg.id, pet.variant ?? (pet.isGolden ? 'golden' : 'normal')));
 
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -831,7 +920,8 @@ export class ModalManager {
 
           const sub = document.createElement('p');
           sub.className = 'modal-sub';
-          sub.textContent = `Cost: ${formatCash(egg.cost)} · Drop Chances:`;
+          sub.classList.add('egg-preview');
+          sub.innerHTML = eggPortrait(tier) + `<span><b>${tier === 'common' ? 'Instant hatch' : tier === 'rare' ? '10-minute incubation' : '30-minute incubation'}</b>Each egg gives one of these companions.</span>`;
           body.appendChild(sub);
 
           const list = document.createElement('div');
@@ -845,11 +935,12 @@ export class ModalManager {
             row.className = 'modal-item';
             row.innerHTML = `
               <div>
-                <div class="item-title">${iconHtml(rarityGem(pet.rarity))} ${pet.name}</div>
+                <div class="item-title">${pet.name}</div>
                 <div class="item-meta">${pet.rarity.toUpperCase()} · +${Math.round(pet.incomeBonus * 100)}% Cash/s · +${Math.round(pet.speedBonus * 100)}% Speed</div>
               </div>
               <span class="pill-chance">${pct}%</span>
             `;
+            row.insertAdjacentHTML('afterbegin', petPortrait(pet.id));
             list.appendChild(row);
           }
           body.appendChild(list);
@@ -970,6 +1061,7 @@ export class ModalManager {
           crackA.className = 'egg-crack egg-crack-a';
           const crackB = document.createElement('div');
           crackB.className = 'egg-crack egg-crack-b';
+          eggEl.innerHTML = eggPortrait(tier);
           eggEl.append(crackA, crackB);
 
           const hint = document.createElement('p');
@@ -1000,13 +1092,12 @@ export class ModalManager {
 
             const orb = document.createElement('div');
             orb.className = 'egg-pet-orb';
-            orb.appendChild(createIcon('paw'));
+            orb.innerHTML = petPortrait(rolled.id, variant);
 
             const variantPrefix = variant !== 'normal' ? `${variant.toUpperCase()} ` : '';
             const rarityEl = document.createElement('div');
             rarityEl.className = 'egg-pet-rarity';
-            rarityEl.style.color = rarityColor;
-            rarityEl.textContent = `${variantPrefix}${rolled.rarity.toUpperCase()} PET!`;
+            rarityEl.textContent = `${variantPrefix}${rolled.rarity.toUpperCase()} PET`;
 
             const nameEl = document.createElement('div');
             nameEl.className = 'egg-pet-name';
@@ -1014,13 +1105,13 @@ export class ModalManager {
 
             const perkEl = document.createElement('div');
             perkEl.className = 'item-meta';
-            perkEl.textContent = `Perk: ${rolled.perkLabel}`;
+            perkEl.textContent = rolled.perkLabel;
 
             const statusEl = document.createElement('div');
             statusEl.className = 'item-meta';
             statusEl.textContent = autoEquipped
-              ? 'Auto-Equipped to your squad!'
-              : 'Added to your Pet Index!';
+              ? 'Equipped and ready to follow you!'
+              : 'Your squad is full. Swap companions in Pets.';
 
             reveal.append(orb, rarityEl, nameEl, perkEl, statusEl);
             stage.append(burst, reveal, flashNow);
@@ -1308,7 +1399,7 @@ export class ModalManager {
       (body, footer) => {
         const sub = document.createElement('p');
         sub.className = 'modal-sub';
-        sub.textContent = `Stock rotates every 5:00 · Coins: ${this.store.state.coins} · Diamonds: ${this.store.state.diamonds}`;
+        sub.textContent = 'New stock every five minutes. Each item can be bought once per rotation.';
         body.appendChild(sub);
 
         const grid = document.createElement('div');
@@ -1560,7 +1651,7 @@ export class ModalManager {
           bal.innerHTML = `
             <div>
               <div class="item-title">Cosmetic Floor Auras</div>
-              <div class="item-meta">${iconHtml('art-coin')} Coins Balance: ${s.coins} · 100% visual flair</div>
+              <div class="item-meta">Spend coins to change the glow beneath your feet.</div>
             </div>
           `;
           body.appendChild(bal);
@@ -1661,7 +1752,9 @@ export class ModalManager {
       ${iconHtml('art-shoe', 'modal-item-art')}
       <div class="modal-item-text">
         <div class="item-title">Turbo Sneakers · Lv ${lv}/${MAX_SPEED_LEVEL}</div>
-        <div class="item-meta">Speed ${curDisplay}${isMax ? ' (MAX)' : ` → ${nextDisplay}`} · +${realPct}%${isMax ? '' : ` → +${nextRealPct}%`} move</div>
+        <progress class="speed-meter" aria-label="Sneaker level" value="${lv}" max="${MAX_SPEED_LEVEL}"></progress>
+        <div class="item-meta">Speed ${curDisplay}${isMax ? ' (MAX)' : ` → ${nextDisplay}`} · +${realPct}%${isMax ? '' : ` → +${nextRealPct}%`}</div>
+        ${isMax ? '' : `<div class="speed-goal" data-speed-price="${cost}">${affordable ? 'Ready to upgrade' : 'Save ' + formatCash(cost - this.store.state.cash) + ' more'}</div>`}
       </div>
     `;
 
@@ -1742,253 +1835,98 @@ export class ModalManager {
   ): void {
     this.openPanel(
       'settings',
-      { title: 'Settings', icon: 'settings', headerBg: 'var(--c-muted)' },
-      (body) => {
-        const list = document.createElement('div');
-        list.className = 'modal-list';
-
+      { title: 'Settings', icon: 'art-cog', headerBg: '#1564ca' },
+      body => {
         const s = this.store.state.settings;
-
-        const soundRow = document.createElement('div');
-        soundRow.className = 'modal-item';
-        soundRow.innerHTML = `
-          <div>
-            <div class="item-title">Sound Effects</div>
-            <div class="item-meta">Vault chimes, footsteps, and alerts</div>
-          </div>
-        `;
-        const soundBtn = document.createElement('button');
-        soundBtn.type = 'button';
-        soundBtn.className = `sd-btn sd-btn--sm ${s.muted ? 'sd-btn--muted' : 'sd-btn--cash'}`;
-        soundBtn.append(
-          createIcon(s.muted ? 'sound-off' : 'sound'),
-          document.createTextNode(s.muted ? 'OFF' : 'ON')
-        );
-        soundBtn.onclick = () => {
-          onToggleMute();
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
+        const section = (name: string, icon: IconName) => {
+          const heading = document.createElement('h3');
+          heading.append(createIcon(icon), name);
+          body.append(heading);
         };
-        soundRow.appendChild(soundBtn);
-
-        const qualRow = document.createElement('div');
-        qualRow.className = 'modal-item';
-        qualRow.innerHTML = `
-          <div>
-            <div class="item-title">Graphics Quality</div>
-            <div class="item-meta">High enables dynamic sun shadows</div>
-          </div>
-        `;
-        const qualBtn = document.createElement('button');
-        qualBtn.type = 'button';
-        qualBtn.className = `sd-btn sd-btn--sm ${s.quality === 'high' ? 'sd-btn--primary' : 'sd-btn--muted'}`;
-        qualBtn.textContent = s.quality === 'high' ? 'HIGH' : 'LOW';
-        qualBtn.onclick = () => {
-          onToggleQuality();
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        qualRow.appendChild(qualBtn);
-
-        const flashRow = document.createElement('div');
-        flashRow.className = 'modal-item';
-        flashRow.innerHTML = `
-          <div>
-            <div class="item-title">Reduce Flashing</div>
-            <div class="item-meta">Steady glow & disables screen shake or sky flashes</div>
-          </div>
-        `;
-        const flashBtn = document.createElement('button');
-        flashBtn.type = 'button';
-        flashBtn.className = `sd-btn sd-btn--sm ${s.reduceFlashing ? 'sd-btn--cash' : 'sd-btn--muted'}`;
-        flashBtn.textContent = s.reduceFlashing ? 'ON' : 'OFF';
-        flashBtn.onclick = () => {
-          if (onToggleReduceFlashing) onToggleReduceFlashing();
-          else this.store.setReduceFlashing(!s.reduceFlashing);
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        flashRow.appendChild(flashBtn);
-
-        const guideOn = extra?.isGuideEnabled
-          ? extra.isGuideEnabled()
-          : readSafeStorageFlag('sd_guide', true);
-        const guideRow = document.createElement('div');
-        guideRow.className = 'modal-item';
-        guideRow.innerHTML = `
-          <div>
-            <div class="item-title">Guide Arrows</div>
-            <div class="item-meta">Floor arrows pointing to nearest relic or goal</div>
-          </div>
-        `;
-        const guideBtn = document.createElement('button');
-        guideBtn.type = 'button';
-        guideBtn.className = `sd-btn sd-btn--sm ${guideOn ? 'sd-btn--cash' : 'sd-btn--muted'}`;
-        guideBtn.setAttribute('data-setting', 'guide');
-        guideBtn.textContent = guideOn ? 'ON' : 'OFF';
-        guideBtn.onclick = () => {
-          if (extra?.onToggleGuide) {
-            extra.onToggleGuide();
-          } else {
-            writeSafeStorageFlag('sd_guide', !guideOn);
-          }
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        guideRow.appendChild(guideBtn);
-
-        const hapticsOn = extra?.isHapticsEnabled
-          ? extra.isHapticsEnabled()
-          : readSafeStorageFlag('sd_haptics', true);
-        const hapticsRow = document.createElement('div');
-        hapticsRow.className = 'modal-item';
-        hapticsRow.innerHTML = `
-          <div>
-            <div class="item-title">Haptics Vibration</div>
-            <div class="item-meta">Tactile controller & mobile vibration feedback</div>
-          </div>
-        `;
-        const hapticsBtn = document.createElement('button');
-        hapticsBtn.type = 'button';
-        hapticsBtn.className = `sd-btn sd-btn--sm ${hapticsOn ? 'sd-btn--cash' : 'sd-btn--muted'}`;
-        hapticsBtn.setAttribute('data-setting', 'haptics');
-        hapticsBtn.textContent = hapticsOn ? 'ON' : 'OFF';
-        hapticsBtn.onclick = () => {
-          if (extra?.onToggleHaptics) {
-            extra.onToggleHaptics();
-          } else {
-            writeSafeStorageFlag('sd_haptics', !hapticsOn);
-          }
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        hapticsRow.appendChild(hapticsBtn);
-
-        const invertXRow = document.createElement('div');
-        invertXRow.className = 'modal-item';
-        invertXRow.innerHTML = `
-          <div>
-            <div class="item-title">Invert Camera X</div>
-            <div class="item-meta">Flip horizontal camera orbit direction</div>
-          </div>
-        `;
-        const invertXBtn = document.createElement('button');
-        invertXBtn.type = 'button';
-        invertXBtn.className = `sd-btn sd-btn--sm ${s.invertX ? 'sd-btn--primary' : 'sd-btn--muted'}`;
-        invertXBtn.setAttribute('data-setting', 'invert-x');
-        invertXBtn.textContent = s.invertX ? 'ON' : 'OFF';
-        invertXBtn.onclick = () => {
-          if (extra?.onToggleInvertX) extra.onToggleInvertX();
-          else this.store.setInvertX(!s.invertX);
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        invertXRow.appendChild(invertXBtn);
-
-        const invertYRow = document.createElement('div');
-        invertYRow.className = 'modal-item';
-        invertYRow.innerHTML = `
-          <div>
-            <div class="item-title">Invert Camera Y</div>
-            <div class="item-meta">Flip vertical camera pitch direction</div>
-          </div>
-        `;
-        const invertYBtn = document.createElement('button');
-        invertYBtn.type = 'button';
-        invertYBtn.className = `sd-btn sd-btn--sm ${s.invertY ? 'sd-btn--primary' : 'sd-btn--muted'}`;
-        invertYBtn.setAttribute('data-setting', 'invert-y');
-        invertYBtn.textContent = s.invertY ? 'ON' : 'OFF';
-        invertYBtn.onclick = () => {
-          if (extra?.onToggleInvertY) extra.onToggleInvertY();
-          else this.store.setInvertY(!s.invertY);
-          this.openSettingsModal(onToggleMute, onToggleQuality, onToggleReduceFlashing, extra);
-        };
-        invertYRow.appendChild(invertYBtn);
-
-        const makeVolumeSlider = (label: string, initial: number, onChange: (val: number) => void) => {
+        const toggle = (id: string, name: string, hint: string, read: () => boolean, change: () => void) => {
           const row = document.createElement('div');
-          row.className = 'sd-slider-row';
-          const head = document.createElement('div');
-          head.className = 'sd-slider-head';
-          const titleEl = document.createElement('span');
-          titleEl.textContent = label;
-          const pctEl = document.createElement('span');
-          pctEl.textContent = `${Math.round(initial * 100)}%`;
-          head.append(titleEl, pctEl);
-
-          const slider = document.createElement('input');
-          slider.type = 'range';
-          slider.className = 'sd-slider-input';
-          slider.min = '0';
-          slider.max = '100';
-          slider.value = String(Math.round(initial * 100));
-          slider.setAttribute('aria-label', label);
-          slider.addEventListener('input', () => {
-            const v = Math.max(0, Math.min(1, Number(slider.value) / 100));
-            pctEl.textContent = `${Math.round(v * 100)}%`;
-            onChange(v);
-          });
-          row.append(head, slider);
-          return row;
+          row.className = 'preference';
+          const text = document.createElement('div');
+          const description = document.createElement('small');
+          description.id = 'hint-' + id;
+          description.textContent = hint;
+          text.append(name, description);
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.setting = id;
+          button.setAttribute('role', 'switch');
+          button.setAttribute('aria-label', name);
+          button.setAttribute('aria-describedby', description.id);
+          const refresh = () => {
+            const enabled = read();
+            button.setAttribute('aria-checked', String(enabled));
+            button.textContent = enabled ? 'ON' : 'OFF';
+          };
+          button.onclick = () => { change(); refresh(); };
+          refresh();
+          row.append(text, button);
+          body.append(row);
         };
-
-        const makeSensSlider = () => {
-          const initial = s.cameraSensitivity ?? 1.0;
-          const row = document.createElement('div');
-          row.className = 'sd-slider-row';
-          const head = document.createElement('div');
-          head.className = 'sd-slider-head';
-          const titleEl = document.createElement('span');
-          titleEl.textContent = 'Camera Sensitivity';
-          const valEl = document.createElement('span');
-          valEl.textContent = `${initial.toFixed(2)}×`;
-          head.append(titleEl, valEl);
-
-          const slider = document.createElement('input');
-          slider.type = 'range';
-          slider.className = 'sd-slider-input';
-          slider.min = '50';
-          slider.max = '200';
-          slider.step = '5';
-          slider.value = String(Math.round(initial * 100));
-          slider.setAttribute('aria-label', 'Camera Sensitivity');
-          slider.addEventListener('input', () => {
-            const v = Math.max(0.5, Math.min(2.0, Number(slider.value) / 100));
-            valEl.textContent = `${v.toFixed(2)}×`;
-            this.store.setCameraSensitivity(v);
-            extra?.onChangeCameraSensitivity?.(v);
-          });
-          row.append(head, slider);
-          return row;
+        const slider = (label: string, value: number, hint: string, update: (n: number) => void, camera = false) => {
+          const row = document.createElement('label');
+          row.className = 'preference slider';
+          const head = document.createElement('span');
+          const number = document.createElement('strong');
+          const description = document.createElement('small');
+          description.textContent = hint;
+          const input = document.createElement('input');
+          input.type = 'range';
+          input.className = 'sd-slider-input';
+          input.min = camera ? '50' : '0';
+          input.max = camera ? '200' : '100';
+          input.step = camera ? '5' : '1';
+          input.value = String(Math.round(value * 100));
+          input.setAttribute('aria-label', label);
+          const sync = () => {
+            number.textContent = camera ? (Number(input.value) / 100).toFixed(2) + '×' : input.value + '%';
+            input.setAttribute('aria-valuetext', number.textContent);
+          };
+          sync();
+          input.oninput = () => { sync(); update(Number(input.value) / 100); };
+          head.append(label, number);
+          row.append(head, description, input);
+          body.append(row);
         };
-
-        const sfxSliderRow = makeVolumeSlider('Effects Volume', s.sfxVolume ?? 1.0, (v) => {
+        section('Sound', 'sound');
+        toggle('sound', 'Game audio', 'Mute or restore all sounds without changing the levels.', () => !s.muted, onToggleMute);
+        slider('Effects Volume', s.sfxVolume ?? 1, 'Footsteps, guards and pickups', v => {
           this.store.setSfxVolume(v);
           this.audio?.setSfxVolume(v);
         });
-        const musicSliderRow = makeVolumeSlider('Ambience Volume', s.musicVolume ?? 0.75, (v) => {
+        slider('Ambience Volume', s.musicVolume ?? 0.75, 'Background music and island sounds', v => {
           this.store.setMusicVolume(v);
           this.audio?.setMusicVolume(v);
         });
-        const sensSliderRow = makeSensSlider();
-
-        const controlsRow = document.createElement('div');
-        controlsRow.className = 'modal-item';
-        controlsRow.innerHTML = `
-          <div>
-            <div class="item-title">Controls</div>
-            <div class="item-meta">Move: WASD · Jump: Space · Gadget: E / Shift · Interact: F</div>
-          </div>
-        `;
-
-        list.append(
-          soundRow,
-          sfxSliderRow,
-          musicSliderRow,
-          sensSliderRow,
-          invertXRow,
-          invertYRow,
-          guideRow,
-          hapticsRow,
-          qualRow,
-          flashRow,
-          controlsRow
-        );
-        body.appendChild(list);
+        section('Camera', 'art-locate');
+        slider('Camera Sensitivity', s.cameraSensitivity ?? 1, 'Higher values turn the view faster when you drag.', v => {
+          this.store.setCameraSensitivity(v);
+          extra?.onChangeCameraSensitivity?.(v);
+        }, true);
+        toggle('invert-x', 'Invert horizontal view', 'Reverse left and right when dragging.', () => !!s.invertX,
+          extra?.onToggleInvertX ?? (() => this.store.setInvertX(!s.invertX)));
+        toggle('invert-y', 'Invert vertical view', 'Reverse up and down when dragging.', () => !!s.invertY,
+          extra?.onToggleInvertY ?? (() => this.store.setInvertY(!s.invertY)));
+        section('Display & assistance', 'art-sun');
+        toggle('quality', 'High graphics', 'Show more detail. Turn off for smoother play on slower devices.', () => s.quality === 'high', onToggleQuality);
+        toggle('flashing', 'Reduce flashing', 'Soften bright effects and camera shake.', () => s.reduceFlashing,
+          onToggleReduceFlashing ?? (() => this.store.setReduceFlashing(!s.reduceFlashing)));
+        const guide = extra?.isGuideEnabled ?? (() => readSafeStorageFlag('sd_guide'));
+        const haptics = extra?.isHapticsEnabled ?? (() => readSafeStorageFlag('sd_haptics'));
+        toggle('guide', 'Guide arrows', 'Follow the ground trail to your target or back home.', guide,
+          extra?.onToggleGuide ?? (() => writeSafeStorageFlag('sd_guide', !guide())));
+        toggle('haptics', 'Vibration', 'Feel feedback on supported phones and controllers.', haptics,
+          extra?.onToggleHaptics ?? (() => writeSafeStorageFlag('sd_haptics', !haptics())));
+        section('Controls', 'art-dash');
+        const controls = document.createElement('div');
+        controls.className = 'controls-guide';
+        controls.innerHTML = '<b>Touch</b> Move with your left thumb. Drag on the right to look around. Hold the action button near a relic or key.<br><br>' +
+          '<b>Keyboard</b> WASD to move, Space to jump, F to interact, Q to dash, E to use a gadget and C to center the camera.';
+        body.append(controls);
       }
     );
   }
