@@ -74,7 +74,7 @@ Each heist returns you to your starting spot. Your normal equipment stays home.
 | Home Plaza | Pearl Run | Captain Claw | 12 s | 52 s | 20 coins | Pearl Tide |
 | Gold Bank | The Exact Take | The Treasurer | 11 s | 55 s | 30 coins | Mint Mark |
 | Laser Hall | Circuit Breaker | Grid Eye | 10 s | 65 s | 40 coins | Volt Loop |
-| Deep Vault | Phantom Archive | Veil Queen | 9 s | 60 s | 50 coins | Veil Wisp |
+| Deep Vault | Phantom Archive | Veil Queen | 9 s | 75 s | 50 coins | Veil Wisp |
 
 <details>
 <summary><strong>Course tips, guardian moves, and clean escape rewards</strong></summary>
@@ -82,9 +82,11 @@ Each heist returns you to your starting spot. Your normal equipment stays home.
 1. Open two gold seals along the randomized path. Hold Jump at white takeoff
    lines. Press **F** or tap the action button to unlock, hack or shift a seal.
    Orange platforms and lit moon and sun stones collapse underfoot.
-2. Stand on the green pad as Captain Claw's wave arrives. Lock the Treasurer's
-   pad with **F** or **Lock**. Jump as Grid Eye's timer reaches 0.4 seconds.
-   The Veil Queen mixes all three moves. A miss costs one round.
+2. Beat the guardian. A miss costs up to one round.
+   - **Storm deck** — Follow Captain Claw's drifting life ring. Be on the deck inside the ring when each of the three waves hits.
+   - **Coin press** — Run to the Treasurer's two lit safes in order. Press **F** or tap **Lock** at each before the press slams. Repeat for three pairs.
+   - **Switchyard** — Look for the wall that lights up. Jump over Grid Eye's beam as it crosses your position. Survive four sweeps from different sides.
+   - **Mirror court** — Watch the Veil Queen light up the floor. Repeat each sequence by standing on the symbols and pressing **F** or tapping **Cast**. The sequences grow from two symbols to four.
 3. Run forward to start the escape timer. Reach the checkered flag to earn a
    permanent aura. Equip it on the results board or in the Aura Shop.
 
@@ -160,7 +162,7 @@ See [Bag and shop checks](docs/bag/README.md) for equipment, prices and rewards.
 
 ## Development
 
-The game uses **TypeScript** and **Three.js** with a fixed-timestep loop, Draco-compressed GLB models, and the CrazyGames SDK for portal services and ads. **Vite** builds the game. **Vitest** and **jsdom** power the test suite.
+The game uses **TypeScript** and **Three.js** with a fixed-timestep loop, Draco-compressed GLB models, and the CrazyGames SDK for gameplay events and portal saves. Ads are disabled for [Basic Launch](launch/crazygames/README.md). **Vite** builds the game. **Vitest** and **jsdom** power the test suite.
 
 ### Commands
 
@@ -171,6 +173,7 @@ The game uses **TypeScript** and **Three.js** with a fixed-timestep loop, Draco-
 | `npm run courses:check` | Run the parkour course tests. |
 | `npm run build` | Type-check, build for production, and fail if the asset budget is exceeded. |
 | `npm run preview` | Serve the production build locally after building. |
+| `npm run package:basic` | Build, check and package the playable ZIP for CrazyGames using Python 3.9 or newer. |
 | `npm run check-budget` | Check the existing build against the asset budget. |
 | `npm run sync-draco` | Copy Draco decoders into `public/draco/`. |
 
@@ -183,6 +186,7 @@ Run `npm run dev` and open these paths on the development server. The fixtures b
 | `/tests/runs.html` | Compare keyboard and portrait touch replays of the four-key hunt. |
 | `/tests/runs.html?heist` | Follow the first relic tutorial and select **Hatch** at the Vault Egg booth. |
 | `/tests/runs.html?jobs` | Compare all four solo heists on desktop and mobile. |
+| `/tests/arenas.html` | Watch all four bosses with keyboard, portrait touch and landscape touch replays side by side. |
 | `/tests/runs.html?journey` | Play through the tutorial, key hunt, and weekly board. |
 | `/tests/phone.html` | Compare portrait and landscape controls. Add `?jobs` for solo heists. |
 | `/?islandRun=jobs&manual` | Start in the plaza with manual controls. Append `&touch=1` for touch controls. |

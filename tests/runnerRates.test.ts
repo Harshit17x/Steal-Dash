@@ -17,6 +17,7 @@ function run(hz:number, x=1, z=0) {
   const input=new InputManager();
   const noop=()=>{};
   const engine=Object.assign(Object.create(GameEngine.prototype),{
+    openModals:new Set<string>(), tabHidden:false, adPaused:false,
     lastTimeMs:0, accumulator:0, simTime:0, visualTime:0, fpsAccum:0, fpsFrames:0,
     adaptiveQuality:{update:()=>({changed:false})},
     renderer:{render:noop}, updateCameraAngles:noop,updateCameraTransform:noop,updateBackdrop:noop,

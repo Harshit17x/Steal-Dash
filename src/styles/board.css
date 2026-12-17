@@ -25,13 +25,13 @@
 @media (max-height:500px) and (min-width:521px) {
   /* Leave the middle of the course open so players can see the next landing. */
   .in-vault .hud-bottom-left,.in-vault .hud-night-chip {display:none}
-  .in-vault .hud-left-rail {left:max(10px,env(safe-area-inset-left))}
-  .in-vault .hud-top-left {top:calc(max(8px,env(safe-area-inset-top)) + 56px);width:auto}
+  .in-vault .hud-left-rail {left:max(10px,var(--safe-left))}
+  .in-vault .hud-top-left {top:calc(max(8px,var(--safe-top)) + 56px);width:auto}
   .in-vault .route-tools button:first-child span {display:none}
   .in-vault .hud-objective-wrap {
-    top:max(8px,env(safe-area-inset-top));margin:0;
-    left:calc(max(10px,env(safe-area-inset-left)) + 112px);
-    right:calc(max(10px,env(safe-area-inset-right)) + 112px);
+    top:max(8px,var(--safe-top));margin:0;
+    left:calc(max(10px,var(--safe-left)) + 112px);
+    right:calc(max(10px,var(--safe-right)) + 112px);
   }
   .in-vault .hud-objective-chip {padding:5px 10px;width:min(285px,100%)}
 }
@@ -154,11 +154,11 @@
 .seal-run .hud-shell:has(.hud-warden-alert:not(.hidden)) .hud-objective-wrap {visibility:visible}
 @media (max-width:520px) {
   .hud-shell:has(.island-event:not([hidden])) .hud-objective-wrap {
-    top:calc(max(8px,env(safe-area-inset-top)) + 164px);
-    left:calc(max(8px,env(safe-area-inset-left)) + 58px);
+    top:calc(max(8px,var(--safe-top)) + 164px);
+    left:calc(max(8px,var(--safe-left)) + 58px);
   }
   .hud-shell:has(.island-event:not([hidden])) .hud-warden-alert {
-    top:calc(max(8px,env(safe-area-inset-top)) + 219px);
+    top:calc(max(8px,var(--safe-top)) + 219px);
   }
 }
 @media (min-width:521px) and (max-width:768px) and (min-height:501px) {

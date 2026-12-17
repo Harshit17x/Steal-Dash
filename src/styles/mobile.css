@@ -13,8 +13,8 @@
 /* ---------- shared phone rules (portrait + landscape) ---------- */
 @media (max-width: 520px), (max-height: 500px) {
   .hud-bottom-left {
-    top: max(8px, env(safe-area-inset-top));
-    left: max(8px, env(safe-area-inset-left));
+    top: max(8px, var(--safe-top));
+    left: max(8px, var(--safe-left));
     bottom: auto;
   }
   .hud-cash-chip {
@@ -32,8 +32,8 @@
   }
 
   .hud-top-left {
-    top: calc(max(8px, env(safe-area-inset-top)) + 62px);
-    left: max(8px, env(safe-area-inset-left));
+    top: calc(max(8px, var(--safe-top)) + 62px);
+    left: max(8px, var(--safe-left));
     gap: 4px;
   }
   .hud-goal-line { padding:6px 9px; font-size:14px; }
@@ -44,8 +44,8 @@
   }
 
   .mobile-action-cluster {
-    right: max(10px, env(safe-area-inset-right));
-    bottom: max(10px, env(safe-area-inset-bottom));
+    right: max(10px, var(--safe-right));
+    bottom: max(10px, var(--safe-bottom));
   }
 }
 
@@ -56,8 +56,8 @@
   }
   /* More / Pets sit in a row beside the cash chip. */
   .hud-left-rail {
-    top: max(8px, env(safe-area-inset-top));
-    left: calc(max(8px, env(safe-area-inset-left)) + 166px);
+    top: max(8px, var(--safe-top));
+    left: calc(max(8px, var(--safe-left)) + 166px);
     flex-direction: row;
     gap: 6px;
   }
@@ -67,7 +67,7 @@
   }
   .hud-warden-alert {
     left: 50%;
-    top: calc(max(8px, env(safe-area-inset-top)) + 58px);
+    top: calc(max(8px, var(--safe-top)) + 58px);
     max-width: calc(100vw - 520px);
     min-width: 220px;
   }
@@ -87,12 +87,12 @@
 /* ---------- portrait phones ---------- */
 @media (max-width: 520px) {
   .hud-top-left {
-    right: max(8px, env(safe-area-inset-right));
+    right: max(8px, var(--safe-right));
     width: auto;
   }
   .hud-left-rail {
-    top: calc(max(8px, env(safe-area-inset-top)) + 140px);
-    left: max(8px, env(safe-area-inset-left));
+    top: calc(max(8px, var(--safe-top)) + 140px);
+    left: max(8px, var(--safe-left));
     flex-direction: column;
   }
   /* Compact top-right so Day + Bell + Settings fit beside a 150px cash chip on 360px screens. */
@@ -117,7 +117,7 @@
     gap: 5px;
   }
   .hud-warden-alert {
-    top: calc(max(8px, env(safe-area-inset-top)) + 186px);
+    top: calc(max(8px, var(--safe-top)) + 186px);
     left: 50%;
     max-width: calc(100vw - 24px);
     font-size: 12px;

@@ -172,6 +172,15 @@ describe('pier recovery and entry points',()=>{
       tick();
     }};
   };
+  it('switches from takeoff to landing advice while the spring carries you',()=>{
+    const {run,land,tick}=stage(0);
+    land(1,true);
+    expect(run.hint(false)).toContain('Jump onto the spring');
+    land(2);
+    tick();
+    expect(run.hint(false)).toBe('Hold forward to land ahead');
+    expect(run.hint(true)).toBe('Push up to land ahead');
+  });
   it('keeps collected pearls on a fall and never awards incomplete escapes',()=>{
     const {run,land,fall}=stage(0);
     land(1);land(3);fall();
@@ -201,9 +210,12 @@ describe('pier recovery and entry points',()=>{
     expect(run.checkpoint).toBe(run.arena);
     function followCue() {
       const p=run.positions[run.arena]!;
-      player.teleportTo(p.x,p.y,p.z+run.bossLane*PAD_DISTANCE);
+      player.teleportTo(p.x,p.y,p.z+run.fight.floatX);
       const round=run.bossRound;
-      for(let i=0;i<300 && run.bossRound===round;i++) tick();
+      for(let i=0;i<340 && run.bossRound===round;i++) {
+        player.teleportTo(p.x-run.fight.floatZ,p.y,p.z+run.fight.floatX);
+        tick();
+      }
       expect(run.bossRound).toBe(round+1);
     }
     followCue();followCue();followCue();
@@ -224,14 +236,15 @@ describe('pier recovery and entry points',()=>{
     run.checkpoint=run.seals[1]!;
     land(run.arena);
     const p=run.positions[run.arena]!;
-    player.teleportTo(p.x+Math.cos(run.job.yaw)*run.bossLane*PAD_DISTANCE,p.y,p.z-Math.sin(run.job.yaw)*run.bossLane*PAD_DISTANCE);
+    const [x,z]=n===1?run.fight.stations[run.fight.target]!:[0,0];
+    player.teleportTo(p.x+x,p.y,p.z+z);
     tick();
-    expect(run.onTarget).toBe(true);
     expect(run.action).toBe(n===1?'Lock':'');
-    for(let i=0;i<265;i++) tick();
+    for(let i=0;i<432 && !run.misses;i++) tick();
     expect(run.misses).toBe(1);
     expect(run.note).toContain(n===1?'Lock':'Jump');
     expect(run.bossRound).toBe(0);
+    for(let i=0;i<8;i++) tick();
     expect(run.bossActive).toBe(true);
   });
   it('counts one pan per fork, and rejects a wrong combination',()=>{
@@ -301,7 +314,8 @@ describe('pier recovery and entry points',()=>{
   });
 });
 
-it.each([[1366,768],[390,844],[844,390],[360,800]])('keeps landing targets in the default camera at %i × %i',(w,h)=>{
+it.each([[907,510],[1216,684],[1077,606],[821,462],[1366,768],[1920,1080],
+  [1536,864],[1280,720],[800,450],[1080,607],[390,844],[844,390],[360,800]])('keeps landing targets in the default camera at %i × %i',(w,h)=>{
   const engine=new GameEngine(document.createElement('canvas'),new InputManager(),new EventBus());
   const camera=engine.camera;
   camera.aspect=w/h;
@@ -318,7 +332,9 @@ it.each([[1366,768],[390,844],[844,390],[360,800]])('keeps landing targets in th
       engine['updateCameraTransform'](1);
       camera.updateMatrixWorld();
       for(const d of [-1,1]) {
-        const edge=center.clone().add(new THREE.Vector3(Math.cos(job.yaw),0,-Math.sin(job.yaw)).multiplyScalar(d*(PAD_DISTANCE+PAD_RADIUS)));
+        const edge=center.clone().add(new THREE.Vector3(Math.cos(job.yaw),0,-Math.sin(job.yaw)).multiplyScalar(d*(PAD_DISTANCE+PAD_RADIUS+.54)));
+        edge.x+=Math.sin(job.yaw)*1.45;
+        edge.z+=Math.cos(job.yaw)*1.45;
         expect(Math.abs(edge.project(camera).x),job.title+' outer pad').toBeLessThan(.97);
       }
       engine.setParkourCamera(true);

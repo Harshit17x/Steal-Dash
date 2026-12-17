@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/check-budget.mjs",
     "preview": "vite preview",
+    "package:basic": "npm run build && python scripts/package-basic.py",
     "test": "vitest run",
     "sync-draco": "node scripts/sync-draco.mjs",
     "check-budget": "node scripts/check-budget.mjs",

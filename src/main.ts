@@ -2011,21 +2011,14 @@ async function bootstrap(): Promise<void> {
     sdk.gameplayStart();
   });
 
-  // Expose read-only telemetry for automated QA verification
+  // Test controls are never exported in the portal build.
+  if (!import.meta.env.DEV) return;
   (window as unknown as Record<string, unknown>).__STEAL_DASH_DEBUG__ = {
     getInteractState: () => ({ ...interactions.state }),
     getRelicSlots: () =>
       lootSpawner.getRelicSlots().map((s) => ({ index: s.index, zone: s.zone, active: s.active, x: s.position.x, y: s.position.y, z: s.position.z, rarity: s.relic?.rarity ?? null })),
     getHeldLoot: () => store.heldLoot,
-    // QA-only teleport (dev builds or ?debug).
-    teleport:
-      import.meta.env.DEV || new URLSearchParams(location.search).has('debug')
-        ? (x: number, y: number, z: number) => {
-            player.position.set(x, y, z);
-            player.group.position.set(x, y, z);
-            player.velocity.set(0, 0, 0);
-          }
-        : undefined,
+    teleport: (x:number,y:number,z:number)=>player.teleportTo(x,y,z),
     getMetrics: () => engine.getMetrics(),
     /** V4 QA: camera yaw, house tower + vault security state. */
     setCameraYaw: (yaw: number) => engine.setCameraYaw(yaw),

@@ -7,14 +7,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 14px;
+  padding: max(14px,var(--safe-top)) max(14px,var(--safe-right))
+           max(14px,var(--safe-bottom)) max(14px,var(--safe-left));
   background: var(--overlay);
   backdrop-filter: blur(4px);
 }
 
 .modal-panel {
   width: min(520px, 94vw);
-  max-height: 88vh;
+  max-width:100%;
+  max-height: min(88vh,100%);
 }
 
 .modal-sub {
@@ -210,7 +212,7 @@ h3 + .preference {border-radius:14px 14px 0 0}
 .preference strong {color:#0c63b8; font-variant-numeric:tabular-nums}
 .sd-slider-input {width:100%; min-height:32px; cursor:pointer; accent-color:#086ed3; touch-action:pan-y}
 @media(max-width:520px),(max-height:500px) {
-  .modal-panel {max-height:94dvh}
+  .modal-panel {max-height:min(94dvh,100%)}
   .modal-panel .item-meta, .preference small {font-size:14px}
   .preference {padding:10px; font-size:16px}
   .modal-panel .sd-panel-title {font-size:20px}

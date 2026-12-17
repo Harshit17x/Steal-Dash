@@ -54,8 +54,8 @@ export class AudioManager {
     if (!this.ctx) {
       this.ctx = new AudioCtx();
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.ctx.state === 'suspended' || String(this.ctx.state) === 'interrupted') {
+      void this.ctx.resume().catch(()=>{ /* Retry on the next user gesture. */ });
     }
     if (!this.unlocked) {
       // Silent 1-sample buffer unlock for iOS Safari

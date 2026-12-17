@@ -249,7 +249,7 @@ export class GameEngine {
   private cloudDummy = new THREE.Object3D();
 
   private adPaused = false;
-  private modalPaused = false;
+  private readonly openModals=new Set<string>();
   private tabHidden = false;
   private titleMode = false;
   private mapView: ZoneLightId | null = null;
@@ -442,13 +442,13 @@ export class GameEngine {
 
     this.bus.on('QUALITY_CHANGED', ({ quality }) => this.applyQualitySettings(quality));
     this.bus.on('REDUCE_FLASHING_CHANGED', ({ enabled }) => this.setReduceFlashing(enabled));
-    this.bus.on('MODAL_OPENED', () => {
+    this.bus.on('MODAL_OPENED', ({modalId}) => {
       this.input.clearInput();
-      this.modalPaused = true;
+      this.openModals.add(modalId);
     });
-    this.bus.on('MODAL_CLOSED', () => {
+    this.bus.on('MODAL_CLOSED', ({modalId}) => {
       this.input.clearInput();
-      this.modalPaused = false;
+      this.openModals.delete(modalId);
       this.lastTimeMs = performance.now();
     });
     this.bus.on('PLAYER_CAUGHT', () => this.triggerCameraShake(0.42, 0.28));
@@ -766,7 +766,7 @@ export class GameEngine {
   }
 
   isSimulationPaused(): boolean {
-    return this.adPaused || this.modalPaused || this.tabHidden;
+    return this.adPaused || this.openModals.size>0 || this.tabHidden;
   }
 
   getCameraYaw(): number {
@@ -1145,7 +1145,10 @@ export class GameEngine {
     // A higher, shorter boom lets players judge landings without changing their orbit settings.
     lookPos.lerp(this.camLookSmooth, blend * .72);
     this.arenaBlend=THREE.MathUtils.damp(this.arenaBlend,this.arenaView?1:0,9,dt);
-    const framing=THREE.MathUtils.clamp(7.8/this.camera.aspect,10,19);
+    // Leave room for the moving ring near the lower corners in portrait,
+    // and keep the guardian's head under the timer in shallow embeds.
+    const framing=THREE.MathUtils.clamp(10.9/this.camera.aspect,12.1,27);
+    lookPos.y+=this.arenaBlend*(this.camera.aspect>1.4?.84:.36);
     let desiredDist = THREE.MathUtils.lerp(this.camDistance, Math.min(this.camDistance, 8.4), blend);
     desiredDist=THREE.MathUtils.lerp(desiredDist,framing,this.arenaBlend);
     if (this.pullBackTimer > 0 && !this.titleMode) {

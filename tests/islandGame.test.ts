@@ -21,6 +21,8 @@ vi.mock('three',async importOriginal=>{
 // are replaced. All pickups, timers, menu transitions and rewards run normally.
 it.each([
   {w:1366,h:768,touch:false,fps:60},
+  {w:907,h:510,touch:false,fps:144},
+  {w:821,h:462,touch:false,fps:165},
   {w:390,h:844,touch:true,fps:30},
   {w:844,h:390,touch:true,fps:24},
 ])('clears four islands, restarts, leaves and reopens the map at $w × $h',{timeout:40000},async({w,h,touch,fps})=>{

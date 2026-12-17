@@ -48,7 +48,7 @@ export function renderIslandJobs(body:HTMLElement,records:JobRecords,selected:Ke
     const guard=GUARDIANS[j.id], aura=COSMETIC_BY_ID[guard.aura]!;
     const zone=SUN_KEYS.find(k=>k.id===j.id)!;
     card.innerHTML='<div class="job-emblem">'+emblem(j.id)+'</div><div><small>'+zone.name+' · Par '+j.par+'s</small>'+
-      '<h3>'+j.title+'</h3><p>'+j.brief+'</p><p><b>'+guard.name+'</b> · '+guard.advice+' Escape in '+guard.escape+'s.</p>'+
+      '<h3>'+j.title+'</h3><p>'+j.brief+'</p><p><b>'+guard.environment+' · '+guard.name+'</b> · '+guard.advice+' Escape in '+guard.escape+'s.</p>'+
       '<strong>'+(record?(record.full?'Best ':'Original course ')+fmt(record.time)+(record.clean?' · Clean ✓':' · Clean +'+j.fee+' coins'):'First clear +'+j.fee+' coins')+'</strong></div>';
     const btn=document.createElement('button');
     btn.className='sd-btn sd-btn--cash sd-btn--sm';
@@ -113,7 +113,7 @@ export class IslandRunHud {
   }
   update(run:IslandJobRun,touch:boolean) {
     const hint=run.hint(touch);
-    const phase=run.defeated?'Escape':run.bossActive?run.guard.name+' '+run.bossRound+'/'+run.guard.moves.length:
+    const phase=run.defeated?'Escape':run.bossActive?run.guard.name+' '+run.bossRound+'/'+run.guard.rounds:
       run.checkpoint>=run.cache?'Seals '+run.seals.filter(n=>n<=run.checkpoint).length+'/2':run.job.title;
     if (this.title.textContent!==phase) this.title.textContent=phase;
     const time=run.elapsed.toFixed(1)+' / '+run.job.par+'s';

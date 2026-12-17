@@ -1,0 +1,43 @@
+GAME TITLE
+Steal & Dash
+
+SHORT DESCRIPTION
+Steal relics, outrun the Warden and build a vault that earns cash. Take on four solo parkour heists, each with a different boss and a timed escape.
+
+GAME DESCRIPTION
+How far can you get with a gold bar and a guard on your heels? Grab your first relic at Gold Bank and follow the trail home. Put your loot on display to earn cash, upgrade your gear and hatch a pet to join your next run.
+
+Open the island map for four solo heists. Bounce between pearl docks, balance the bank scales, hack laser gates and shift between sun and moon bridges. Each guardian tests a different skill. Follow a drifting life ring through a storm, lock two safes before a press slams down, jump a sweeping laser or repeat a pattern of glowing runes.
+
+Beat the guardian and sprint to the flag to earn a wearable aura. Retry for a new route and chase four clean finishes to win the Golden Sail. Find all four Sun Keys to restore the plaza fountain and unlock weekly challenges, hidden stashes and the solo Twin Vault robbery.
+
+DESKTOP CONTROLS
+WASD or arrow keys — Move
+Space — Jump. Hold for longer jumps
+F — Interact, lock or cast. Hold when prompted to steal or deposit
+Q — Dash
+E or Shift — Use the equipped gadget
+R — Hold to locate your target
+G — Emote
+Mouse drag — Rotate the camera
+Mouse wheel — Zoom
+C — Center the camera
+A, S, D — Repeat the symbols during the Twin Vault code puzzle
+
+TOUCH CONTROLS
+Move with the left stick and drag on the right to look around. Hold Jump at the white lines. Follow the action button as it changes from Use to actions like Hack, Lock and Cast. Hold it when a progress bar appears. Tap the symbols during the Twin Vault puzzle.
+
+FIRST RUN
+Follow the yellow trail to the glowing gold bar. Bring it back to Pedestal 1 in Home Plaza. For a timed challenge, open the map beside Sun Keys and pick an island heist.
+
+SUGGESTED PORTAL SETTINGS
+Category — Action
+Tags — Parkour, Platformer, 3D, Thief, Tycoon, Single Player
+Language — English
+Technology — HTML5, WebGL, Three.js
+Players — One, with computer-controlled guards and plaza runners
+Desktop — Landscape, keyboard and mouse
+Phone and tablet — Portrait and landscape, touch
+Progress — Browser storage with CrazyGames SDK data support on the portal
+Monetization — None in Basic Launch
+Content — Cartoon theft, chases and fantasy hazards. No graphic violence or real-money gambling.

@@ -108,7 +108,8 @@ export class InputManager {
       typeof window !== 'undefined' &&
       // SDK unavailable (local dev): fall back to the touch heuristic. Never
       // used when the SDK says desktop, since touchscreen laptops exist.
-      ('ontouchstart' in window || navigator.maxTouchPoints > 0)
+      (window.matchMedia?.('(pointer: coarse) and (hover: none)').matches ??
+        (navigator.maxTouchPoints>0 && window.innerWidth<=1024))
     ) {
       this.markTouchActive();
     }
@@ -259,6 +260,7 @@ export class InputManager {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const code = this.keyCode(e);
     // CrazyGames runs the game in an iframe: Space / arrows must not scroll the host page.
     const tag = (e.target as HTMLElement | null)?.tagName;

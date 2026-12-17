@@ -3,8 +3,8 @@
 .hud-shell {
   width: 100%;
   height: 100%;
-  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
-    max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  padding: max(10px, var(--safe-top)) max(14px, var(--safe-right))
+    max(12px, var(--safe-bottom)) max(14px, var(--safe-left));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -22,8 +22,8 @@
 
 .hud-bottom-left {
   position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: max(16px, env(safe-area-inset-left));
+  bottom: max(16px, var(--safe-bottom));
+  left: max(16px, var(--safe-left));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -373,7 +373,7 @@
 /* Left Rail: 4 Square Buttons */
 .hud-left-rail {
   position: fixed;
-  left: max(14px, env(safe-area-inset-left));
+  left: max(14px, var(--safe-left));
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -539,7 +539,7 @@ body.sd-reduce-flashing .hud-screen-flash.is-flashing {
   align-items: center;
   gap: 8px;
   position: fixed;
-  top: calc(max(12px, env(safe-area-inset-top)) + 64px);
+  top: calc(max(12px, var(--safe-top)) + 64px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 15;
@@ -560,7 +560,7 @@ body.sd-reduce-flashing .hud-screen-flash.is-flashing {
 /* Held Relic Card (Bottom Center) */
 .hud-loot-card {
   position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
+  bottom: max(18px, var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   width: min(310px, 88vw);
@@ -640,8 +640,8 @@ body.sd-reduce-flashing .hud-screen-flash.is-flashing {
 /* Desktop Gadget Card (Bottom Right) */
 .hud-gadget-card {
   position: fixed;
-  bottom: max(18px, env(safe-area-inset-bottom));
-  right: max(16px, env(safe-area-inset-right));
+  bottom: max(18px, var(--safe-bottom));
+  right: max(16px, var(--safe-right));
   min-width: 170px;
   padding: 10px 14px;
   border-radius: var(--radius-m);
@@ -966,8 +966,8 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
 }
 
 .mobile-stick-base:not(.active) {
-  left:max(84px,env(safe-area-inset-left)) !important;
-  top:calc(100% - max(91px,env(safe-area-inset-bottom))) !important;
+  left:max(84px,var(--safe-left)) !important;
+  top:calc(100% - max(91px,var(--safe-bottom))) !important;
   opacity:.45;
 }
 .mobile-stick-base.active {
@@ -989,8 +989,8 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
 .mobile-action-cluster {
   pointer-events: auto;
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
-  bottom: max(18px, env(safe-area-inset-bottom));
+  right: max(16px, var(--safe-right));
+  bottom: max(18px, var(--safe-bottom));
   display: flex;
   gap: 12px;
   align-items: flex-end;
@@ -1096,8 +1096,8 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
     gap: 6px;
   }
   .hud-bottom-left {
-    top: max(10px, env(safe-area-inset-top));
-    left: max(10px, env(safe-area-inset-left));
+    top: max(10px, var(--safe-top));
+    left: max(10px, var(--safe-left));
     bottom: auto;
     gap: 5px;
   }
@@ -1165,8 +1165,8 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
     font-size: 19px;
   }
   .hud-left-rail {
-    left: max(10px, env(safe-area-inset-left));
-    top: max(144px, calc(env(safe-area-inset-top) + 136px));
+    left: max(10px, var(--safe-left));
+    top: max(144px, calc(var(--safe-top) + 136px));
     transform: none;
     gap: 7px;
   }
@@ -1196,7 +1196,7 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
     bottom: 184px;
   }
   .hud-warden-alert {
-    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+    top: calc(max(10px, var(--safe-top)) + 58px);
     font-size: 13px;
     padding: 6px 14px;
   }
@@ -1233,8 +1233,8 @@ body.sd-reduce-flashing .world-pad-billboard.is-affordable {
 @media (max-height: 500px) and (min-width: 521px) {
   .hud-left-rail {
     /* beside the cash card, below the objective row */
-    top: calc(max(10px, env(safe-area-inset-top)) + 62px);
-    left: calc(max(10px, env(safe-area-inset-left)) + 150px);
+    top: calc(max(10px, var(--safe-top)) + 62px);
+    left: calc(max(10px, var(--safe-left)) + 150px);
     bottom: auto;
     transform: none;
     flex-direction: row;
@@ -1539,8 +1539,8 @@ body.sd-reduce-flashing .hud-speed-lines {
 /* V4 AG-2 — Top-Left 3-Line Goal Stack + Vault Level Bar */
 .hud-top-left {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top));
-  left: max(14px, env(safe-area-inset-left));
+  top: max(12px, var(--safe-top));
+  left: max(14px, var(--safe-left));
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -1662,7 +1662,7 @@ body.sd-reduce-flashing .hud-speed-lines {
 
 .hud-locate-hint {
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  right: max(16px, var(--safe-right));
   bottom: 96px;
   z-index: 24;
   display: inline-flex;

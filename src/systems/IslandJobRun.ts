@@ -4,7 +4,9 @@ import type { IslandJob, JobTile } from '../data/islandJobs';
 import type { PlayerController } from '../entities/PlayerController';
 import type { InputSnapshot } from '../core/InputManager';
 
-import { buildStages, GUARDIANS, laneAt } from '../data/islandStages';
+import { buildStages, GUARDIANS } from '../data/islandStages';
+
+import { ArenaFight } from './ArenaFight';
 
 export const PIER_Y = 2.4;
 export type JobFeedback = 'miss' | 'collect' | 'checkpoint' | 'shift' | 'launch' | 'guardian' | 'defeat' | 'pulse';
@@ -46,13 +48,12 @@ export class IslandJobRun {
   readonly seals:number[];
   readonly arena:number;
   side=0;
-  bossRound=0;
-  bossActive=false;
-  bossRemaining=0;
-  bossLane=0;
-  bossLocked=false;
+  readonly fight:ArenaFight;
+  get bossActive(){return this.fight.active;}
+  get bossRound(){return this.fight.round;}
   escapeLeft=0;
-  constructor(base:IslandJob,private feedback:(kind:JobFeedback)=>void,private random=Math.random) {
+  constructor(base:IslandJob,private feedback:(kind:JobFeedback)=>void,random=Math.random) {
+    this.fight=new ArenaFight(base.id,random);
     this.targetWeight=[3,5,7][Math.floor(random()*3)]!;
     const built=buildStages(base,random);
     const job=this.job=built.job;
@@ -76,21 +77,12 @@ export class IslandJobRun {
     return n;
   }
   get guard() {return GUARDIANS[this.job.id];}
-  get move() {return this.guard.moves[this.bossRound];}
-  get defeated() {return this.bossRound>=this.guard.moves.length;}
-  get onTarget() {return laneAt(this.job.tiles,this.arena,this.forward,this.side)===this.bossLane;}
-  private arm() {
-    this.bossActive=true;
-    this.bossLane=this.bossRound===0 ? Math.floor(this.random()*3)-1 :
-      (this.bossLane+2+Math.floor(this.random()*2))%3-1;
-    this.bossLocked=false;
-    this.bossRemaining=this.guard.tempo-.15*this.bossRound+(this.bossRound===0?1:0)+(this.misses>=3?.6:0);
-  }
+  get defeated() {return this.fight.cleared;}
   get progress() { return this.last/(this.job.tiles.length-1); }
   get action() {
     const tile=this.job.tiles[this.standing];
     if (!tile || this.finished) return '';
-    if (this.bossActive) return this.move==='lock' && this.onTarget && !this.bossLocked?'Lock':'';
+    if (this.bossActive) return this.fight.action;
     if (tile.kind==='seal' && this.checkpoint<=this.standing) {
       if (this.job.id==='z2') return 'Hack';
       if (this.standing>this.checkpoint) return this.job.id==='z3'?'Shift':'Unlock';
@@ -123,8 +115,7 @@ export class IslandJobRun {
     this.cracks.clear();
     if (this.job.id==='z1' && !this.checkpoint) this.collected.clear();
     if (this.job.id==='z3') this.moon=this.checkpoint>0 && this.checkpoint!==this.seals[0];
-    if (this.bossActive) this.bossRound=Math.max(0,this.bossRound-1);
-    this.bossActive=false;
+    this.fight.reset();
     this.escapeLeft=0;
     this.syncTiles();
     this.place(player);
@@ -165,25 +156,23 @@ export class IslandJobRun {
     const landed=this.previous!==i;
     this.previous=i;
     if (this.bossActive) {
-      if (input.interactPressed && this.action==='Lock') this.bossLocked=true;
-      if (this.bossRemaining>.42 && this.bossRemaining-dt<=.42) this.feedback('pulse');
-      this.bossRemaining-=dt;
-      if (this.bossRemaining<=0) {
-        const elevated=p.y-this.positions[this.arena]!.y>.35;
-        if (!this.onTarget) return this.miss(player,'Missed the marked pad');
-        if (this.move==='jump' ? !elevated : i!==this.arena)
-          return this.miss(player,this.move==='jump'?'Jump just before zero':'Stay on the pad');
-        if (this.move==='lock' && !this.bossLocked) return this.miss(player,'Lock the marked pad');
-        this.bossRound++;
+      if (Math.abs(this.side)>5.65 || Math.abs(job.tiles[this.arena]!.forward-forward)>4.8)
+        return this.miss(player,'Stay on the arena deck');
+      const verdict=this.fight.tick(dt,this.side,job.tiles[this.arena]!.forward-forward,
+        p.y-this.positions[this.arena]!.y,i===this.arena,input.interactPressed);
+      if (verdict==='hit') {
+        this.fight.round++;
         if (this.defeated) {
-          this.bossActive=false;
+          this.fight.active=false;
           this.syncTiles();
           this.feedback('defeat');
         } else {
-          this.arm();
+          this.fight.start(this.misses);
           this.feedback('collect');
         }
-      }
+      } else if (verdict==='advance') this.feedback('shift');
+      else if (verdict==='warn') this.feedback('pulse');
+      else if (verdict) return this.miss(player,verdict);
     }
     if (this.defeated) {
       if (this.escapeLeft>0) {
@@ -240,7 +229,7 @@ export class IslandJobRun {
       case 'arena':
         this.secure(i);
         if (!this.bossActive && !this.defeated) {
-          this.arm();
+          this.fight.start(this.misses);
           this.feedback('guardian');
         }
         break;
@@ -269,17 +258,13 @@ export class IslandJobRun {
   }
 
   hint(touch:boolean) {
-    if (this.bossActive && (this.noteTime<=0 || this.note==='Checkpoint saved')) {
-      const lane=['Left','Center','Right'][this.bossLane+1];
-      const cue=this.move==='jump'?(this.bossRemaining<=.42?'Jump now!':'Jump at 0.4s'):
-        this.move==='stand' || this.bossLocked?(this.onTarget?'Hold here':'Stand on green'):touch?'Tap Lock':'F to lock';
-      return lane+' · '+cue+' · '+Math.max(.1,this.bossRemaining).toFixed(1)+'s';
-    }
+    if (this.bossActive && (this.noteTime<=0 || (this.fight.revealing && this.fight.flash>=0))) return this.fight.hint(touch);
     if (this.noteTime>0 && !(this.note==='Checkpoint saved' && this.action)) return this.note;
     if (!this.started && this.job.id==='hub') return touch?'Hold Jump at the white line':'Hold Space at the white line';
     const action=this.action, key=touch ? 'Tap '+action : 'F to '+action.toLowerCase();
     if (action==='Steal') return key+' · '+this.job.item;
     const tile=this.job.tiles[this.last]!;
+    if (tile.kind==='spring') return touch?'Push up to land ahead':'Hold forward to land ahead';
     if (this.defeated) {
       if (this.escapeLeft<=0) return 'Run forward · '+(this.guard.escape+(this.misses>=3?2:0))+'s escape';
       return (tile.kind==='fragile' && this.standing===this.last?'Jump!':'Escape')+' · '+this.escapeLeft.toFixed(1)+'s left';
@@ -287,7 +272,7 @@ export class IslandJobRun {
     if (this.last>=this.cache) {
       if (tile.kind==='seal' && action && (this.standing>this.checkpoint || !this.power)) return key+' · '+(action==='Shift'?(this.moon?'Sun':'Moon')+' path':'Seal '+(this.seals.indexOf(this.last)+1));
       if (this.job.tiles[this.last+1]?.kind==='seal') return 'Land on the gold seal';
-      if (this.last===this.arena-1) return 'Guardian ahead · Take the pad';
+      if (this.last===this.arena-1) return 'Next · '+this.guard.environment;
       if (tile.kind==='fragile' && this.standing===this.last) return 'Cracking! Jump now';
       if (this.job.id==='hub') return 'Ride the spring · Orange breaks';
       if (this.job.id==='z1') return 'Cross the beams · Orange breaks';
@@ -300,7 +285,7 @@ export class IslandJobRun {
     }
     switch (this.job.id) {
       case 'hub': return this.collected.size===3?'Ride the spring to the cache':
-        this.collected.size+' / 3 pearls · '+(this.last===1||this.last===2?'Jump onto the spring':'Jump to the pearls');
+        this.collected.size+' / 3 pearls · '+(this.last===1?'Jump onto the spring':'Jump to the pearls');
       case 'z1':
         if (this.carrying) return 'Take the bullion to the cache';
         if (this.checkpoint) return tile.kind==='beam' ? 'Jump to the bullion' : 'Balance on the gold beam';

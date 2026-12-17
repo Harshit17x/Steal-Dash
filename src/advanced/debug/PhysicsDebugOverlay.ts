@@ -1,5 +1,5 @@
 /**
- * F3 debug overlay (dev builds or ?debug in the URL): every collider as a
+ * F3 debug overlay (dev builds only): every collider as a
  * wireframe box (green = floor, red = solid, grey = disabled) plus a small
  * readout of physics body counts.
  */
@@ -28,7 +28,7 @@ export class PhysicsDebugOverlay {
   }
 
   static isAllowed(): boolean {
-    return Boolean(import.meta.env?.DEV) || /[?&]debug\b/.test(window.location.search);
+    return import.meta.env.DEV;
   }
 
   toggle(): void {

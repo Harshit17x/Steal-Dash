@@ -68,7 +68,7 @@ export const ISLAND_JOBS:readonly IslandJob[] = [
   {
     id:'z3',title:'Phantom Archive',item:'Night idol',
     brief:'Use the stone altars to swap sun and moon bridges. Outlines cannot hold you. Lit stones vanish underfoot after 2 seconds. Stealing the idol and activating seals flip the path.',
-    accent:0xca86ff,dark:0x67348d,fee:50,par:60,
+    accent:0xca86ff,dark:0x67348d,fee:50,par:75,
     entrance:[-14,-66],origin:[-85,-111],yaw:east,
     tiles:[start(),tile('moon',5.8,0,.4,3.2,3.4),tile('moon',10.8,-1.7,.65,3,3),
       tile('anchor',16.15,-1.7,1,4.2,4),tile('sun',21.6,.1,1.3,3,3.2),

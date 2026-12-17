@@ -39,8 +39,8 @@ export class CrazyGamesService {
   private initialized = false;
   private isLiveSDK = false;
   private gameplayActive = false;
-  private resumeGameplayAfterModal = false;
-  private resumeGameplayAfterHidden = false;
+  private playable=false;
+  private modals=new Set<string>();
 
   constructor(private bus: EventBus) {
     this.wireLifecycleEvents();
@@ -49,52 +49,32 @@ export class CrazyGamesService {
   async init(): Promise<void> {
     if (this.initialized) return;
 
-    await this.waitForScriptIfHosted();
-    const globalSdk = typeof window !== 'undefined' ? window.CrazyGames?.SDK : undefined;
-    if (globalSdk) {
-      try {
-        await globalSdk.init();
-        this.sdk = globalSdk;
-        this.isLiveSDK = globalSdk.environment === 'crazygames';
-      } catch {
-        this.sdk = createLocalMockSDK();
-        this.isLiveSDK = false;
+    const script=document.getElementById('crazygames-sdk-script');
+    const connect=async()=>{
+      if (!window.CrazyGames?.SDK && script) {
+        // Portal preview, iframe mirrors and the apps need the same lifecycle.
+        await new Promise<void>(ready=>{
+          script.addEventListener('load',()=>ready(),{once:true});
+          script.addEventListener('error',()=>ready(),{once:true});
+        });
       }
-    }
-    this.initialized = true;
-  }
-
-  private waitForScriptIfHosted(): Promise<void> {
-    if (typeof window === 'undefined') return Promise.resolve();
-    if (window.CrazyGames?.SDK) return Promise.resolve();
-
-    const host = window.location.hostname;
-    const likelyHosted =
-      host.includes('crazygames') || host.includes('1001juegos') || window.location.search.includes('cg_qa');
-    if (!likelyHosted) return Promise.resolve();
-
-    const scriptEl = document.getElementById('crazygames-sdk-script');
-    if (!scriptEl) return Promise.resolve();
-
-    return new Promise((resolve) => {
-      const timer = setTimeout(resolve, 1500);
-      scriptEl.addEventListener(
-        'load',
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true }
-      );
-      scriptEl.addEventListener(
-        'error',
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true }
-      );
-    });
+      const sdk=window.CrazyGames?.SDK;
+      if(!sdk) return;
+      await sdk.init();
+      if(sdk.environment==='disabled') return;
+      this.sdk=sdk;
+      this.isLiveSDK=sdk.environment==='crazygames';
+      // A slow script may finish after the first frame. Replay only the
+      // current state, never a start hidden behind a modal or another tab.
+      if(this.gameplayActive) sdk.game.gameplayStart();
+    };
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    await Promise.race([
+      connect().catch(()=>{}),
+      new Promise<void>(resolve=>{timer=setTimeout(resolve,1800);}),
+    ]);
+    clearTimeout(timer);
+    this.initialized=true;
   }
 
   isCrazyGamesEnvironment(): boolean {
@@ -118,23 +98,23 @@ export class CrazyGamesService {
   }
 
   gameplayStart(): void {
-    if (this.gameplayActive) return;
-    this.gameplayActive = true;
-    try {
-      this.sdk.game.gameplayStart();
-    } catch {
-      // ignore
-    }
+    this.playable=true;
+    this.syncGameplay();
   }
 
   gameplayStop(): void {
-    if (!this.gameplayActive) return;
-    this.gameplayActive = false;
+    this.playable=false;
+    this.syncGameplay();
+  }
+
+  private syncGameplay(){
+    const active=this.playable && !document.hidden && this.modals.size===0;
+    if (active===this.gameplayActive) return;
+    this.gameplayActive=active;
     try {
-      this.sdk.game.gameplayStop();
-    } catch {
-      // ignore
-    }
+      if(active) this.sdk.game.gameplayStart();
+      else this.sdk.game.gameplayStop();
+    } catch { /* SDK telemetry must not interrupt play. */ }
   }
 
   happytime(): void {
@@ -180,31 +160,15 @@ export class CrazyGamesService {
   }
 
   private wireLifecycleEvents(): void {
-    this.bus.on('MODAL_OPENED', () => {
-      if (this.gameplayActive) {
-        this.resumeGameplayAfterModal = true;
-        this.gameplayStop();
-      }
+    this.bus.on('MODAL_OPENED', ({modalId}) => {
+      this.modals.add(modalId);
+      this.syncGameplay();
     });
-    this.bus.on('MODAL_CLOSED', () => {
-      if (this.resumeGameplayAfterModal) {
-        this.resumeGameplayAfterModal = false;
-        this.gameplayStart();
-      }
+    this.bus.on('MODAL_CLOSED', ({modalId}) => {
+      this.modals.delete(modalId);
+      this.syncGameplay();
     });
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          if (this.gameplayActive) {
-            this.resumeGameplayAfterHidden = true;
-            this.gameplayStop();
-          }
-        } else if (this.resumeGameplayAfterHidden) {
-          this.resumeGameplayAfterHidden = false;
-          this.gameplayStart();
-        }
-      });
-    }
+    if(typeof document!=='undefined') document.addEventListener('visibilitychange',()=>this.syncGameplay());
     this.bus.on('LOOT_PLACED', ({ isFirstMythic }) => {
       if (isFirstMythic) this.happytime();
     });

@@ -1,26 +1,16 @@
-import {tile,type IslandJob,type JobTile,type TileKind} from './islandJobs';
-import type {KeyId} from './sunKeys';
+import {tile,type IslandJob,type TileKind} from './islandJobs';
 
-export type GuardMove='stand'|'lock'|'jump';
-interface Guardian {
-  name:string;
-  moves:readonly GuardMove[];
-  tempo:number;
-  escape:number;
-  advice:string;
-  aura:string;
-}
 
-export const GUARDIANS:Record<KeyId,Guardian>={
-  hub:{name:'Captain Claw',moves:['stand','stand','stand'],tempo:3.3,escape:12,
-    advice:'Catch each wave on the marked pad.',aura:'aura_tide'},
-  z1:{name:'The Treasurer',moves:['lock','lock','lock','lock'],tempo:3.2,escape:11,
-    advice:'Lock each marked safe before the slam.',aura:'aura_mintmark'},
-  z2:{name:'Grid Eye',moves:['jump','jump','jump','jump'],tempo:3.3,escape:10,
-    advice:'Jump on the marked pad just before the pulse.',aura:'aura_volt'},
-  z3:{name:'Veil Queen',moves:['stand','lock','jump','lock','jump'],tempo:3.1,escape:9,
-    advice:'Watch the cue. Stand, lock or jump on the marked pad.',aura:'aura_wisp'},
-};
+export const GUARDIANS={
+  hub:{name:'Captain Claw',environment:'Storm deck',rounds:3,escape:12,
+    advice:'Follow the drifting life ring. Stay inside when each wave hits.',aura:'aura_tide'},
+  z1:{name:'The Treasurer',environment:'Coin press',rounds:3,escape:11,
+    advice:'Lock both lit safes in order before the press slams.',aura:'aura_mintmark'},
+  z2:{name:'Grid Eye',environment:'Switchyard',rounds:4,escape:10,
+    advice:'Jump over the moving laser. Watch which wall lights up.',aura:'aura_volt'},
+  z3:{name:'Veil Queen',environment:'Mirror court',rounds:3,escape:9,
+    advice:'Memorize the flashes, then activate the runes in order.',aura:'aura_wisp'},
+} as const;
 
 // Keep each random choice inside a tested jump envelope. The gap is measured
 // edge to edge so a long beam or a large arena never extends a jump.
@@ -100,8 +90,3 @@ export function buildStages(base:IslandJob,random:()=>number) {
 
 export const PAD_DISTANCE=3.15;
 export const PAD_RADIUS=1.38;
-export function laneAt(tiles:JobTile[],arena:number,forward:number,side:number) {
-  const lane=Math.round(side/PAD_DISTANCE);
-  if (Math.abs(lane)>1 || Math.hypot(forward-tiles[arena]!.forward,side-lane*PAD_DISTANCE)>PAD_RADIUS) return null;
-  return lane;
-}
